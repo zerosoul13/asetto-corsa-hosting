@@ -43,3 +43,25 @@
 - `docs/user-onboarding-design.md`
 - `docs/web-user-interface-design.md`
 - `docs/grafana-alloy-monitoring-design.md`
+
+## 2026-12-10
+
+### Added
+
+- Added a polished onboarding UI design for:
+  - A premium enterprise visual direction with balanced workspace density.
+  - A persistent role-aware application shell and responsive navigation.
+  - A centered, trustworthy OIDC sign-in surface.
+  - Separate setup and read-only tenant dashboard sections.
+  - Quiet precision styling, geometric humanist typography, and tabular numerals.
+  - Icon-and-text semantic states with accessible recovery actions.
+  - Near-white and cool-gray surfaces, crisp borders, minimal elevation, restrained motion, and reduced-motion support.
+  - A small accessible component library with strict design tokens.
+
+### Changed
+
+- Expanded the onboarding UI design to cover the complete visual system, layout hierarchy, responsive behavior, and component baseline.
+
+### Documentation
+
+- `docs/onboarding-ui-design.md`

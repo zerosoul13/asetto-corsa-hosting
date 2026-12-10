@@ -75,6 +75,7 @@ Relevant design documents:
 - [User onboarding](docs/user-onboarding-design.md)
 - [Web interface](docs/web-user-interface-design.md)
 - [Grafana Alloy monitoring](docs/grafana-alloy-monitoring-design.md)
+- [Polished onboarding UI](docs/onboarding-ui-design.md)
 - [Changelog](CHANGELOG.md)
 
 ## Repository Goals
