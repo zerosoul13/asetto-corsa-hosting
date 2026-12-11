@@ -12,14 +12,16 @@ import (
 // with WAL. The copy is written to dest+".tmp" and renamed into place, so dest
 // never holds a partial file; an existing dest is never overwritten.
 func (s *Store) Backup(ctx context.Context, dest string) (err error) {
-	if _, err := os.Lstat(dest); err == nil {
+	_, statErr := os.Lstat(dest)
+	switch {
+	case statErr == nil:
 		return fmt.Errorf("backup %q: destination already exists", dest)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("backup %q: %w", dest, err)
+	case !errors.Is(statErr, os.ErrNotExist):
+		return fmt.Errorf("backup %q: %w", dest, statErr)
 	}
 	tmp := dest + ".tmp"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("backup %q: remove stale temporary file: %w", dest, err)
+	if rmErr := os.Remove(tmp); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return fmt.Errorf("backup %q: remove stale temporary file: %w", dest, rmErr)
 	}
 	defer func() {
 		if err != nil {
