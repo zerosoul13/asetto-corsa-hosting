@@ -31,8 +31,50 @@ env:
 # Untrusted contributions must be approved before they reach it, and no job
 # here receives secrets.
 jobs:
+  changes:
+    name: changes
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        name: Detect documentation-only changes
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$RUNNER_TEMP/docs-only-changes"
+          git diff --no-renames --name-only -z "$BASE_SHA" "$GITHUB_SHA" > "$changed_files"
+          docs_only=true
+          has_changes=false
+          while IFS= read -r -d '' path; do
+            has_changes=true
+            case "$path" in
+              *.md|*.markdown|*.mdx|*.rst|*.adoc) ;;
+              *) docs_only=false; break ;;
+            esac
+          done < "$changed_files"
+          if [[ "$has_changes" != true ]]; then
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 10
     permissions:
@@ -60,6 +102,8 @@ jobs:
 
   test:
     name: test
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 15
     permissions:
@@ -81,6 +125,8 @@ jobs:
   # local UI lands.
   integration:
     name: integration
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 15
     permissions:
@@ -98,6 +144,8 @@ jobs:
 
   tla:
     name: tla
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 15
     permissions:
@@ -126,6 +174,8 @@ jobs:
 
   mutation:
     name: mutation
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 20
     permissions:
@@ -156,6 +206,8 @@ jobs:
   # See docs/github-actions-quality-gates-design.md.
   scorecard:
     name: scorecard
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 20
     permissions:
@@ -191,6 +243,8 @@ jobs:
 
   vulncheck:
     name: vulncheck
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 10
     permissions:
@@ -212,6 +266,8 @@ jobs:
   # vulnerability in an imported package, called or not.
   dependency-review:
     name: dependency-review
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, linux, x64, ac-ci]
     timeout-minutes: 10
     permissions:
@@ -229,6 +285,8 @@ jobs:
       - name: Known vulnerabilities in imported packages
         run: go tool -modfile=tools/govulncheck/go.mod govulncheck -scan package ./...
 
+  # Always runs, docs-only changes included: docs are where secrets leak
+  # (example configs, pasted commands), and the scan takes seconds.
   secret-scan:
     name: secret-scan
     runs-on: [self-hosted, linux, x64, ac-ci]

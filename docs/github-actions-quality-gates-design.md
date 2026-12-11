@@ -54,7 +54,7 @@ B lost because it delays validation on the intended Linux platform. C lost becau
 
 ### GitHub-enforced quality gates
 
-Use a GitHub ruleset on `main` that requires all named quality-check jobs for pull requests and disallows ordinary direct pushes. No merge should proceed when a required job is missing, pending, or failing. Configure GitHub's selected merge method and bypass permissions deliberately; do not make routine maintainer bypass the default.
+Use a GitHub ruleset on `main` that requires the `changes` classifier and all named quality-check jobs for pull requests, and disallows ordinary direct pushes. The classifier skips quality jobs only when every changed file is Markdown, MDX, reStructuredText, or AsciiDoc; other changes run all quality jobs. Skipped jobs are successful required checks, while the required classifier prevents a classification failure from bypassing the gates. No merge should proceed when a required job is missing, pending, or failing. Configure GitHub's selected merge method and bypass permissions deliberately; do not make routine maintainer bypass the default.
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -91,6 +91,7 @@ B lost because default permissions can change and a mutable tag can point to dif
 ## Routine Choices
 
 - **Blocking Go checks**: Run formatting verification, `go vet`, a pinned Go linter, and the complete Go test suite including race-enabled tests on pull requests.
+- **Documentation-only changes**: Run the required change classifier, but skip the quality jobs when every changed path has a Markdown, MDX, reStructuredText, or AsciiDoc extension. `secret-scan` always runs, because docs are where secrets leak (example configs, pasted commands) and the scan takes seconds. Any code, workflow, configuration, or other non-documentation change runs the full set of quality jobs. A skipped job reports as a successful required check, so `changes` is itself required: if classification fails, the merge is blocked instead of every gate being skipped (#69).
 - **Integration tests**: Test service behavior and UI status together through a fakeable game-process adapter. Do not require the real Assetto Corsa server for every pull request.
 - **Formal and mutation checks**: Run the bounded TLA+ lifecycle model and targeted mutation tests against the lifecycle state/command core as required checks from the first implementation. Keep the model state space and mutation scope bounded to maintain useful turnaround.
 - **Security checks**: Require Go vulnerability scanning (for example, `govulncheck`), dependency review, and secret scanning. Block new actionable findings; document and explicitly baseline any accepted existing finding rather than silently ignoring it.
