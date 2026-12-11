@@ -153,13 +153,31 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, http.StatusMisdirectedRequest, "host is not loopback")
 		return
 	}
-	if !loopbackHost(r.Host) && !h.authorized(r) {
+	if !arrivedOnLoopback(r) && !h.authorized(r) {
 		h.opts.Log.Warn("web request unauthorized", "method", r.Method, "path", r.URL.Path, "remote", r.RemoteAddr)
 		w.Header().Set("WWW-Authenticate", `Basic realm="hostd", charset="UTF-8"`)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+// arrivedOnLoopback reports whether the connection was accepted on a loopback
+// address. It reads the listener's local address, never the Host header: a
+// tailnet peer chooses its Host header, but not the address it connected to.
+// An unknown local address is treated as not loopback, so the check fails
+// closed.
+func arrivedOnLoopback(r *http.Request) bool {
+	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // authorized reports whether a request that did not arrive on loopback may

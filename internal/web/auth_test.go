@@ -1,6 +1,8 @@
 package web_test
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,9 +21,16 @@ func authEnv(t *testing.T) *env {
 	return newEnvWith(t, web.Options{TailnetHost: authTailnetHost, AdminPassword: testPassword()})
 }
 
+// arrivedOn sets the local address the connection was accepted on, as
+// net/http does for a real listener. It is the only signal a client can't forge.
+func arrivedOn(req *http.Request, ip string) *http.Request {
+	addr := &net.TCPAddr{IP: net.ParseIP(ip), Port: 8080}
+	return req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, addr))
+}
+
 func (e *env) tailnetGet(path, user, pass string, withAuth bool) response {
 	e.t.Helper()
-	req := httptest.NewRequestWithContext(e.t.Context(), http.MethodGet, path, nil)
+	req := arrivedOn(httptest.NewRequestWithContext(e.t.Context(), http.MethodGet, path, nil), authTailnetHost)
 	req.Host = authTailnetHost + ":8080"
 	req.RemoteAddr = "100.64.0.9:5555"
 	if withAuth {
@@ -66,7 +75,9 @@ func TestTailnetRightPasswordIsServed(t *testing.T) {
 func TestLoopbackNeedsNoCredentialEvenWithPassword(t *testing.T) {
 	e := authEnv(t)
 	for _, path := range []string{"/", "/api/status", "/metrics"} {
-		if res := e.get(path); res.code != http.StatusOK {
+		req := arrivedOn(httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil), "127.0.0.1")
+		req.Host = "127.0.0.1:8080"
+		if res := e.do(req); res.code != http.StatusOK {
 			t.Errorf("loopback GET %s: code %d, want 200", path, res.code)
 		}
 	}
@@ -122,5 +133,29 @@ func TestTailnetBannerSaysPasswordWhenOneIsSet(t *testing.T) {
 	body := e.tailnetGet("/", "admin", testPassword(), true).body
 	if strings.Contains(body, "It has no login") || !strings.Contains(body, "admin password") {
 		t.Fatalf("banner should mention the admin password, not 'no login'")
+	}
+}
+
+// The Host header is chosen by the client: a tailnet peer must not skip the
+// password by claiming to be loopback.
+func TestTailnetConnectionClaimingLoopbackHostIsRefused(t *testing.T) {
+	e := authEnv(t)
+	for _, host := range []string{"127.0.0.1:8080", "localhost:8080", "[::1]:8080"} {
+		req := arrivedOn(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/status", nil), authTailnetHost)
+		req.Host = host
+		req.RemoteAddr = "100.64.0.9:5555"
+		if res := e.do(req); res.code != http.StatusUnauthorized {
+			t.Errorf("Host %s over the tailnet: code %d, want 401", host, res.code)
+		}
+	}
+}
+
+// Without a known local address the request can't be shown to be loopback.
+func TestUnknownLocalAddressNeedsTheCredential(t *testing.T) {
+	e := authEnv(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/status", nil)
+	req.Host = "127.0.0.1:8080"
+	if res := e.do(req); res.code != http.StatusUnauthorized {
+		t.Errorf("no local address: code %d, want 401", res.code)
 	}
 }
