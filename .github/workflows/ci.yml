@@ -150,6 +150,45 @@ jobs:
           --threshold-mcover 80
           ./internal/lifecycle
 
+  # Quality scorecard: coverage, cyclomatic complexity and mutation efficacy
+  # against quality/baseline.json, written to the job summary. Report only
+  # while the baseline says "enforce": false, and not a required check yet.
+  # See docs/github-actions-quality-gates-design.md.
+  scorecard:
+    name: scorecard
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Coverage
+        run: go test -count=1 -coverprofile="$RUNNER_TEMP/cover.out" ./...
+      - name: Cyclomatic complexity
+        run: go tool -modfile=tools/gocyclo/go.mod gocyclo -ignore '_test' . > "$RUNNER_TEMP/cyclo.txt"
+      # About 90 seconds for all four packages, measured one worker at a time.
+      - name: Mutation efficacy
+        run: >-
+          go tool -modfile=tools/gremlins/go.mod gremlins unleash
+          --workers 1
+          --exclude-files 'lifecycletest/'
+          -o "$RUNNER_TEMP/mutation.json"
+          ./internal/lifecycle ./internal/configapply ./internal/servercfg ./internal/cmcontent
+      - name: Scorecard
+        run: >-
+          go run ./tools/scorecard report
+          -baseline quality/baseline.json
+          -cover "$RUNNER_TEMP/cover.out"
+          -cyclo "$RUNNER_TEMP/cyclo.txt"
+          -mutation "$RUNNER_TEMP/mutation.json"
+          -summary "$GITHUB_STEP_SUMMARY"
+
   vulncheck:
     name: vulncheck
     runs-on: [self-hosted, linux, x64, ac-ci]
