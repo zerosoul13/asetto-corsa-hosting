@@ -74,6 +74,10 @@ A one-click platform where players can't start their own match fails the north s
 
 `appd` talks to Proxmox through a provisioner port with one Proxmox adapter. Tests use a fake adapter, as the lifecycle tests already do. The template recipe (packages, `hostd` systemd unit, AssettoServer install) lives in the repository, so a rebuilt template is reviewable.
 
+### Existing servers: the same installer adopts them
+
+`deploy/linux/install.sh` installs `hostd` and AssettoServer on any existing Linux server, and it is safe to re-run. The template recipe (#47) runs the same script, so a cloned VM and an adopted server end up identical. Adopting a server into `appd` then only needs an enrollment credential minted by a platform admin and passed to `hostd -agent` (#48). Provisioning (#49) is one way to get a tenant VM, not the only one. See [Deploy to an existing Linux server](../deploy/linux/README.md).
+
 ### Players: `hostd -client`, not a second binary
 
 Issue #18 asks for one binary. In client mode `hostd` skips the server lifecycle. It signs the player in to `appd` with the OIDC device flow and uploads the installed-content inventory that `hostd` already builds (#29). Matchmaking runs in `appd` over those inventories. That retires the earlier choice of the host's `hostd` as matchmaking hub with Tailscale WhoIs identity, which doesn't extend to many tenants.
@@ -112,6 +116,11 @@ Each phase ends in something a person can use. Items within a phase that touch s
 4. **Players.** `hostd -client` inventory publishing, group matchmaking, and community-map offers per tenant VM.
 
 Later, not yet filed: race results and leaderboards, team voice, metrics and Alloy, config backups, and several servers per VM.
+
+## Verified facts
+
+- On 2026-12-11, AssettoServer 0.0.54 (linux-x64) ran natively under `hostd` v0.1.1 on an Ubuntu 24.04 Proxmox VM (2 vCPU, 4 GB) with the operator's Windows config unchanged. The operator joined over Tailscale with Content Manager. systemd restarted `hostd` after `kill -9`, and `systemctl stop` stopped the game server cleanly (#42).
+- AssettoServer needs `server_cfg.ini` and `entry_list.ini`, and an `ADMIN_PASSWORD` of at least 8 characters. With no `content/` folder it needs `IgnoreConfigurationErrors.MissingCarChecksums: true`, and it regenerates `data_track_params.ini`.
 
 ## Open questions
 
