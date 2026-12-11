@@ -142,7 +142,7 @@ B lost because presentation-only filtering permits cross-tenant access through d
 - Tailscale participation and account enrollment may add setup steps for friends. The PoC does not yet define onboarding or route-sharing UX (#60).
 - The cloud control plane and OIDC provider introduce recurring operational cost and an integration surface. The provider and deployment target are not selected (#44).
 - Windows process supervision, installation prerequisites, process exit capture, and host-service permissions need validation against the actual Assetto Corsa dedicated server environment.
-- Linux VM hosting is the intended provider-scale direction, but dedicated-server compatibility and the operational benefit over Windows are not yet verified. A compatibility layer or difficult support path could erase the expected simplicity and scalability benefits (#42).
+- Linux VM hosting is the intended provider-scale direction. Dedicated-server compatibility is verified: AssettoServer runs natively under hostd on Ubuntu 24.04 (#42). The operational benefit over Windows at fleet scale is not yet measured.
 - The tenant panel must not display stale host state as current. Define heartbeat freshness and an Unknown/Offline presentation before implementing cloud status (#48).
 - A TLA+ model checks its specified state space and properties; it does not by itself prove the Go implementation correct. CI must pair model checking with implementation integration tests and mutation testing.
 - Operational logs and Prometheus metrics must not be conflated with driving-performance data. Export and AI-review features need explicit tenant ownership, privacy, and retention boundaries (#84, #86).
