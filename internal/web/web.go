@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
@@ -56,6 +57,26 @@ type ContentView struct {
 	Err       string            `json:"err,omitempty"`
 }
 
+// DownloadsView is the latest content.json generation: the decision for each
+// car and the track, or Off saying why nothing was generated.
+type DownloadsView struct {
+	Off      string
+	Items    []cmcontent.Item
+	Warnings []string
+	Err      string
+}
+
+// Missing lists the ids with no link: players must already have them.
+func (d DownloadsView) Missing() []string {
+	var ids []string
+	for _, it := range d.Items {
+		if it.Status == cmcontent.NoLink {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
 // Options describe the server being supervised. Log defaults to discarding.
 // With no Reachability the screen shows Unknown and ReachabilityOff, one
 // sentence saying why checks are off.
@@ -68,6 +89,7 @@ type Options struct {
 	TailnetHost     string // exact Tailscale IP allowed by the Host-header guard
 	Invite          func() (url string, ok bool)
 	Content         func() ContentView
+	Downloads       func() DownloadsView // nil hides the downloads list
 }
 
 //go:embed templates static
@@ -141,6 +163,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Content       ContentView
 		ContentSet    bool
 		ContentCounts []contentOriginCount
+		Downloads     *DownloadsView
 	}{
 		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
@@ -154,6 +177,10 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		ContentSet:    h.opts.Content != nil,
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
+	if h.opts.Downloads != nil {
+		d := h.opts.Downloads()
+		data.Downloads = &d
+	}
 	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
 		data.Notice = &n
 	}

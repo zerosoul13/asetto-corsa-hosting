@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
@@ -88,7 +89,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		return err
 	})
 	fs.DurationVar(&c.ReadyTimeout, "ready-timeout", process.DefaultReadyTimeout, "with -ready-log, how long Starting waits for the ready line before killing the server")
-	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
+	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks; its folder also holds "+cmcontent.LinksFile+" for Content Manager downloads (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	if err := fs.Parse(args); err != nil {
@@ -158,20 +159,31 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 		log.Warn("admin screen reachable from the tailnet; it has no login", "listen", cfg.listen)
 	}
 
-	sup := lifecycle.New(inviteAdapter{Adapter: adapter, holder: invites}, log, time.Now)
+	var contentState *contentHolder
+	var scanned <-chan struct{}
+	if cfg.contentDir != "" {
+		contentState = newContentHolder()
+		scanned = contentState.startScan(func() contentScanResult {
+			return scanContentDir(cfg.contentDir)
+		}, log)
+	}
+
+	var launcher lifecycle.Adapter = inviteAdapter{Adapter: adapter, holder: invites}
+	var offered *downloads
+	if cfg.serverCfg != "" {
+		offered = &downloads{cfgDir: filepath.Dir(cfg.serverCfg), inventory: scannedInventory(contentState, scanned), log: log}
+		launcher = downloadsAdapter{Adapter: launcher, refresh: offered.refresh}
+		refreshed := make(chan struct{})
+		go func() { offered.refresh(ctx); close(refreshed) }()
+		defer func() { <-refreshed }()
+	}
+
+	sup := lifecycle.New(launcher, log, time.Now)
 	// The supervisor outlives ctx so shutdown can still stop the server.
 	supCtx, endSup := context.WithCancel(context.WithoutCancel(ctx))
 	supDone := make(chan struct{})
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
-
-	var contentState *contentHolder
-	if cfg.contentDir != "" {
-		contentState = newContentHolder()
-		contentState.startScan(func() contentScanResult {
-			return scanContentDir(cfg.contentDir)
-		}, log)
-	}
 
 	if cfg.autoStart {
 		log.Info("auto-start requested")
@@ -187,6 +199,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	if contentState != nil {
 		opts.Content = contentState.Snapshot
+	}
+	if offered != nil {
+		opts.Downloads = offered.Snapshot
 	}
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
 	if checker == nil {

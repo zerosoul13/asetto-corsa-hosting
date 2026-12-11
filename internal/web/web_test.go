@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	lc "github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
@@ -659,6 +660,49 @@ func TestContentPageExplainsUnsetAndScanning(t *testing.T) {
 	}})
 	if page := e.get("/").body; !strings.Contains(page, "Scanning content…") {
 		t.Fatalf("scanning page lacks progress message: %s", page)
+	}
+}
+
+func TestContentCardShowsOfferedDownloads(t *testing.T) {
+	e := newEnvWith(t, web.Options{
+		Content: func() web.ContentView { return web.ContentView{} },
+		Downloads: func() web.DownloadsView {
+			return web.DownloadsView{
+				Items: []cmcontent.Item{
+					{Kind: cmcontent.Car, ID: "tc_gt86", Status: cmcontent.Offered, URL: "https://mods.example.com/secret/path.7z"},
+					{Kind: cmcontent.Car, ID: "ks_mazda_miata", Status: cmcontent.Refused, Reason: "Kunos content: players get it from Steam, it is never offered"},
+					{Kind: cmcontent.Track, ID: "magione", Status: cmcontent.NoLink},
+				},
+				Warnings: []string{"extra_cfg.yml does not set EnableServerDetails: true"},
+			}
+		},
+	})
+	page := e.get("/").body
+	for _, want := range []string{
+		"Offered downloads", "tc_gt86", "mods.example.com",
+		"ks_mazda_miata", "Kunos content: players get it from Steam",
+		"Players must already have", "magione",
+		"EnableServerDetails: true",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "secret/path.7z") {
+		t.Error("page shows the full link, want the host only")
+	}
+}
+
+func TestContentCardExplainsDownloadsOff(t *testing.T) {
+	e := newEnvWith(t, web.Options{
+		Content:   func() web.ContentView { return web.ContentView{} },
+		Downloads: func() web.DownloadsView { return web.DownloadsView{Off: "no cfg/hostd-downloads.json"} },
+	})
+	if page := e.get("/").body; !strings.Contains(page, "no cfg/hostd-downloads.json") {
+		t.Fatalf("page lacks the reason downloads are off")
+	}
+	if page := newEnv(t).get("/").body; strings.Contains(page, "Offered downloads") {
+		t.Fatal("page shows downloads without the Downloads option")
 	}
 }
 
