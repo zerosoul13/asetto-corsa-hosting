@@ -51,6 +51,7 @@ type config struct {
 	tailnetHost   string
 	serverCfg     string // server_cfg.ini, for the game ports; empty turns reachability off
 	tailscale     string // tailscale CLI; empty searches the usual places
+	contentDir    string // the game's "content" folder, for the car and track inventory; empty skips the scan
 	tailnetStatus func(context.Context) (reachability.Tailnet, error)
 }
 
@@ -88,6 +89,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	})
 	fs.DurationVar(&c.ReadyTimeout, "ready-timeout", process.DefaultReadyTimeout, "with -ready-log, how long Starting waits for the ready line before killing the server")
 	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
+	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	if err := fs.Parse(args); err != nil {
 		return c, err

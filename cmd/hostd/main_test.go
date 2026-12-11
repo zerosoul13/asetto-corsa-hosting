@@ -39,8 +39,12 @@ func TestParseConfig(t *testing.T) {
 		t.Fatalf("readiness = %v within %v, want ^SERVER READY$ within 2s", c.ReadyPattern, c.ReadyTimeout)
 	}
 
-	if c.serverCfg != "" || c.tailscale != "" {
-		t.Fatalf("without -server-dir or -server-cfg: server cfg %q, tailscale %q; want both empty", c.serverCfg, c.tailscale)
+	if c.serverCfg != "" || c.tailscale != "" || c.contentDir != "" {
+		t.Fatalf("without -server-dir, -server-cfg or -content-dir: server cfg %q, tailscale %q, content dir %q; want all empty", c.serverCfg, c.tailscale, c.contentDir)
+	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-content-dir", "/games/assettocorsa/content"}, io.Discard)
+	if err != nil || c.contentDir != "/games/assettocorsa/content" {
+		t.Fatalf("with -content-dir: %q, %v", c.contentDir, err)
 	}
 	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-dir", "/srv/ac", "-tailscale", "/opt/ts"}, io.Discard)
 	if err != nil {
