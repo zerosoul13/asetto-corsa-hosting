@@ -1,0 +1,107 @@
+// Package process implements lifecycle.Adapter with a real operating system
+// process started through os/exec.
+package process
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+)
+
+// DefaultStopGrace is how long Terminate waits for a graceful exit before it
+// kills the process, when Config.StopGrace is zero.
+const DefaultStopGrace = 10 * time.Second
+
+// Config describes the process to launch. Nil Env inherits this process's
+// environment; nil Stdout or Stderr discards that stream.
+type Config struct {
+	Path      string
+	Dir       string
+	Args      []string
+	Env       []string
+	Stdout    io.Writer
+	Stderr    io.Writer
+	StopGrace time.Duration
+}
+
+// Adapter launches the configured process. It is safe for concurrent use.
+type Adapter struct {
+	cfg Config
+}
+
+func New(cfg Config) (*Adapter, error) {
+	if !filepath.IsAbs(cfg.Path) {
+		return nil, fmt.Errorf("process: Path must be absolute, got %q", cfg.Path)
+	}
+	if cfg.StopGrace < 0 {
+		return nil, fmt.Errorf("process: StopGrace must not be negative, got %v", cfg.StopGrace)
+	}
+	if cfg.StopGrace == 0 {
+		cfg.StopGrace = DefaultStopGrace
+	}
+	return &Adapter{cfg: cfg}, nil
+}
+
+// Launch starts the process and returns once it is running. ctx only guards
+// the start: the process outlives it.
+func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(a.cfg.Path, a.cfg.Args...)
+	cmd.Dir = a.cfg.Dir
+	cmd.Env = a.cfg.Env
+	cmd.Stdout = a.cfg.Stdout
+	cmd.Stderr = a.cfg.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	h := &handle{proc: cmd.Process, done: make(chan struct{})}
+	go func() {
+		err := cmd.Wait()
+		h.exit = exitInfo(cmd.ProcessState, err, time.Now())
+		close(h.done)
+	}()
+	return h, nil
+}
+
+// handle is a launched process. A goroutine started by Launch reaps it, so
+// the process never lingers as a zombie whether or not anyone calls Wait.
+type handle struct {
+	proc *os.Process
+	done chan struct{} // closed once exit is set
+	exit lifecycle.ExitInfo
+}
+
+func (h *handle) Wait() lifecycle.ExitInfo {
+	<-h.done
+	return h.exit
+}
+
+func (h *handle) Terminate() error {
+	if err := h.proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// exitInfo reports a process that ran to exit by its code alone. A process
+// killed by a signal has code -1 and the wait error describing the signal.
+func exitInfo(state *os.ProcessState, err error, at time.Time) lifecycle.ExitInfo {
+	code := -1
+	if state != nil {
+		code = state.ExitCode()
+	}
+	var exitErr *exec.ExitError
+	if code >= 0 && errors.As(err, &exitErr) {
+		err = nil
+	}
+	return lifecycle.ExitInfo{Code: code, Err: err, At: at}
+}
