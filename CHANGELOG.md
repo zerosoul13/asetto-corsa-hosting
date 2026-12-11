@@ -102,6 +102,7 @@
 - Added loopback `/metrics` lifecycle counters and readiness/stop duration histograms for hostd (#55).
 - Added a Linux deployment for existing servers (#42): `deploy/linux/install.sh` installs or updates `hostd` and AssettoServer 0.0.54 (checksum-verified) as the hardened `hostd.service` systemd unit, and is safe to re-run. It comes with example configs and a step-by-step guide in `deploy/linux/README.md`. Validated on an Ubuntu 24.04 Proxmox VM: a player joined over Tailscale, systemd restarts hostd after a crash, and stopping it stops the game server cleanly.
 - Added the `appd` application server skeleton (#43): `-listen`, `-db` and `-log-level` flags, JSON logs, `GET /healthz` backed by a database ping, graceful shutdown on SIGINT/SIGTERM, and a pure-Go SQLite store (`modernc.org/sqlite`) with embedded, versioned, idempotent migrations. The release workflow also publishes `appd` for Linux. It has no product features yet.
+- A failed reachability check now names the port and the likely fix: "refused" means the game server isn't running, "no answer" points at a firewall. The Linux deploy guide gained a ports and firewall section (#56).
 
 ### Changed
 

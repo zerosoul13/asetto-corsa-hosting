@@ -2,11 +2,14 @@ package reachability
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -96,7 +99,7 @@ func probeTCP(ctx context.Context, ip string, port int, timeout time.Duration) C
 	d := net.Dialer{Timeout: timeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		check.Detail = err.Error()
+		check.Detail = dialFailure("TCP", port, err)
 		return check
 	}
 	_ = conn.Close()
@@ -126,7 +129,7 @@ func probeHTTP(ctx context.Context, ip string, port int, timeout time.Duration) 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		check.Detail = err.Error()
+		check.Detail = dialFailure("HTTP", port, err)
 		return check
 	}
 	defer resp.Body.Close()
@@ -137,6 +140,22 @@ func probeHTTP(ctx context.Context, ip string, port int, timeout time.Duration) 
 		check.Detail = fmt.Sprintf("GET /INFO returned %s", resp.Status)
 	}
 	return check
+}
+
+// dialFailure explains a failed probe in terms of what to fix. A refused
+// connection means nothing listens on the port, so the game server is down; a
+// timeout means packets are dropped, which points at a firewall. Probes target
+// the tailnet address, so the rule to add is on the tailscale0 interface: no
+// router forwarding is involved.
+func dialFailure(proto string, port int, err error) string {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return fmt.Sprintf("%s %d refused the connection: nothing is listening. Is the game server running?", proto, port)
+	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return fmt.Sprintf("%s %d did not answer: a firewall may be dropping it. Allow it on Tailscale: sudo ufw allow in on tailscale0 to any port %d proto tcp", proto, port, port)
+	default:
+		return fmt.Sprintf("%s %d: %v", proto, port, err)
+	}
 }
 
 func hostPort(ip string, port int) string {

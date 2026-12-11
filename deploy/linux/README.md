@@ -72,6 +72,40 @@ The installer:
 - The other link uses the public IP. It only works if the server's game ports are forwarded through your router: by default TCP and UDP 9600, plus TCP 8081 for HTTP.
 - Friends need access to the server in Tailscale. In the Tailscale admin console, share the server's machine with them. That gives them access to this one machine, not your whole tailnet.
 
+## Ports and firewall
+
+| Port | Protocol | Used for | Needed when |
+|---|---|---|---|
+| 9600 | TCP | Game traffic | Players connect over Tailscale or the public internet |
+| 9600 | UDP | Game traffic | Players connect over Tailscale or the public internet |
+| 8081 | TCP | Join and lobby info read by Content Manager | Players use either invite link |
+| 8080 | TCP, loopback only | hostd admin screen | Local access or an SSH tunnel; never open this port |
+
+The game and HTTP ports come from `server_cfg.ini` (`TCP_PORT`, `UDP_PORT` and `HTTP_PORT`). If you change them, use the same ports in your firewall and router rules.
+
+**Over Tailscale (the default):** no router forwarding is needed, but if the server runs a host firewall such as UFW, it must allow the ports on the `tailscale0` interface:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 9600 proto tcp
+sudo ufw allow in on tailscale0 to any port 9600 proto udp
+sudo ufw allow in on tailscale0 to any port 8081 proto tcp
+```
+
+**For the public invite link only:** open the same ports to the internet, and forward TCP 9600, UDP 9600 and TCP 8081 to the server on your router. Skip this if everyone plays over Tailscale: it exposes the game server to anyone.
+
+```bash
+sudo ufw allow 9600/tcp
+sudo ufw allow 9600/udp
+sudo ufw allow 8081/tcp
+```
+
+Never forward or open port 8080.
+
+The reachability check on hostd's screen tests these ports over Tailscale and tells the two failures apart:
+
+- **Refused:** nothing is listening, so the game server isn't running. A firewall rule won't fix it.
+- **No answer:** a firewall is likely dropping the traffic. Add the `tailscale0` rule above.
+
 ## Run it
 
 | Task | How |
