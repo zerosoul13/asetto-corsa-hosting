@@ -101,8 +101,10 @@
 - Added a report-only `scorecard` CI job that compares per-package coverage, cyclomatic complexity, and mutation efficacy with `quality/baseline.json` in the job summary; `go run ./tools/scorecard update` ratchets the baseline (#33).
 - Added loopback `/metrics` lifecycle counters and readiness/stop duration histograms for hostd (#55).
 - Added a Linux deployment for existing servers (#42): `deploy/linux/install.sh` installs or updates `hostd` and AssettoServer 0.0.54 (checksum-verified) as the hardened `hostd.service` systemd unit, and is safe to re-run. It comes with example configs and a step-by-step guide in `deploy/linux/README.md`. Validated on an Ubuntu 24.04 Proxmox VM: a player joined over Tailscale, systemd restarts hostd after a crash, and stopping it stops the game server cleanly.
+- Added the `appd` application server skeleton (#43): `-listen`, `-db` and `-log-level` flags, JSON logs, `GET /healthz` backed by a database ping, graceful shutdown on SIGINT/SIGTERM, and a pure-Go SQLite store (`modernc.org/sqlite`) with embedded, versioned, idempotent migrations. The release workflow also publishes `appd` for Linux. It has no product features yet.
 
 ### Changed
 
 - Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.
 - CI skips the quality gates on documentation-only changes (#69). A required `changes` job classifies the diff with rename detection off, so renaming code to `.md` still runs every gate. `secret-scan` always runs.
+- The Linux deploy guide now clones the public repository and lets `install.sh` download `hostd` itself; `--hostd-archive` remains for servers that cannot reach this repository.

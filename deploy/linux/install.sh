@@ -7,10 +7,9 @@
 #                         from DIR. Needed on the first install; on later runs the
 #                         installed config is kept unless --cfg is given again.
 #   --hostd-archive FILE  hostd-<tag>-linux-amd64.tar.gz from a release, with that
-#                         release's SHA256SUMS in the same folder. Use this while
-#                         the repository is private: download both with gh.
-#   --hostd-version TAG   hostd release to download (default below). Works only
-#                         when the repository's releases are public.
+#                         release's SHA256SUMS in the same folder. For servers
+#                         that can't reach GitHub.
+#   --hostd-version TAG   hostd release to download (default below).
 #
 # Safe to re-run: it converges to the same end state, and restarts hostd only
 # when something it installs changed. Tested on Ubuntu 24.04. See README.md.
@@ -84,7 +83,7 @@ else
   hostd_tgz="hostd-${HOSTD_VERSION}-linux-amd64.tar.gz"
   base="https://github.com/$REPO/releases/download/$HOSTD_VERSION"
   curl -fsSL -o "$work/$hostd_tgz" "$base/$hostd_tgz" && curl -fsSL -o "$work/SHA256SUMS" "$base/SHA256SUMS" ||
-    die "could not download hostd $HOSTD_VERSION; while the repository is private, download it with gh and pass --hostd-archive (README.md)"
+    die "could not download hostd $HOSTD_VERSION; check the tag, or download the release elsewhere and pass --hostd-archive (README.md)"
 fi
 grep -q " $hostd_tgz\$" "$work/SHA256SUMS" || die "$hostd_tgz is not listed in SHA256SUMS"
 (cd "$work" && grep " $hostd_tgz\$" SHA256SUMS | sha256sum -c --quiet -) || die "hostd checksum mismatch"
