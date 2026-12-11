@@ -1,0 +1,34 @@
+# systemd unit for hostd on a Linux VM, tested on Ubuntu 24.04 (issue #42).
+#
+# Expects:
+#   /usr/local/bin/hostd            hostd linux-amd64 from a release
+#   /opt/assettoserver/             AssettoServer linux-x64, owned by acserver
+#   /opt/assettoserver/cfg/         server_cfg.ini, entry_list.ini, extra_cfg.yml (mode 640)
+#   acserver                        system user: useradd --system --home /opt/assettoserver --shell /usr/sbin/nologin acserver
+#   libicu74                        needed by AssettoServer
+#
+# Install: copy to /etc/systemd/system/, then systemctl daemon-reload && systemctl enable --now hostd.
+# The admin screen listens on loopback only; reach it with ssh -L 8080:127.0.0.1:8080.
+[Unit]
+Description=hostd - Assetto Corsa server lifecycle
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+User=acserver
+Group=acserver
+WorkingDirectory=/opt/assettoserver
+ExecStart=/usr/local/bin/hostd -server-path /opt/assettoserver/AssettoServer -server-dir /opt/assettoserver -server-cfg /opt/assettoserver/cfg/server_cfg.ini -ready-log "Server invite link" -auto-start -listen 127.0.0.1:8080
+# hostd stops AssettoServer itself on SIGTERM; give it longer than its stop grace.
+KillMode=mixed
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/assettoserver
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
