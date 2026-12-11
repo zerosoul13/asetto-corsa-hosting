@@ -1,0 +1,147 @@
+// Command appd is the application server for the hosted platform: sign-in,
+// tenants, teams, approvals and the agent channel build on it. This file holds
+// only the process wiring.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+)
+
+const shutdownTimeout = 15 * time.Second
+
+func main() {
+	level := new(slog.LevelVar)
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := run(ctx, log, level, os.Args[1:])
+	stop()
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		os.Exit(2)
+	case err != nil:
+		log.Error("appd stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+type config struct {
+	listen string
+	db     string
+	level  slog.Level
+}
+
+func parseConfig(args []string, usage io.Writer) (config, error) {
+	var c config
+	var level string
+	fs := flag.NewFlagSet("appd", flag.ContinueOnError)
+	fs.SetOutput(usage)
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8090", "address to serve HTTP on")
+	fs.StringVar(&c.db, "db", "", "path of the SQLite database file; its directory must exist (required)")
+	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	if fs.NArg() > 0 {
+		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if err := c.validate(level); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func (c *config) validate(level string) error {
+	if err := c.level.UnmarshalText([]byte(level)); err != nil || !isPlainLevel(level) {
+		return fmt.Errorf("-log-level must be debug, info, warn or error, got %q", level)
+	}
+	if _, _, err := net.SplitHostPort(c.listen); err != nil {
+		return fmt.Errorf("-listen %q: %w", c.listen, err)
+	}
+	if c.db == "" {
+		return errors.New("-db is required")
+	}
+	if info, err := os.Stat(filepath.Dir(c.db)); err != nil || !info.IsDir() {
+		return fmt.Errorf("-db %q: parent directory must exist", c.db)
+	}
+	return nil
+}
+
+// isPlainLevel rejects the offset forms ("info+2") that slog accepts.
+func isPlainLevel(s string) bool {
+	switch s {
+	case "debug", "info", "warn", "error":
+		return true
+	}
+	return false
+}
+
+func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string) error {
+	cfg, err := parseConfig(args, os.Stderr)
+	if err != nil {
+		return err
+	}
+	level.Set(cfg.level)
+
+	db, err := store.Open(ctx, cfg.db)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := db.Close(); cerr != nil {
+			log.Warn("close database", "error", cerr)
+		}
+	}()
+	if err = db.Migrate(ctx); err != nil {
+		return err
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           newHandler(db),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	return serve(ctx, log, srv, ln)
+}
+
+// serve runs srv until it fails or ctx ends, then drains in-flight requests
+// for at most shutdownTimeout.
+func serve(ctx context.Context, log *slog.Logger, srv *http.Server, ln net.Listener) error {
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	log.Info("appd listening", "addr", ln.Addr().String())
+
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("appd shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Warn("http shutdown", "error", err)
+	}
+	return nil
+}
