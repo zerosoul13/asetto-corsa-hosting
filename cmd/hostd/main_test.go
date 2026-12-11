@@ -13,6 +13,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -64,6 +65,15 @@ func TestParseConfig(t *testing.T) {
 	if err == nil || c.allowTailnet {
 		t.Fatalf("without -allow-tailnet: accepted tailnet listener, config %+v", c)
 	}
+	_, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "tailnet:8080"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "-listen tailnet requires -allow-tailnet") {
+		t.Fatalf("without -allow-tailnet: error = %v, want tailnet opt-in error", err)
+	}
+
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "tailnet:8080", "-allow-tailnet"}, io.Discard)
+	if err != nil || c.listen != "tailnet:8080" || c.tailnetHost != "" {
+		t.Fatalf("with symbolic tailnet listener: config %+v, %v", c, err)
+	}
 
 	refused := map[string][]string{
 		"missing server path":  {},
@@ -78,6 +88,84 @@ func TestParseConfig(t *testing.T) {
 		if _, err := parseConfig(args, io.Discard); err == nil {
 			t.Errorf("%s: accepted %q", name, args)
 		}
+	}
+}
+
+func TestResolveTailnetListen(t *testing.T) {
+	tests := []struct {
+		name       string
+		listen     string
+		status     reachability.Tailnet
+		wantListen string
+		wantHost   string
+		wantErr    string
+	}{
+		{
+			name:       "resolved IPv4",
+			listen:     "tailnet:8080",
+			status:     reachability.Tailnet{Up: true, IPv4: "100.101.102.103"},
+			wantListen: "100.101.102.103:8080",
+			wantHost:   "100.101.102.103",
+		},
+		{
+			name:    "Tailscale down",
+			listen:  "tailnet:8080",
+			status:  reachability.Tailnet{Reason: "Tailscale needs login"},
+			wantErr: "Tailscale is not available: Tailscale needs login",
+		},
+		{
+			name:    "resolved address outside tailnet",
+			listen:  "tailnet:8080",
+			status:  reachability.Tailnet{Up: true, IPv4: "192.168.1.20"},
+			wantErr: "host must be loopback",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hasStatusDeadline := false
+			var logged strings.Builder
+			cfg := config{
+				listen:       tt.listen,
+				allowTailnet: true,
+				tailnetStatus: func(ctx context.Context) (reachability.Tailnet, error) {
+					_, hasStatusDeadline = ctx.Deadline()
+					return tt.status, nil
+				},
+			}
+			err := resolveTailnetListen(context.Background(), &cfg, slog.New(slog.NewTextHandler(&logged, nil)))
+			if !hasStatusDeadline {
+				t.Fatal("Tailscale status context has no timeout")
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("resolveTailnetListen() error = %v, want substring %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || cfg.listen != tt.wantListen || cfg.tailnetHost != tt.wantHost {
+				t.Fatalf("resolved config = %+v, error %v; want listen %q and host %q", cfg, err, tt.wantListen, tt.wantHost)
+			}
+			if !strings.Contains(logged.String(), "resolved -listen tailnet") || !strings.Contains(logged.String(), tt.wantListen) {
+				t.Fatalf("resolution log = %q, want resolved address %q", logged.String(), tt.wantListen)
+			}
+		})
+	}
+}
+
+func TestResolveTailnetListenLeavesLiteralIPUnchanged(t *testing.T) {
+	cfg, err := parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.tailnetStatus = func(context.Context) (reachability.Tailnet, error) {
+		t.Fatal("literal IP should not query Tailscale status")
+		return reachability.Tailnet{}, nil
+	}
+	if err := resolveTailnetListen(context.Background(), &cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.listen != "100.101.102.103:8080" || cfg.tailnetHost != "100.101.102.103" {
+		t.Fatalf("literal IP config changed: %+v", cfg)
 	}
 }
 
@@ -127,7 +215,7 @@ func TestAllowTailnetHelpWarnsAboutUnauthenticatedAccess(t *testing.T) {
 	if _, err := parseConfig([]string{"-h"}, &help); err == nil {
 		t.Fatal("help flag did not stop config parsing")
 	}
-	for _, warning := range []string{"-allow-tailnet", "no login", "anyone on your tailnet can control the server"} {
+	for _, warning := range []string{"-allow-tailnet", "no login", "anyone on your tailnet can control the server", "tailnet:PORT"} {
 		if !strings.Contains(help.String(), warning) {
 			t.Errorf("help text lacks %q", warning)
 		}
