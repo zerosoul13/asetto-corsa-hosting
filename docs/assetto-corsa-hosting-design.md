@@ -139,31 +139,29 @@ B lost because presentation-only filtering permits cross-tenant access through d
 
 - A local `Running` status is not sufficient proof that friends can join. The UI must distinguish process state from network reachability and explain when a private or public route is unavailable.
 - Shared networks may block Tailscale. The manual public fallback requires explicit host action and careful Windows Firewall/router guidance; it must not expose host administration.
-- Tailscale participation and account enrollment may add setup steps for friends. The PoC does not yet define onboarding or route-sharing UX.
-- The cloud control plane and OIDC provider introduce recurring operational cost and an integration surface. The provider and deployment target are not selected.
+- Tailscale participation and account enrollment may add setup steps for friends. The PoC does not yet define onboarding or route-sharing UX (#60).
+- The cloud control plane and OIDC provider introduce recurring operational cost and an integration surface. The provider and deployment target are not selected (#44).
 - Windows process supervision, installation prerequisites, process exit capture, and host-service permissions need validation against the actual Assetto Corsa dedicated server environment.
-- Linux VM hosting is the intended provider-scale direction, but dedicated-server compatibility and the operational benefit over Windows are not yet verified. A compatibility layer or difficult support path could erase the expected simplicity and scalability benefits.
-- The tenant panel must not display stale host state as current. Define heartbeat freshness and an Unknown/Offline presentation before implementing cloud status.
+- Linux VM hosting is the intended provider-scale direction, but dedicated-server compatibility and the operational benefit over Windows are not yet verified. A compatibility layer or difficult support path could erase the expected simplicity and scalability benefits (#42).
+- The tenant panel must not display stale host state as current. Define heartbeat freshness and an Unknown/Offline presentation before implementing cloud status (#48).
 - A TLA+ model checks its specified state space and properties; it does not by itself prove the Go implementation correct. CI must pair model checking with implementation integration tests and mutation testing.
-- Operational logs and Prometheus metrics must not be conflated with driving-performance data. Export and AI-review features need explicit tenant ownership, privacy, and retention boundaries.
-- A persistent self-hosted CI runner can retain state beyond its workspace. Its maintenance, rebuild, and registration-token handling must be designed; cleanup alone is not a security boundary.
+- Operational logs and Prometheus metrics must not be conflated with driving-performance data. Export and AI-review features need explicit tenant ownership, privacy, and retention boundaries (#84, #86).
+- A persistent self-hosted CI runner can retain state beyond its workspace. Its maintenance, rebuild, and registration-token handling must be designed; cleanup alone is not a security boundary (#71).
 
-## Deferred
+## Tracked work
 
-- **Cloud deployment and cost**: Choose the cloud provider, deployment model, and hosting budget when implementing the control plane.
-- **Linux VM feasibility**: Before production hosting, verify whether the Assetto Corsa dedicated server runs natively or needs a compatibility layer on Linux, validate networking and process supervision in a Linux VM, and compare image provisioning, patching, isolation, and support effort with Windows. Use the results to confirm the Linux target and define a Linux smoke-test gate.
-- **OIDC provider**: Choose one provider and configure its verified subject-to-tenant mapping when the tenant panel is built.
-- **Host-agent enrollment and credentials**: Define secure host registration, credential rotation/revocation, and the authenticated outbound protocol before connecting hosts to the cloud.
-- **Data persistence and export**: Choose local/cloud storage, an export schema and format, versioning/compatibility rules, and retention when the performance-data feature is designed. The format must preserve enough session context to make future analysis meaningful.
-- **Observability backend**: Choose where Grafana Alloy sends logs and Prometheus metrics, how credentials and tenant isolation work, and the retention/alerting policy. Alloy is the planned collector; no backend is selected yet.
-- **AI performance reviews**: Define supported analysis inputs, user consent, privacy boundaries, and whether agents run locally or through a hosted provider. Do not make AI analysis a prerequisite for exporting or saving user data.
-- **Network details**: Verify the dedicated server's required game ports/protocols and specify Tailscale enrollment, reachability checks, and exact manual router/Firewall instructions. Keep game traffic and administrative access separate.
-- **Server installation and configuration**: Decide how the dedicated server executable is installed and updated, and how track/session settings are edited and validated.
-- **Reliability thresholds**: Set the TLA+ invariants and finite model bounds, mutation score threshold, and CI duration budget alongside the first implementation and workflow.
-- **CI runner operations**: Define VM image/provisioning, patch and rebuild cadence, registration-token handling, service identity, and outbound allowlist before production CI use; follow [the GitHub Actions quality-gates design](github-actions-quality-gates-design.md).
-- **Multiple instances per host**: Reopen when the single-instance lifecycle is reliable and tenant ownership/storage are ready to represent separate processes.
-- **Mods and configuration backups**: Reopen after the tenant control plane and storage boundaries are established; team-provided mod installation and cloud configuration backups are not part of the first component.
+Plans and open questions live in GitHub issues.
 
-## Open Threads
-
-No unresolved discussion threads remain. The tenant-panel clarification, integration-effort concern, Tailscale limitation, retry action, and low-noise telemetry requirement are incorporated above.
+- Cloud provider and cost: superseded by [the Linux VM platform design](linux-vm-platform-design.md), which chose self-hosted Proxmox.
+- Linux feasibility: #42. Linux smoke test in CI: #54.
+- OIDC provider and sign-in: #44.
+- Host-agent enrollment and credentials: #48.
+- Performance-data persistence and export: #84.
+- Observability backend: #65.
+- AI performance reviews: #86.
+- Network details and firewall guidance: #56.
+- Server installation and configuration: #47 (VM template) and #61 (existing servers).
+- Reliability thresholds and CI duration: #72.
+- CI runner operations: #71 and #78.
+- Multiple instances per host: #74.
+- Configuration backups: #63. Mods: #20.

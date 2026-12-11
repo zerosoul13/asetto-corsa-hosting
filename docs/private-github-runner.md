@@ -45,17 +45,17 @@ OS account that deployed the runner. Use a dedicated account with no personal
 credentials and do not mount its home directory. The container is not a
 security boundary between jobs. Before allowing outside contributions to run, configure
 **Settings > Actions > General > Fork pull request workflows** to require
-maintainer approval for outside contributors. Review workflow changes as
+maintainer approval for outside contributors (tracked in #73). Review workflow changes as
 executable code. The CI workflow grants only read access to repository contents
 and provides no secrets.
 
 The container publishes no inbound ports and does not mount the Podman socket.
 Rootless Podman, dropped capabilities, and a read-only container root reduce
-host exposure, but outbound traffic is not restricted by this setup. Apply a
+host exposure, but outbound traffic is not restricted by this setup (tracked in #70). Apply a
 host firewall policy that allows only required GitHub and dependency endpoints;
 do not give this runner a route to production services. The job workflow is
 not a required merge check until a repository ruleset requires the `Go checks`
-status.
+status (tracked in #73).
 
 ## Operations
 

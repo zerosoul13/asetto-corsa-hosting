@@ -43,6 +43,9 @@ Host enrollment is separate from account onboarding and must verify:
 
 - Tenant users receive no instance lifecycle controls.
 - Only authenticated platform team/admin accounts may operate instances or hosts.
+
+Superseded in part: tenant owners and team admins now operate their own server (see [the Linux VM platform design](linux-vm-platform-design.md), Reversed decisions).
+
 - Authorization is enforced server-side for every action.
 - UI restrictions are not a substitute for backend role checks.
 - Tenant data access is scoped to the authenticated tenant.

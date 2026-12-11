@@ -44,17 +44,17 @@ The current proof of concept is a Go-based `hostd` service for one Assetto Corsa
 
 Linux virtual machines are the intended service-provider target for scalable, repeatable hosting. The runtime works on Linux. The multi-tenant platform built on it is described in [the Linux VM platform design](docs/linux-vm-platform-design.md).
 
-The broader platform direction includes:
+## Roadmap
 
-1. Reliable local server lifecycle management.
-2. Private host and network reachability setup.
-3. A team-admin control surface.
-4. A read-only tenant statistics dashboard.
-5. OIDC-based identity and server-enforced tenant isolation.
-6. Fleet-managed Grafana Alloy observability.
-7. VictoriaLogs and VictoriaMetrics for operational data.
-8. Mod distribution and private communication integration.
-9. Leaderboards and future performance analysis.
+- [M1 · Your group's Linux server](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/1): a group runs its own Assetto Corsa server on Linux.
+- [M2 · Accounts, tenants and teams](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/2): people sign in, own a tenant, and join teams.
+- [M3 · One-click server per tenant](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/3): a tenant gets its own server without operator hand-work.
+- [M4 · Play together](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/4): matchmaking, community maps, and team voice.
+- [M5 · Operate the platform](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/5): the operator can observe and run the fleet.
+- [M6 · Race results and improvement](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/6): race results, leaderboards, exports, and reviews.
+- [Delivery pipeline](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/7): CI and runner quality gates.
+
+Work is tracked in GitHub issues and milestones. Design docs record decisions and why; they don't keep task lists. New ideas start as an issue.
 
 ## Component Principles
 
@@ -91,7 +91,7 @@ Relevant design documents:
 
 ## Repository Goals
 
-The first host-side component is implemented as a working proof of concept. Further work will expand toward cloud status, team onboarding, in-house mod distribution, private communication, leaderboards, and performance insights.
+The first host-side component is implemented as a working proof of concept.
 
 ## Contributing
 
