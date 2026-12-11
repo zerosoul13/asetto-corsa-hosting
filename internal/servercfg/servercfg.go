@@ -29,6 +29,17 @@ type sectionRange struct {
 }
 
 type Config struct {
+	Match
+	Ports struct {
+		TCP  int
+		UDP  int
+		HTTP int
+	}
+}
+
+// Match is the part of the config the host screen edits. A nil session is
+// absent from server_cfg.ini, so the server skips it.
+type Match struct {
 	Name        string
 	Track       string
 	TrackLayout string
@@ -37,11 +48,6 @@ type Config struct {
 	Practice    *TimedSession
 	Qualify     *TimedSession
 	Race        *RaceSession
-	Ports       struct {
-		TCP  int
-		UDP  int
-		HTTP int
-	}
 }
 
 type TimedSession struct {
@@ -240,14 +246,20 @@ func parseKeyValue(line string) (string, string, bool) {
 	return strings.TrimSpace(line[:index]), line[index+1:], true
 }
 
-func Load(dir string) (*Server, error) {
-	configData, err := fs.ReadFile(os.DirFS(dir), "server_cfg.ini")
+func Load(dir string) (*Server, error) { return load(dir, "") }
+
+// LoadBackup reads the .bak copies the last Save left in dir: the config as
+// it was before that Save.
+func LoadBackup(dir string) (*Server, error) { return load(dir, ".bak") }
+
+func load(dir, suffix string) (*Server, error) {
+	configData, err := fs.ReadFile(os.DirFS(dir), "server_cfg.ini"+suffix)
 	if err != nil {
-		return nil, fmt.Errorf("read server_cfg.ini: %w", err)
+		return nil, fmt.Errorf("read server_cfg.ini%s: %w", suffix, err)
 	}
-	entryData, err := fs.ReadFile(os.DirFS(dir), "entry_list.ini")
+	entryData, err := fs.ReadFile(os.DirFS(dir), "entry_list.ini"+suffix)
 	if err != nil {
-		return nil, fmt.Errorf("read entry_list.ini: %w", err)
+		return nil, fmt.Errorf("read entry_list.ini%s: %w", suffix, err)
 	}
 	server := &Server{configFile: Parse(configData), entryFile: Parse(entryData)}
 	if _, err := configFromDocument(server.configFile); err != nil {
@@ -391,12 +403,11 @@ func configFromDocument(doc *Document) (Config, error) {
 		}
 		return parsed, nil
 	}
-	config := Config{
+	config := Config{Match: Match{
 		Name:        value("NAME"),
 		Track:       value("TRACK"),
 		TrackLayout: value("CONFIG_TRACK"),
-		MaxClients:  0,
-	}
+	}}
 	cars := value("CARS")
 	if cars != "" {
 		for _, car := range strings.Split(cars, ";") {

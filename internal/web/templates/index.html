@@ -53,7 +53,7 @@
   {{end}}
   <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
 
-  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" aria-labelledby="instance-title">
+  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" data-apply="{{with .View.Apply}}{{.Key}}{{end}}" aria-labelledby="instance-title">
     <div class="instance-head">
       <div>
         <p class="eyebrow">Game server</p>
@@ -97,6 +97,18 @@
     </div>
     {{end}}
 
+    {{with .View.Apply}}
+    <div class="notice notice-{{.Tone}} apply-status" id="apply-status" role="status">
+      <p>{{.Text}}</p>
+      {{if .Restore}}
+      <form method="post" action="/config/restore" class="apply-restore">
+        <input type="hidden" name="csrf" value="{{$.Token}}">
+        <button class="btn btn-danger" type="submit"><span class="btn-label">Restore previous config</span></button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
+
     <div class="actions" role="group" aria-label="Server actions">
       <form method="post" action="/actions/start">
         <input type="hidden" name="csrf" value="{{.Token}}">
@@ -110,7 +122,8 @@
           <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span>
         </button>
       </form>
-      <p class="actions-hint">{{if eq .View.State "Starting"}}Waiting for the server to report ready. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
+      {{if .SetupSet}}<a class="btn btn-ghost" href="/config">Match setup</a>{{end}}
+      <p class="actions-hint">{{if .View.Applying}}A match config change is restarting the server. Start and Stop are paused until it finishes.{{else if eq .View.State "Starting"}}Waiting for the server to report ready. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
     </div>
   </section>
 

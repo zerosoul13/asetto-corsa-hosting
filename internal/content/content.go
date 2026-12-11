@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -28,7 +29,11 @@ const (
 
 // Layout is one drivable configuration of a track. A single-layout track has
 // one Layout with an empty ID, which is how the server config names it.
-type Layout struct{ ID, Name string }
+// Pitboxes is how many cars it can start, or 0 when its ui file does not say.
+type Layout struct {
+	ID, Name string
+	Pitboxes int
+}
 
 // Car is one folder under cars/.
 type Car struct {
@@ -89,7 +94,8 @@ func scanTrack(fsys fs.FS, id string) (Track, []error) {
 		if len(t.Layouts) == 0 {
 			t.Name, t.Author, t.Version = string(ui.Name), string(ui.Author), string(ui.Version)
 		}
-		t.Layouts = append(t.Layouts, Layout{ID: layoutID, Name: string(ui.Name)})
+		pitboxes, _ := strconv.Atoi(string(ui.Pitboxes)) // a missing or odd value means unknown
+		t.Layouts = append(t.Layouts, Layout{ID: layoutID, Name: string(ui.Name), Pitboxes: max(pitboxes, 0)})
 		authors = append(authors, string(ui.Author))
 	}
 	dir := path.Join("tracks", id, "ui")
@@ -123,8 +129,8 @@ func dirs(fsys fs.FS, dir string, errs *[]error) []string {
 }
 
 // uiFile is the part of ui_car.json and ui_track.json kept here. Some mods
-// write "version" as a number.
-type uiFile struct{ Name, Author, Version text }
+// write "version" as a number; Kunos writes "pitboxes" as a string.
+type uiFile struct{ Name, Author, Version, Pitboxes text }
 
 type text string
 

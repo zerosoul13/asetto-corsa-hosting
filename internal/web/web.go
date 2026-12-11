@@ -89,6 +89,7 @@ type Options struct {
 	TailnetHost     string // exact Tailscale IP allowed by the Host-header guard
 	Invite          func() (url string, ok bool)
 	Content         func() ContentView
+	Setup           Setup                // nil: no match form
 	Downloads       func() DownloadsView // nil hides the downloads list
 }
 
@@ -127,6 +128,9 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	h.mux.HandleFunc("GET /api/content", h.content)
 	h.mux.HandleFunc("POST /actions/{action}", h.action)
 	h.mux.HandleFunc("POST /reachability/check", h.checkReachability)
+	h.mux.HandleFunc("GET /config", h.configPage)
+	h.mux.HandleFunc("POST /config/apply", h.applyConfig)
+	h.mux.HandleFunc("POST /config/restore", h.restoreConfig)
 	h.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	return h
 }
@@ -163,6 +167,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Content       ContentView
 		ContentSet    bool
 		ContentCounts []contentOriginCount
+		SetupSet      bool
 		Downloads     *DownloadsView
 	}{
 		View:          h.view(h.sup.Status()),
@@ -175,6 +180,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		ActiveRefresh: ActiveRefresh,
 		Content:       h.contentView(),
 		ContentSet:    h.opts.Content != nil,
+		SetupSet:      h.opts.Setup != nil,
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
 	if h.opts.Downloads != nil {
@@ -213,6 +219,14 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 		r = newReachView(h.opts.Reachability.Latest())
 	}
 	v := newView(s, r, time.Now())
+	if h.opts.Setup != nil {
+		v.Apply = newApplyView(h.opts.Setup.Report())
+		if h.opts.Setup.Busy() {
+			// The restart owns the lifecycle until it finishes.
+			v.Applying, v.Actions = true, actions{}
+			v.PollSeconds = int(ActiveRefresh / time.Second)
+		}
+	}
 	if s.State == lifecycle.Running && h.opts.Invite != nil {
 		if invite, ok := h.opts.Invite(); ok {
 			v.Invite = invite
@@ -236,7 +250,11 @@ func (h *handler) action(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !h.fromOwnPage(w, r) {
+	if !h.fromOwnPage(w, r, 4<<10) {
+		return
+	}
+	if h.opts.Setup != nil && h.opts.Setup.Busy() {
+		h.reply(w, r, "config-busy", false)
 		return
 	}
 	key := "unavailable"
@@ -250,7 +268,7 @@ func (h *handler) action(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) checkReachability(w http.ResponseWriter, r *http.Request) {
-	if !h.fromOwnPage(w, r) {
+	if !h.fromOwnPage(w, r, 4<<10) {
 		return
 	}
 	if h.opts.Reachability == nil {
@@ -266,13 +284,14 @@ func (h *handler) checkReachability(w http.ResponseWriter, r *http.Request) {
 }
 
 // fromOwnPage rejects a command that is not proven to come from this screen:
-// same origin and the per-process form token.
-func (h *handler) fromOwnPage(w http.ResponseWriter, r *http.Request) bool {
+// same origin and the per-process form token. The body may hold at most
+// limit bytes.
+func (h *handler) fromOwnPage(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	if why := sameOrigin(r); why != "" {
 		h.reject(w, r, http.StatusForbidden, why)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
 		h.reject(w, r, http.StatusBadRequest, "unreadable form")
 		return false

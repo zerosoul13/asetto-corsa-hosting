@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
@@ -210,6 +211,17 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if contentState != nil {
 		opts.Content = contentState.Snapshot
 	}
+	var applier *configapply.Applier
+	if cfg.serverCfg != "" {
+		applier = configapply.New(ctx, sup, configapply.Options{
+			Dir:       filepath.Dir(cfg.serverCfg),
+			Skin:      func(model string) string { return firstSkin(cfg.contentDir, model) },
+			StopWait:  cfg.StopGrace + 10*time.Second,
+			StartWait: cfg.ReadyTimeout + 10*time.Second,
+			Log:       log,
+		})
+		opts.Setup = applier
+	}
 	if offered != nil {
 		opts.Downloads = offered.Snapshot
 	}
@@ -248,6 +260,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Warn("http shutdown", "error", err)
+	}
+	if applier != nil {
+		applier.Wait() // a restart in flight gives up when ctx ends; it must not start the server after the Stop below
 	}
 	return stopServer(shutdownCtx, log, sup)
 }
