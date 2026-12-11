@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,4 +135,142 @@ func percent(part, whole int) float64 {
 
 func sortMetrics(metrics []Metric) {
 	sort.Slice(metrics, func(i, j int) bool { return metrics[i].Key < metrics[j].Key })
+}
+
+// Function is one line of gocyclo output: a function's cyclomatic
+// complexity, and where it lives. Package is the module-relative directory,
+// not gocyclo's short package name.
+type Function struct {
+	Complexity int
+	Name       string
+	Package    string
+	Pos        string // file:line:column
+}
+
+// cycloThreshold is the complexity a function must exceed to count in the
+// cyclo-over15 family.
+const cycloThreshold = 15
+
+// parseCyclo reads gocyclo output, one function per line:
+// "<complexity> <package> <function> <file:line:column>", run from the module
+// root so that paths are module-relative. The function name may hold spaces
+// (a generic receiver), so it is everything between the package and the
+// position.
+func parseCyclo(r io.Reader) ([]Function, error) {
+	var functions []Function
+	scanner := bufio.NewScanner(r)
+	for line := 1; scanner.Scan(); line++ {
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" {
+			continue
+		}
+		fields := strings.Fields(text)
+		if len(fields) < 4 {
+			return nil, fmt.Errorf("gocyclo line %d: want 4 fields, got %q", line, text)
+		}
+		complexity, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return nil, fmt.Errorf("gocyclo line %d: complexity: %w", line, err)
+		}
+		pos := fields[len(fields)-1]
+		file, _, ok := strings.Cut(pos, ":")
+		if !ok || !strings.HasSuffix(file, ".go") || !filepath.IsLocal(file) {
+			return nil, fmt.Errorf("gocyclo line %d: %q is not a module-relative file position", line, pos)
+		}
+		functions = append(functions, Function{
+			Complexity: complexity,
+			Name:       strings.Join(fields[2:len(fields)-1], " "),
+			Package:    path.Dir(file),
+			Pos:        pos,
+		})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read gocyclo output: %w", err)
+	}
+	if len(functions) == 0 {
+		return nil, errors.New("gocyclo output: no functions")
+	}
+	return functions, nil
+}
+
+// cycloMetrics summarizes function complexity per package and in total: the
+// maximum, the mean (two decimals), and how many functions exceed
+// cycloThreshold. Lower is better for all three.
+func cycloMetrics(functions []Function) []Metric {
+	type summary struct{ count, sum, max, over int }
+	add := func(s summary, complexity int) summary {
+		s.count++
+		s.sum += complexity
+		s.max = max(s.max, complexity)
+		if complexity > cycloThreshold {
+			s.over++
+		}
+		return s
+	}
+	packages := map[string]summary{}
+	var total summary
+	for _, function := range functions {
+		packages[function.Package] = add(packages[function.Package], function.Complexity)
+		total = add(total, function.Complexity)
+	}
+	packages["total"] = total
+	metrics := make([]Metric, 0, 3*len(packages))
+	for pkg, s := range packages {
+		metrics = append(metrics,
+			Metric{Key: "cyclo-avg/" + pkg, Value: math.Round(float64(s.sum)*100/float64(s.count)) / 100, Better: LowerBetter},
+			Metric{Key: "cyclo-max/" + pkg, Value: float64(s.max), Better: LowerBetter},
+			Metric{Key: "cyclo-over15/" + pkg, Value: float64(s.over), Better: LowerBetter},
+		)
+	}
+	sortMetrics(metrics)
+	return metrics
+}
+
+// parseMutation reads a gremlins --output JSON report and returns test
+// efficacy per package: killed / (killed + lived), in percent, as gremlins
+// computes it. A package with no killed or lived mutant has no efficacy.
+func parseMutation(r io.Reader) ([]Metric, error) {
+	var report struct {
+		Files *[]struct {
+			Mutations []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"mutations"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(r).Decode(&report); err != nil {
+		return nil, fmt.Errorf("gremlins JSON: %w", err)
+	}
+	if report.Files == nil {
+		return nil, errors.New("gremlins JSON: no files field")
+	}
+	type tally struct{ killed, lived int }
+	tallies := map[string]tally{}
+	for _, file := range *report.Files {
+		for _, mutation := range file.Mutations {
+			// The ID starts with the module-relative file path:
+			// internal/lifecycle/state.go:Func:MUTATOR#1.
+			name, _, _ := strings.Cut(mutation.ID, ":")
+			if !strings.HasSuffix(name, ".go") {
+				return nil, fmt.Errorf("gremlins JSON: mutation id %q does not start with a file path", mutation.ID)
+			}
+			pkg := path.Dir(name)
+			t := tallies[pkg]
+			switch mutation.Status {
+			case "KILLED":
+				t.killed++
+			case "LIVED":
+				t.lived++
+			}
+			tallies[pkg] = t
+		}
+	}
+	var metrics []Metric
+	for pkg, t := range tallies {
+		if t.killed+t.lived > 0 {
+			metrics = append(metrics, Metric{Key: "mutation/" + pkg, Value: percent(t.killed, t.killed+t.lived), Better: HigherBetter})
+		}
+	}
+	sortMetrics(metrics)
+	return metrics, nil
 }
