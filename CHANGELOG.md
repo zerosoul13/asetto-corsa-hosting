@@ -91,6 +91,7 @@
 
 ### Added
 
+- Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
 - Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
 - Added installed car and track inventory to the host screen, classifying content as Kunos, third-party, or do not share (PR #29).

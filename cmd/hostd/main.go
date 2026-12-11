@@ -52,6 +52,7 @@ type config struct {
 	serverCfg     string // server_cfg.ini, for the game ports; empty turns reachability off
 	tailscale     string // tailscale CLI; empty searches the usual places
 	contentDir    string // the game's "content" folder, for the car and track inventory; empty skips the scan
+	discordVoice  string // Discord voice-channel invite added to the ready message
 	tailnetStatus func(context.Context) (reachability.Tailnet, error)
 }
 
@@ -91,8 +92,12 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
+	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.discordVoice != "" && validateDiscordVoiceInvite(c.discordVoice) != nil {
+		return c, errors.New("-discord-voice must be an HTTPS Discord invite URL")
 	}
 	if c.serverCfg == "" && c.Dir != "" {
 		c.serverCfg = filepath.Join(c.Dir, "cfg", "server_cfg.ini")
@@ -139,11 +144,16 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	webhookURL := os.Getenv("HOSTD_DISCORD_WEBHOOK")
+	if webhookURL != "" && validateDiscordWebhook(webhookURL) != nil {
+		return errors.New("HOSTD_DISCORD_WEBHOOK must be an HTTPS Discord webhook URL")
+	}
 	err = resolveTailnetListen(ctx, &cfg, log)
 	if err != nil {
 		return err
 	}
 	invites := &inviteHolder{}
+	installDiscordNotifier(context.WithoutCancel(ctx), invites, webhookURL, cfg.serverCfg, cfg.tailnetHost, cfg.discordVoice, nil, log)
 	cfg.Stdout = newInviteWriter(newPrefixer(os.Stderr, "server stdout | "), invites)
 	cfg.Stderr = newInviteWriter(newPrefixer(os.Stderr, "server stderr | "), invites)
 	adapter, err := process.New(cfg.Config)

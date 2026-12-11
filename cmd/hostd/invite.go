@@ -22,12 +22,19 @@ type serverInvite struct {
 type inviteHolder struct {
 	mu     sync.RWMutex
 	latest serverInvite
+	OnSet  func(serverInvite)
 }
 
 func (h *inviteHolder) Set(rawURL string) {
 	h.mu.Lock()
+	notify := h.latest.URL == "" && rawURL != ""
 	h.latest = serverInvite{URL: rawURL, At: time.Now()}
+	invite := h.latest
+	onSet := h.OnSet
 	h.mu.Unlock()
+	if notify && onSet != nil {
+		onSet(invite)
+	}
 }
 
 func (h *inviteHolder) Get() (serverInvite, bool) {
