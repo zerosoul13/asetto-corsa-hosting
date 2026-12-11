@@ -98,6 +98,10 @@ B lost because default permissions can change and a mutable tag can point to dif
 - **Runner concurrency**: Start with one job at a time. Measure queue time and suite duration before deciding whether to add runner capacity or parallelism.
 - **Secrets**: No repository or environment secrets in ordinary pull-request checks. Any future secret-bearing trusted workflow must be separated, explicitly approved, and granted only the minimal secret and permission required.
 
+## Releases
+
+Version tags trigger a release workflow on the private runner. Only its release job receives `contents: write`; it publishes Windows and Linux hostd archives with SHA-256 checksums after tests pass.
+
 ## Verified Facts
 
 - The platform brief already selects Go, a bounded TLA+ lifecycle model, service-to-UI integration tests, and targeted lifecycle mutation testing.

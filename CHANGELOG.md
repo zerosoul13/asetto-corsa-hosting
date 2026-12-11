@@ -83,3 +83,9 @@
 ### Documentation
 
 - `docs/onboarding-ui-design.md`
+
+## 2026-12-11
+
+### Added
+
+- Added a tag-triggered release workflow that publishes Windows and Linux hostd artifacts with SHA-256 checksums.
