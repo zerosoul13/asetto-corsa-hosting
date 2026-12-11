@@ -24,6 +24,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
 
@@ -44,12 +45,13 @@ func main() {
 
 type config struct {
 	process.Config
-	listen       string
-	allowTailnet bool
-	autoStart    bool
-	tailnetHost  string
-	serverCfg    string // server_cfg.ini, for the game ports; empty turns reachability off
-	tailscale    string // tailscale CLI; empty searches the usual places
+	listen        string
+	allowTailnet  bool
+	autoStart     bool
+	tailnetHost   string
+	serverCfg     string // server_cfg.ini, for the game ports; empty turns reachability off
+	tailscale     string // tailscale CLI; empty searches the usual places
+	tailnetStatus func(context.Context) (reachability.Tailnet, error)
 }
 
 type stringsFlag []string
@@ -65,7 +67,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.Path, "server-path", "", "absolute path of the server executable (required)")
 	fs.StringVar(&c.Dir, "server-dir", "", "working directory of the server (default: the executable's directory)")
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
-	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "address of the admin screen (loopback by default)")
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "address of the admin screen (loopback by default; tailnet:PORT uses this host's Tailscale IPv4)")
 	fs.BoolVar(&c.allowTailnet, "allow-tailnet", false, "allow binding to a Tailscale IP; the screen has no login and anyone on your tailnet can control the server")
 	fs.BoolVar(&c.autoStart, "auto-start", false, "start the game server when hostd starts")
 	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
@@ -105,10 +107,23 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		c.Dir = filepath.Dir(c.Path)
 	}
 	c.Args = serverArgs
-	if err := web.ValidateListenAddr(c.listen, c.allowTailnet); err != nil {
-		return c, err
+	if isTailnetListen(c.listen) {
+		if !c.allowTailnet {
+			return c, errors.New("-listen tailnet requires -allow-tailnet")
+		}
+		_, port, err := net.SplitHostPort(c.listen)
+		if err != nil {
+			return c, err
+		}
+		if err := web.ValidateListenAddr(net.JoinHostPort("100.64.0.1", port), true); err != nil {
+			return c, err
+		}
+	} else {
+		if err := web.ValidateListenAddr(c.listen, c.allowTailnet); err != nil {
+			return c, err
+		}
 	}
-	if c.allowTailnet {
+	if c.allowTailnet && !isTailnetListen(c.listen) {
 		host, _, _ := net.SplitHostPort(c.listen)
 		if ip, err := netip.ParseAddr(host); err == nil && !ip.Unmap().IsLoopback() {
 			c.tailnetHost = ip.Unmap().String()
@@ -119,6 +134,10 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 
 func run(ctx context.Context, log *slog.Logger, args []string) error {
 	cfg, err := parseConfig(args, os.Stderr)
+	if err != nil {
+		return err
+	}
+	err = resolveTailnetListen(ctx, &cfg, log)
 	if err != nil {
 		return err
 	}
@@ -193,6 +212,52 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 		log.Warn("http shutdown", "error", err)
 	}
 	return stopServer(shutdownCtx, log, sup)
+}
+
+func isTailnetListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && host == "tailnet"
+}
+
+func resolveTailnetListen(ctx context.Context, cfg *config, log *slog.Logger) error {
+	if !isTailnetListen(cfg.listen) {
+		return nil
+	}
+
+	status := cfg.tailnetStatus
+	if status == nil {
+		cli := reachability.TailscaleCLI{Path: cfg.tailscale}
+		status = cli.Status
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tailnet, err := status(statusCtx)
+	if err != nil {
+		return fmt.Errorf("resolve -listen tailnet status: %w", err)
+	}
+	if !tailnet.Up {
+		reason := tailnet.Reason
+		if reason == "" {
+			reason = "unknown reason"
+		}
+		return fmt.Errorf("-listen tailnet: Tailscale is not available: %s", reason)
+	}
+	ip, err := netip.ParseAddr(tailnet.IPv4)
+	if err != nil || !ip.Is4() {
+		return fmt.Errorf("-listen tailnet: invalid Tailscale IPv4 address %q", tailnet.IPv4)
+	}
+	_, port, err := net.SplitHostPort(cfg.listen)
+	if err != nil {
+		return err
+	}
+	addr := net.JoinHostPort(ip.String(), port)
+	if err := web.ValidateListenAddr(addr, true); err != nil {
+		return err
+	}
+	cfg.listen = addr
+	cfg.tailnetHost = ip.String()
+	log.Info("resolved -listen tailnet", "address", addr)
+	return nil
 }
 
 func autoStartServer(ctx context.Context, enabled bool, sup *lifecycle.Supervisor) error {
