@@ -9,7 +9,7 @@ Run `hostd` and AssettoServer on a Linux server you already have, such as a Prox
 - An x86_64 Linux server with systemd and `apt-get`. Tested on Ubuntu 24.04 with 2 vCPU and 4 GB RAM. Other Ubuntu and Debian releases should work but are untested.
 - SSH access as a user with sudo.
 - Tailscale on the server and on each player's PC, so players can reach it.
-- On your own PC, the GitHub CLI (`gh`) signed in to this repository. The repository is private, so the server can't download releases by itself.
+- `git` on the server, and outbound HTTPS to GitHub. For a server without internet access, see [Offline servers](#offline-servers).
 
 You don't need the game's `content/` folder on the server. The example config tells AssettoServer to skip car checksum checks; see [Cheat protection](#cheat-protection).
 
@@ -25,13 +25,14 @@ You don't need the game's `content/` folder on the server. The example config te
 
 The examples run Magione with the Mazda MX-5 (`ks_mazda_miata`), which are Kunos content every player owns. AssettoServer recreates `data_track_params.ini` when it's missing, so you don't need it.
 
-## 1. Prepare the config
-
-On your PC, copy the examples and edit them:
+## 1. Get the files on the server
 
 ```bash
-cp -r deploy/linux/examples/cfg my-server-cfg
+git clone https://github.com/zerosoul13/asetto-corsa-hosting
+cp -r asetto-corsa-hosting/deploy/linux/examples/cfg my-server-cfg
 ```
+
+## 2. Edit the config
 
 - **`server_cfg.ini`:**
   - Set `ADMIN_PASSWORD`, at least 8 characters. AssettoServer refuses shorter ones, and the installer refuses the `CHANGE_ME` placeholder.
@@ -41,31 +42,19 @@ cp -r deploy/linux/examples/cfg my-server-cfg
 - **`entry_list.ini`:** add or remove `[CAR_n]` slots. Number them from 0 with no gaps. `MODEL` is a car folder name, such as `ks_mazda_miata`.
 - **`extra_cfg.yml`:** leave it as it is unless you know you need more.
 
-An existing AssettoServer config works too, even one from Windows: use its `cfg/` folder instead. The installer reads only `server_cfg.ini`, `entry_list.ini` and `extra_cfg.yml`.
+An existing AssettoServer config works too, even one from Windows: copy its `cfg/` folder to the server instead. The installer reads only `server_cfg.ini`, `entry_list.ini` and `extra_cfg.yml`.
 
-## 2. Download hostd
-
-On your PC:
+## 3. Install
 
 ```bash
-mkdir hostd-release && gh release download v0.1.1 -R zerosoul13/asetto-corsa-hosting \
-  -p 'hostd-v0.1.1-linux-amd64.tar.gz' -p SHA256SUMS -D hostd-release
-```
-
-The installer checks the archive against `SHA256SUMS`, so keep the two files together.
-
-## 3. Copy to the server and install
-
-```bash
-scp -r deploy/linux my-server-cfg hostd-release <user>@<server>:
-ssh <user>@<server> 'sudo ./linux/install.sh --cfg my-server-cfg --hostd-archive hostd-release/hostd-v0.1.1-linux-amd64.tar.gz'
+sudo asetto-corsa-hosting/deploy/linux/install.sh --cfg my-server-cfg
 ```
 
 The installer:
 
 1. Checks the config first, and changes nothing if it is incomplete.
 2. Installs `libicu`, which AssettoServer needs, and creates the `acserver` system user.
-3. Verifies and installs `hostd` to `/usr/local/bin/hostd`.
+3. Downloads `hostd` (v0.1.1 by default, or `--hostd-version vX.Y.Z`), verifies it against the release's `SHA256SUMS`, and installs it to `/usr/local/bin/hostd`.
 4. Downloads AssettoServer 0.0.54 for Linux, verifies its pinned checksum, and unpacks it to `/opt/assettoserver`.
 5. Installs the config to `/opt/assettoserver/cfg/`, readable only by `acserver`, since it holds your passwords.
 6. Installs and enables `hostd.service`, then starts it. `hostd` starts the game server.
@@ -91,7 +80,7 @@ The installer:
 | Status | `systemctl status hostd` |
 | Logs (hostd and the game server) | `journalctl -u hostd -f` |
 | Change the config | Edit your copy, then run `install.sh --cfg ...` again. It restarts only if something changed. |
-| Update hostd | Download the new release (step 2), then run `install.sh --hostd-archive ...` again. |
+| Update hostd | `git -C asetto-corsa-hosting pull`, then run `install.sh --hostd-version vX.Y.Z` again. |
 | Stop or start | `sudo systemctl stop hostd` stops the game server cleanly. `sudo systemctl start hostd` starts both. |
 
 `hostd` restarts automatically after a crash. It starts at boot and starts the game server with it (`-auto-start`).
@@ -99,6 +88,15 @@ The installer:
 ## Cheat protection
 
 Without `content/`, AssettoServer can't check players' car data, so the example sets `MissingCarChecksums: true`. To enforce the checks, copy each car's `content/cars/<car>/data.acd` from your Assetto Corsa install to `/opt/assettoserver/content/cars/<car>/` on the server. Then set `MissingCarChecksums: false` and run the installer again. Only copy content you own, for your own group's server.
+
+## Offline servers
+
+`install.sh` downloads AssettoServer from GitHub, so it needs outbound HTTPS. On a server without it, download both releases on another machine, copy them over, and follow [Manual install](#manual-install):
+
+- `hostd-v0.1.1-linux-amd64.tar.gz` and `SHA256SUMS` from this repository's [releases](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
+- `assetto-server-linux-x64.tar.gz` from [AssettoServer v0.0.54](https://github.com/compujuckel/AssettoServer/releases/tag/v0.0.54).
+
+`install.sh --hostd-archive FILE` exists for a server that reaches AssettoServer's releases but not this repository's.
 
 ## Manual install
 
