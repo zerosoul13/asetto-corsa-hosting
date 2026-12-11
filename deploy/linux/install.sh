@@ -18,15 +18,14 @@ set -euo pipefail
 HOSTD_VERSION="v0.1.1"
 REPO="zerosoul13/asetto-corsa-hosting"
 # AssettoServer is pinned with its checksum: its releases publish no SHA256SUMS.
-AS_VERSION="v0.0.54"
-AS_SHA256="1067344bd8a98e1fa3575c43a55dcc9ce64f4da20ae6db6da335715e4187e36f"
-AS_URL="https://github.com/compujuckel/AssettoServer/releases/download/${AS_VERSION}/assetto-server-linux-x64.tar.gz"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./assettoserver.env
+source "$HERE/assettoserver.env"
 
 PREFIX="/opt/assettoserver"
 BIN="/usr/local/bin/hostd"
 UNIT="/etc/systemd/system/hostd.service"
 SERVICE_USER="acserver"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cfg_dir=""
 hostd_archive=""

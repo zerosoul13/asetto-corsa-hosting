@@ -25,6 +25,10 @@ You don't need the game's `content/` folder on the server. The example config te
 
 The examples run Magione with the Mazda MX-5 (`ks_mazda_miata`), which are Kunos content every player owns. AssettoServer recreates `data_track_params.ini` when it's missing, so you don't need it.
 
+## Smoke-test hostd on Linux
+
+From the repository root, run `bash deploy/linux/smoke-test.sh`. It builds hostd, downloads and checksum-verifies AssettoServer 0.0.54 (cached under `~/.cache/ac-smoke`), starts both without systemd, waits up to 90 seconds for **Running**, then checks that hostd and the game server stop cleanly. It enables .NET invariant globalization to avoid a `libicu` dependency where the runtime supports it; if AssettoServer still reports a missing ICU library, install the distribution's `libicu` package. Set `SMOKE_TIMEOUT` to change the readiness timeout or `SMOKE_CACHE` to change the download cache.
+
 ## 1. Get the files on the server
 
 ```bash

@@ -96,6 +96,7 @@
 ### Added
 
 - Added `-version` flags to hostd and appd (#98).
+- Added a Linux CI smoke test that builds `hostd`, runs it with the real AssettoServer 0.0.54, verifies readiness, and checks clean shutdown (#54).
 - Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
 - Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).

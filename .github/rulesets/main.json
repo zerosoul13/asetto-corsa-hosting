@@ -31,6 +31,7 @@
           { "context": "lint" },
           { "context": "test" },
           { "context": "integration" },
+          { "context": "linux-smoke" },
           { "context": "tla" },
           { "context": "mutation" },
           { "context": "vulncheck" },
