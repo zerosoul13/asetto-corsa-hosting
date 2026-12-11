@@ -210,6 +210,24 @@ func TestRunningOnlyAfterLaunchObserved(t *testing.T) {
 	}
 }
 
+// The notice is chosen from the state right after the command, but the page
+// that shows it can be rendered after the process has already moved on. The
+// notice must still be true then.
+func TestAppliedNoticeStaysTrueAfterStateMovesOn(t *testing.T) {
+	e := newEnv(t)
+	loc := e.post("start").header.Get("Location")
+	e.adapter.NextLaunch(t).Succeed()
+	e.waitFor(lc.Running)
+
+	page := e.get(loc).body
+	if got := pageState(t, page); got != "Running" {
+		t.Fatalf("page state = %s, want Running", got)
+	}
+	if strings.Contains(page, "Waiting for the process to launch") {
+		t.Fatalf("Running page at %s still says it is waiting for the launch", loc)
+	}
+}
+
 func TestFailedShowsExitDetailsAndRetry(t *testing.T) {
 	e := newEnv(t)
 	if page := e.get("/").body; hasForm(page, "retry") {

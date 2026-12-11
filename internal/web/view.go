@@ -168,9 +168,11 @@ type notice struct {
 // notices holds every message a command can produce. A form submission
 // redirects with only the key, so the page never echoes caller text.
 var notices = map[string]notice{
-	"start-applied":    {"Start requested. Waiting for the process to launch.", "info"},
-	"retry-applied":    {"Retry requested. Waiting for the process to launch.", "info"},
-	"stop-applied":     {"Stop requested. Waiting for the process to exit.", "info"},
+	// Applied notices state only that the command was accepted: the process may
+	// have moved on by the time the page renders, and the card shows progress.
+	"start-applied":    {"Start accepted.", "info"},
+	"retry-applied":    {"Retry accepted.", "info"},
+	"stop-applied":     {"Stop accepted.", "info"},
 	"stopped":          {"Server stopped.", "ok"},
 	"already-starting": {"Already starting.", "info"},
 	"already-running":  {"Already running.", "info"},
