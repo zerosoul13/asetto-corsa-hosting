@@ -61,19 +61,24 @@ func (c *Checker) Run(ctx context.Context) Report {
 	if now == nil {
 		now = time.Now
 	}
-	tn, err := c.Tailscale.Status(ctx)
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, timeout)
+	tn, err := c.Tailscale.Status(statusCtx)
+	statusTimedOut := statusCtx.Err() == context.DeadlineExceeded
+	cancel()
 	if ctx.Err() != nil {
 		return Report{State: Unknown, CheckedAt: now()}
 	}
-	if err != nil {
+	if statusTimedOut {
+		tn = Tailnet{Reason: fmt.Sprintf("Tailscale status did not answer within %s", timeout)}
+	} else if err != nil {
 		tn = Tailnet{Reason: err.Error()}
 	}
 	var probes []Check
 	if tn.Up {
-		timeout := c.Timeout
-		if timeout <= 0 {
-			timeout = defaultTimeout
-		}
 		probes = []Check{
 			probeTCP(ctx, tn.IPv4, c.Ports.TCP, timeout),
 			probeHTTP(ctx, tn.IPv4, c.Ports.HTTP, timeout),
@@ -113,7 +118,13 @@ func probeHTTP(ctx context.Context, ip string, port int, timeout time.Duration) 
 	// through an HTTP_PROXY from the environment.
 	tr := &http.Transport{}
 	defer tr.CloseIdleConnections()
-	resp, err := (&http.Client{Transport: tr}).Do(req)
+	client := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		check.Detail = err.Error()
 		return check

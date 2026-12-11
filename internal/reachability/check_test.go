@@ -115,6 +115,13 @@ type fakeTailscale struct {
 
 func (f fakeTailscale) Status(context.Context) (Tailnet, error) { return f.tn, f.err }
 
+type blockingTailscale struct{}
+
+func (blockingTailscale) Status(ctx context.Context) (Tailnet, error) {
+	<-ctx.Done()
+	return Tailnet{}, ctx.Err()
+}
+
 // gameServer starts a TCP listener and an HTTP server on 127.0.0.1 and
 // returns the ports a Checker should probe.
 func gameServer(t *testing.T, infoStatus int) Ports {
@@ -221,6 +228,62 @@ func TestCheckerRunStatusErrorDetail(t *testing.T) {
 	r := c.Run(context.Background())
 	if len(r.Checks) != 1 || !strings.Contains(r.Checks[0].Detail, "tailscale: not found") {
 		t.Fatalf("Checks = %+v, want the status error in a check", r.Checks)
+	}
+}
+
+func TestCheckerRunStatusTimeout(t *testing.T) {
+	timeout := 60 * time.Millisecond
+	c := &Checker{Tailscale: blockingTailscale{}, Timeout: timeout}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	r := c.Run(ctx)
+	elapsed := time.Since(start)
+
+	if elapsed < timeout {
+		t.Errorf("Run returned in %v, before timeout %v", elapsed, timeout)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Errorf("Run took %v, want it to return near timeout %v", elapsed, timeout)
+	}
+	if r.State != TailscaleUnavailable {
+		t.Fatalf("State = %q, want %q", r.State, TailscaleUnavailable)
+	}
+	if len(r.Checks) != 1 || !strings.Contains(r.Checks[0].Detail, "Tailscale status did not answer within "+timeout.String()) {
+		t.Fatalf("Checks = %+v, want timeout reason", r.Checks)
+	}
+}
+
+func TestCheckerRunHTTPDoesNotFollowRedirect(t *testing.T) {
+	redirectedRequests := make(chan struct{}, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectedRequests <- struct{}{}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirect.Close()
+
+	c := &Checker{
+		Tailscale: fakeTailscale{tn: Tailnet{Up: true, IPv4: "127.0.0.1"}},
+		Ports:     Ports{TCP: closedPort(t), HTTP: portOf(t, redirect.Listener.Addr().String())},
+		Timeout:   time.Second,
+	}
+	r := c.Run(context.Background())
+	httpCheck, ok := findCheck(r.Checks, "HTTP 127.0.0.1:"+strconv.Itoa(c.Ports.HTTP)+"/INFO")
+	if !ok {
+		t.Fatalf("missing HTTP check in %+v", r.Checks)
+	}
+	if httpCheck.OK || httpCheck.Detail != "GET /INFO returned 302 Found" {
+		t.Errorf("HTTP check = %+v, want failed 302 response", httpCheck)
+	}
+	select {
+	case <-redirectedRequests:
+		t.Error("redirect target received a request, want none")
+	default:
 	}
 }
 
