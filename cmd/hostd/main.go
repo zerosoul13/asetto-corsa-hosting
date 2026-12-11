@@ -165,6 +165,14 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
+	var contentState *contentHolder
+	if cfg.contentDir != "" {
+		contentState = newContentHolder()
+		contentState.startScan(func() contentScanResult {
+			return scanContentDir(cfg.contentDir)
+		}, log)
+	}
+
 	if cfg.autoStart {
 		log.Info("auto-start requested")
 	}
@@ -176,6 +184,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
 		return invite.URL, ok
+	}
+	if contentState != nil {
+		opts.Content = contentState.Snapshot
 	}
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
 	if checker == nil {

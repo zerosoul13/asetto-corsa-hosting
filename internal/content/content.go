@@ -195,7 +195,15 @@ var ripSources = []string{
 	"codemasters", // Codemasters: DiRT, GRID and F1 cars and tracks
 }
 
+// ripIDs are ids known to be rips whose ui files credit the converter.
+var ripIDs = map[string]bool{
+	"bathurst_fm7": true,
+}
+
 func origin(kunos map[string]bool, id string, authors ...string) Origin {
+	if ripIDs[id] {
+		return DoNotShare
+	}
 	for _, a := range authors {
 		words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(a), func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsDigit(r)

@@ -126,7 +126,9 @@
       const res = await fetch("/api/status", { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const view = await res.json();
-      const changed = await apply(view, focusKey());
+      const key = focusKey();
+      const changed = await apply(view, key);
+      if (manual && !changed) await swapPage(key);
       if (changed) say(stateMessage(view));
       else if (manual) say(`Refreshed. ${stateMessage(view)}`);
     } catch {

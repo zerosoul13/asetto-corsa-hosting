@@ -230,6 +230,7 @@ h1:focus { outline: none; }
 .tone-bad { --tone: var(--bad); --tone-rgb: 255, 128, 120; }
 .tone-idle { --tone: var(--idle); --tone-rgb: 182, 188, 200; }
 .tone-unknown { --tone: var(--unknown); --tone-rgb: 169, 180, 204; }
+.tone-info { --tone: var(--info); --tone-rgb: 138, 184, 255; }
 
 .instance-head {
   display: flex;
@@ -406,6 +407,37 @@ h1 {
 .reach-action { margin-top: 12px; }
 .fine { margin-top: 6px; color: var(--muted); font-size: 13px; }
 
+.content-message { color: var(--text-2); overflow-wrap: anywhere; }
+.content-error { color: var(--bad); margin-top: 10px; }
+.content-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.content-count { display: inline-flex; align-items: center; gap: 8px; }
+.content-count .num { color: var(--text-2); }
+.content-details { display: grid; gap: 10px; }
+.content-details details { border-top: 1px solid var(--border); }
+.content-details summary {
+  padding: 10px 0;
+  color: var(--text-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.content-details .table-wrap { margin: 0 -20px -20px; }
+.inventory { width: 100%; border-collapse: collapse; }
+.inventory th {
+  padding: 9px 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.inventory td { padding: 10px 12px; border-top: 1px solid var(--border); vertical-align: baseline; }
+.inventory th:first-child, .inventory td:first-child { padding-left: 20px; }
+.inventory th:last-child, .inventory td:last-child { padding-right: 20px; }
+.inventory tbody tr:hover { background: rgba(255, 255, 255, .02); }
+.origin-badge { white-space: nowrap; }
+.content-details .empty { padding: 0 0 10px; }
+
 .invite-link {
   display: flex;
   flex-wrap: wrap;
@@ -519,6 +551,7 @@ h1 {
   .actions .btn { width: 100%; }
   .actions-hint { margin-left: 0; flex-basis: 100%; }
   .table-wrap { margin: 0 -16px -16px; }
+  .content-details .table-wrap { margin: 0 -16px -16px; }
   /* Each transition becomes a two-line row: change and time, then cause. */
   .history thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .history tr {

@@ -162,6 +162,62 @@
     {{end}}
   </div>
 
+  <section class="card content-card" aria-labelledby="content-title">
+    <h2 class="card-title" id="content-title">Installed content</h2>
+    {{if not .ContentSet}}
+    <p class="content-message">Pass <span class="num">-content-dir</span> with the game's content folder path (for example: <span class="num">C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content</span>).</p>
+    {{else if .Content.Scanning}}
+    <p class="content-message" role="status">Scanning content…</p>
+    {{else}}
+    <div class="content-counts" aria-label="Content counts by origin">
+      {{range .ContentCounts}}
+      <span class="content-count"><span class="chip tone-{{.Tone}}">{{.Label}}</span><span class="num">{{.Count}}</span></span>
+      {{end}}
+    </div>
+    {{if .Content.Err}}
+    <p class="content-message content-error" role="status">{{.Content.Err}}</p>
+    {{else if .Content.Errors}}
+    <p class="content-message">Scan completed with {{.Content.Errors}} item errors.</p>
+    {{end}}
+    <div class="content-details">
+      <details>
+        <summary>Cars ({{len .Content.Inventory.Cars}})</summary>
+        {{if .Content.Inventory.Cars}}
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Cars table, scrollable">
+          <table class="inventory">
+            <thead><tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">Author</th><th scope="col">Origin</th></tr></thead>
+            <tbody>
+            {{range .Content.Inventory.Cars}}
+              <tr><td class="num">{{.ID}}</td><td>{{.Name}}</td><td>{{.Author}}</td><td><span class="chip origin-badge tone-{{originTone .Origin}}">{{.Origin}}</span></td></tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <p class="empty">No cars found.</p>
+        {{end}}
+      </details>
+      <details>
+        <summary>Tracks ({{len .Content.Inventory.Tracks}})</summary>
+        {{if .Content.Inventory.Tracks}}
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tracks table, scrollable">
+          <table class="inventory">
+            <thead><tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">Author</th><th scope="col">Layouts</th><th scope="col">Origin</th></tr></thead>
+            <tbody>
+            {{range .Content.Inventory.Tracks}}
+              <tr><td class="num">{{.ID}}</td><td>{{.Name}}</td><td>{{.Author}}</td><td class="num">{{len .Layouts}}</td><td><span class="chip origin-badge tone-{{originTone .Origin}}">{{.Origin}}</span></td></tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <p class="empty">No tracks found.</p>
+        {{end}}
+      </details>
+    </div>
+    {{end}}
+  </section>
+
   {{if and (eq .View.State "Running") .View.Invite}}
   <section class="card invite" aria-labelledby="invite-title">
     <h2 class="card-title" id="invite-title">Invite link</h2>

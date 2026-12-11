@@ -18,9 +18,11 @@ func TestScan(t *testing.T) {
 		// Mod editors write a BOM, raw newlines inside strings and trailing commas.
 		"cars/mod_car/ui/ui_car.json": file("\xef\xbb\xbf{\"name\": \"Mod Car\", \"description\": \"line one\n\tline two\", \"author\": \"Someone\", \"version\": \"1.2\", \"tags\": [\"a\", \"b\",],}"),
 		// A "ks_" prefix alone is not Kunos.
-		"cars/ks_fake/ui/ui_car.json": file(`{"name": "Fake"}`),
-		"cars/broken/ui/ui_car.json":  file(`{"name": `),
-		"cars/README.txt":             file("not a car"),
+		"cars/ks_fake/ui/ui_car.json":              file(`{"name": "Fake"}`),
+		"cars/broken/ui/ui_car.json":               file(`{"name": `),
+		"cars/bathurst_fm7/ui/ui_car.json":         file(`{"name": "Bathurst", "author": "Terra21 & Jim Lloyd"}`),
+		"cars/bathurst_fm7_variant/ui/ui_car.json": file(`{"name": "Not on the denylist", "author": "Terra21 & Jim Lloyd"}`),
+		"cars/README.txt":                          file("not a car"),
 
 		"tracks/ks_brands_hatch/ui/gp/ui_track.json":     file(`{"name": "Brands Hatch GP"}`),
 		"tracks/ks_brands_hatch/ui/indy/ui_track.json":   file(`{"name": "Brands Hatch Indy"}`),
@@ -40,6 +42,8 @@ func TestScan(t *testing.T) {
 
 	wantCars := []content.Car{
 		{ID: "abarth500", Name: "Abarth 500 EsseEsse", Origin: content.Kunos},
+		{ID: "bathurst_fm7", Name: "Bathurst", Author: "Terra21 & Jim Lloyd", Origin: content.DoNotShare},
+		{ID: "bathurst_fm7_variant", Name: "Not on the denylist", Author: "Terra21 & Jim Lloyd", Origin: content.ThirdParty},
 		{ID: "broken", Origin: content.ThirdParty},
 		{ID: "ks_fake", Name: "Fake", Origin: content.ThirdParty},
 		{ID: "mod_car", Name: "Mod Car", Author: "Someone", Version: "1.2", Origin: content.ThirdParty},

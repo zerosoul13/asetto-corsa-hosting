@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
@@ -63,6 +64,40 @@ type change struct {
 	CauseLabel string    `json:"causeLabel"`
 	At         time.Time `json:"at"`
 	Detail     string    `json:"detail"`
+}
+
+type contentOriginCount struct {
+	Label string
+	Count int
+	Tone  string
+}
+
+func contentCounts(inv content.Inventory) []contentOriginCount {
+	counts := map[content.Origin]int{}
+	for _, car := range inv.Cars {
+		counts[car.Origin]++
+	}
+	for _, track := range inv.Tracks {
+		counts[track.Origin]++
+	}
+	return []contentOriginCount{
+		{Label: string(content.Kunos), Count: counts[content.Kunos], Tone: "idle"},
+		{Label: string(content.ThirdParty), Count: counts[content.ThirdParty], Tone: "info"},
+		{Label: string(content.DoNotShare), Count: counts[content.DoNotShare], Tone: "bad"},
+	}
+}
+
+func originTone(origin content.Origin) string {
+	switch origin {
+	case content.Kunos:
+		return "idle"
+	case content.ThirdParty:
+		return "info"
+	case content.DoNotShare:
+		return "bad"
+	default:
+		return "unknown"
+	}
 }
 
 var tones = map[lifecycle.State]string{
