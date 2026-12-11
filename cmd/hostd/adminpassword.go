@@ -38,7 +38,7 @@ func (c *config) loadAdminPassword() error {
 // trimmed, at least minAdminPasswordLen characters. On Unix the file must not
 // be readable or writable by group or others, as ssh requires of private keys.
 func readAdminPassword(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: the operator names this file with -admin-password-file
 	if err != nil {
 		return "", fmt.Errorf("-admin-password-file: %w", err)
 	}
