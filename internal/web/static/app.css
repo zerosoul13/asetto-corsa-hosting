@@ -422,10 +422,6 @@ h1 {
   font-size: 12px;
   font-weight: 600;
 }
-.invite-tag {
-  color: var(--muted);
-  font-size: 12px;
-}
 .invite-link a {
   color: var(--info);
   font-family: var(--mono);
