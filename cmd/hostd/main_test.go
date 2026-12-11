@@ -95,6 +95,16 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
+func TestRunPrintsVersion(t *testing.T) {
+	var out strings.Builder
+	if err := run(context.Background(), slog.Default(), []string{"-version"}, &out); err != nil {
+		t.Fatalf("run() error = %v, want nil", err)
+	}
+	if got, want := out.String(), "dev\n"; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
 func TestResolveTailnetListen(t *testing.T) {
 	tests := []struct {
 		name       string

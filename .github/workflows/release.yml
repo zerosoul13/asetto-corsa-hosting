@@ -36,9 +36,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build dist
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/hostd.exe ./cmd/hostd
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/hostd ./cmd/hostd
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/appd ./cmd/appd
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG}" -o build/hostd.exe ./cmd/hostd
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG}" -o build/hostd ./cmd/hostd
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_TAG}" -o build/appd ./cmd/appd
           go run ./tools/release zip -o "dist/hostd-${RELEASE_TAG}-windows-amd64.zip" build/hostd.exe README.md CHANGELOG.md
           tar -czf "dist/hostd-${RELEASE_TAG}-linux-amd64.tar.gz" -C build hostd -C "$GITHUB_WORKSPACE" README.md CHANGELOG.md
           tar -czf "dist/appd-${RELEASE_TAG}-linux-amd64.tar.gz" -C build appd -C "$GITHUB_WORKSPACE" README.md CHANGELOG.md

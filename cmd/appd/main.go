@@ -23,12 +23,14 @@ import (
 
 const shutdownTimeout = 15 * time.Second
 
+var version = "dev"
+
 func main() {
 	level := new(slog.LevelVar)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := run(ctx, log, level, os.Args[1:])
+	err := run(ctx, log, level, os.Args[1:], os.Stdout)
 	stop()
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -40,9 +42,10 @@ func main() {
 }
 
 type config struct {
-	listen string
-	db     string
-	level  slog.Level
+	listen      string
+	db          string
+	level       slog.Level
+	showVersion bool
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -50,11 +53,15 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	var level string
 	fs := flag.NewFlagSet("appd", flag.ContinueOnError)
 	fs.SetOutput(usage)
+	fs.BoolVar(&c.showVersion, "version", false, "print the appd version")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:8090", "address to serve HTTP on")
 	fs.StringVar(&c.db, "db", "", "path of the SQLite database file; its directory must exist (required)")
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.showVersion {
+		return c, nil
 	}
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -90,10 +97,14 @@ func isPlainLevel(s string) bool {
 	return false
 }
 
-func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string) error {
+func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
 	cfg, err := parseConfig(args, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if cfg.showVersion {
+		_, writeErr := fmt.Fprintln(stdout, version)
+		return writeErr
 	}
 	level.Set(cfg.level)
 
@@ -130,7 +141,7 @@ func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []str
 func serve(ctx context.Context, log *slog.Logger, srv *http.Server, ln net.Listener) error {
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	log.Info("appd listening", "addr", ln.Addr().String())
+	log.Info("appd listening", "version", version, "addr", ln.Addr().String())
 
 	select {
 	case err := <-served:

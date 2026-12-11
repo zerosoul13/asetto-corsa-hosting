@@ -91,6 +91,8 @@ tar -xzf "$work/$hostd_tgz" -C "$work" hostd
 if ! cmp -s "$work/hostd" "$BIN"; then
   install -m 755 "$work/hostd" "$BIN"; changed=1
 fi
+# Releases before v0.2.1 have no -version flag; a rollback must not abort here.
+log "hostd $("$BIN" -version 2>/dev/null || echo "$HOSTD_VERSION (no -version flag)")"
 
 log "Downloading AssettoServer $AS_VERSION"
 curl -fsSL -o "$work/as.tgz" "$AS_URL"
