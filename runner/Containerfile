@@ -1,0 +1,31 @@
+FROM ubuntu:24.04
+
+ARG RUNNER_VERSION=2.339.0
+ARG RUNNER_SHA256=f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV RUNNER_HOME=/home/runner/actions-runner
+
+RUN printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99rootless-build \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl git build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin runner \
+    && mkdir -p /opt/actions-runner \
+    && curl --fail --location --silent --show-error \
+        "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+        --output /tmp/actions-runner.tar.gz \
+    && printf '%s  %s\n' "$RUNNER_SHA256" /tmp/actions-runner.tar.gz | sha256sum --check \
+    && tar -xzf /tmp/actions-runner.tar.gz --no-same-owner --directory /opt/actions-runner \
+    && rm /tmp/actions-runner.tar.gz \
+    && /opt/actions-runner/bin/installdependencies.sh \
+    && chmod -R a+rX /opt/actions-runner
+
+COPY configure-runner.sh /usr/local/bin/configure-runner
+COPY entrypoint.sh /usr/local/bin/runner-entrypoint
+RUN chmod 755 /usr/local/bin/configure-runner /usr/local/bin/runner-entrypoint
+
+USER 10001:10001
+WORKDIR /tmp
+ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
