@@ -20,12 +20,18 @@ const timeout = 5 * time.Second
 
 const helperEnv = "GO_WANT_HELPER_PROCESS"
 
+// helperLifetime bounds a blocking helper, so one orphaned by a crashed test
+// binary does not outlive the run.
+const helperLifetime = time.Minute
+
 // TestHelperProcess is the child process the other tests launch. It does
 // nothing unless helperEnv is set. Modes:
 //
 //	exit N    exit with code N
 //	serve     print "ready", then exit 0 on SIGTERM
 //	stubborn  ignore SIGTERM, print "ready", then block
+//
+// A blocking mode exits 101 after helperLifetime.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv(helperEnv) != "1" {
 		return
@@ -44,12 +50,17 @@ func TestHelperProcess(t *testing.T) {
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGTERM)
 		fmt.Println("ready")
-		<-term
-		os.Exit(0)
+		select {
+		case <-term:
+			os.Exit(0)
+		case <-time.After(helperLifetime):
+			os.Exit(101)
+		}
 	case "stubborn":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Println("ready")
-		time.Sleep(time.Hour)
+		time.Sleep(helperLifetime)
+		os.Exit(101)
 	}
 	os.Exit(100)
 }
