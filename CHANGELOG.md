@@ -96,3 +96,4 @@
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
 - Added installed car and track inventory to the host screen, classifying content as Kunos, third-party, or do not share (PR #29).
 - Added a tag-triggered release workflow that publishes Windows and Linux hostd artifacts with SHA-256 checksums.
+- Added Content Manager download offers for mod content (#21): hostd writes `cfg/cm_content/content.json` from the operator's `cfg/hostd-downloads.json` at startup and before every Start. Only third-party content over https is offered; Kunos and do-not-share content is refused with a reason on the host screen, which also warns when `extra_cfg.yml` lacks `EnableServerDetails: true`.

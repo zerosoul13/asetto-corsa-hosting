@@ -1,0 +1,15 @@
+{
+  "cars": {
+    "rss_formula_hybrid": {
+      "url": "https://www.racesimstudio.com/download/rss_formula_hybrid",
+      "version": "1.4"
+    },
+    "tc_gt86": {
+      "url": "https://example.com/tc_gt86.7z"
+    }
+  },
+  "track": {
+    "url": "https://example.com/srp.7z",
+    "version": "0.9.2"
+  }
+}
