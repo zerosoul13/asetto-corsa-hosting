@@ -2,7 +2,8 @@
 (***************************************************************************)
 (* Bounded model of internal/lifecycle: the transition table in machine.go *)
 (* driven by operator commands and by the supervisor's process goroutines, *)
-(* which post Launched/LaunchFailed/Exited for their own attempt, in order, *)
+(* which post Launched/Ready/LaunchFailed/Exited for their own attempt, in  *)
+(* order,                                                                  *)
 (* onto one FIFO channel. A cancelled launch may still succeed, and any    *)
 (* live process may exit on its own at any time.                           *)
 (*                                                                         *)
@@ -14,7 +15,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANT MaxGen   \* number of process attempts explored
 
 Gens  == 1..MaxGen
-Live  == {"launching", "alive"}
+Live  == {"launching", "alive", "ready"}
 
 VARIABLES
     state,      \* Machine.State
@@ -29,9 +30,9 @@ vars == <<state, gen, proc, killed, queue, unexpected>>
 TypeOK ==
     /\ state \in {"Stopped", "Starting", "Running", "Stopping", "Failed"}
     /\ gen \in 0..MaxGen
-    /\ proc \in [Gens -> {"none", "launching", "alive", "dead"}]
+    /\ proc \in [Gens -> {"none", "launching", "alive", "ready", "dead"}]
     /\ killed \subseteq Gens
-    /\ queue \in Seq([type : {"Launched", "LaunchFailed", "Exited"}, gen : Gens])
+    /\ queue \in Seq([type : {"Launched", "Ready", "LaunchFailed", "Exited"}, gen : Gens])
     /\ unexpected \in BOOLEAN
 
 Init ==
@@ -82,8 +83,16 @@ LaunchFails(g) ==
     /\ Post("LaunchFailed", g)
     /\ UNCHANGED <<state, gen, killed, unexpected>>
 
-Exits(g) ==
+\* The ready line matched, or no ready pattern is set. A process that never
+\* reports ready is killed at the readiness timeout, which Exits covers.
+ReportsReady(g) ==
     /\ proc[g] = "alive"
+    /\ proc' = [proc EXCEPT ![g] = "ready"]
+    /\ Post("Ready", g)
+    /\ UNCHANGED <<state, gen, killed, unexpected>>
+
+Exits(g) ==
+    /\ proc[g] \in {"alive", "ready"}
     /\ proc' = [proc EXCEPT ![g] = "dead"]
     /\ Post("Exited", g)
     /\ UNCHANGED <<state, gen, killed, unexpected>>
@@ -91,10 +100,13 @@ Exits(g) ==
 \* ---- The supervisor applies the oldest observation (Transition).
 
 Rule(s, t) ==
-    CASE s = "Starting" /\ t = "Launched"     -> "Running"
+    CASE s = "Starting" /\ t = "Launched"     -> "Starting"
+      [] s = "Starting" /\ t = "Ready"        -> "Running"
       [] s = "Starting" /\ t = "LaunchFailed" -> "Failed"
+      [] s = "Starting" /\ t = "Exited"       -> "Failed"
       [] s = "Running"  /\ t = "Exited"       -> "Failed"
       [] s = "Stopping" /\ t = "Launched"     -> "Stopping"  \* + Terminate
+      [] s = "Stopping" /\ t = "Ready"        -> "Stopping"  \* NoOp
       [] s = "Stopping" /\ t = "LaunchFailed" -> "Stopped"
       [] s = "Stopping" /\ t = "Exited"       -> "Stopped"
       [] OTHER                                -> "Rejected"
@@ -118,7 +130,7 @@ Deliver ==
 
 Next ==
     \/ Start \/ Stop \/ Retry \/ Deliver
-    \/ \E g \in Gens : LaunchSucceeds(g) \/ LaunchFails(g) \/ Exits(g)
+    \/ \E g \in Gens : LaunchSucceeds(g) \/ LaunchFails(g) \/ ReportsReady(g) \/ Exits(g)
 
 \* The supervisor drains its channel, every launch resolves, and a process
 \* that was asked to stop does exit. A process nobody stopped may run forever.
@@ -132,9 +144,9 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 ---------------------------------------------------------------------------
 \* Safety.
 
-\* The UI reports Running only after the process was observed alive.
-RunningOnlyAfterObservedAlive ==
-    state = "Running" => proc[gen] \in {"alive", "dead"}
+\* The UI reports Running only after the process was observed ready.
+RunningOnlyAfterObservedReady ==
+    state = "Running" => proc[gen] \in {"ready", "dead"}
 
 \* No process outlives a stop request unnoticed, and none but the current
 \* attempt runs without having been asked to stop.
