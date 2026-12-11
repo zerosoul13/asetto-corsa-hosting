@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -60,6 +61,22 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "loopback address of the admin screen")
 	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
+	// AssettoServer logs this line once its TCP and UDP listeners are up, when
+	// it starts the main update loop (v0.0.54):
+	// https://github.com/compujuckel/AssettoServer/blob/v0.0.54/AssettoServer/Server/ACServer.cs#L189
+	// It is not the default because nothing here has run AssettoServer to
+	// confirm it.
+	fs.Func("ready-log", "regular expression for the server log line (stdout or stderr) that means it is ready; "+
+		"Starting holds until a line matches (default: none, Running as soon as the process starts). "+
+		"For AssettoServer use 'Starting update loop with an update rate of'", func(v string) error {
+		if v == "" {
+			return errors.New("must not be empty")
+		}
+		re, err := regexp.Compile(v)
+		c.ReadyPattern = re
+		return err
+	})
+	fs.DurationVar(&c.ReadyTimeout, "ready-timeout", process.DefaultReadyTimeout, "with -ready-log, how long Starting waits for the ready line before killing the server")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
