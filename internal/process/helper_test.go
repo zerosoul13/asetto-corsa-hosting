@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -30,6 +32,11 @@ const helperLifetime = time.Minute
 //	exit N    exit with code N
 //	serve     print "ready", then exit 0 on SIGTERM
 //	stubborn  ignore SIGTERM, print "ready", then block
+//	boot F    print boot lines, read file F (a FIFO the test writes to release
+//	          it), print "SERVER READY" and a partial line, then serve
+//	flood     print a 1 MiB line, then "SERVER READY", then serve
+//	orphan    start a grandchild that keeps stdout open, then exit 0
+//	drip      write to stdout every 10ms until the write fails
 //
 // A blocking mode exits 101 after helperLifetime.
 func TestHelperProcess(t *testing.T) {
@@ -47,15 +54,36 @@ func TestHelperProcess(t *testing.T) {
 		code, _ := strconv.Atoi(args[1])
 		os.Exit(code)
 	case "serve":
-		term := make(chan os.Signal, 1)
-		signal.Notify(term, syscall.SIGTERM)
 		fmt.Println("ready")
-		select {
-		case <-term:
-			os.Exit(0)
-		case <-time.After(helperLifetime):
-			os.Exit(101)
+		serve()
+	case "boot":
+		fmt.Print("booting\r\n")
+		fmt.Fprint(os.Stderr, "warming up\n")
+		if _, err := os.ReadFile(args[1]); err != nil {
+			os.Exit(102)
 		}
+		fmt.Fprint(os.Stderr, "SERVER READY\r\n")
+		fmt.Print("tail without newline")
+		serve()
+	case "flood":
+		fmt.Println(strings.Repeat("x", 1<<20))
+		fmt.Println("SERVER READY")
+		serve()
+	case "orphan":
+		exe, _ := os.Executable()
+		grandchild := exec.CommandContext(context.Background(), exe, "-test.run=^TestHelperProcess$", "--", "drip")
+		grandchild.Stdout = os.Stdout
+		if err := grandchild.Start(); err != nil {
+			os.Exit(102)
+		}
+		os.Exit(0)
+	case "drip":
+		// Ends with SIGPIPE once the pipe's reader is gone.
+		for range helperLifetime / (10 * time.Millisecond) {
+			fmt.Print(".")
+			time.Sleep(10 * time.Millisecond)
+		}
+		os.Exit(101)
 	case "stubborn":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Println("ready")
@@ -63,6 +91,18 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(101)
 	}
 	os.Exit(100)
+}
+
+// serve exits 0 on SIGTERM, or 101 after helperLifetime.
+func serve() {
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	select {
+	case <-term:
+		os.Exit(0)
+	case <-time.After(helperLifetime):
+		os.Exit(101)
+	}
 }
 
 // helper returns a Config that launches this test binary in the given mode.

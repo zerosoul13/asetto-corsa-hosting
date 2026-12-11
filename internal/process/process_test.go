@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		"empty path":     {},
 		"relative path":  {Path: "acServer"},
 		"negative grace": {Path: abs, StopGrace: -time.Second},
+		"negative ready timeout": {
+			Path: abs, ReadyPattern: regexp.MustCompile("ready"), ReadyTimeout: -time.Second,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := process.New(cfg); err == nil {
