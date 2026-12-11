@@ -40,9 +40,9 @@ Although the initial target is a small team or group of friends, the platform is
 
 ## Platform Direction
 
-The current proof of concept is a Go-based `hostd` service for one Assetto Corsa server process on a Windows host. It provides lifecycle controls, readiness-aware startup, optional auto-start, reachability checks, join links, and an installed-content inventory. Linux builds are published, but Assetto Corsa server runtime compatibility on Linux still needs validation.
+The current proof of concept is a Go-based `hostd` service for one Assetto Corsa server process on a Windows host. It provides lifecycle controls, readiness-aware startup, optional auto-start, reachability checks, join links, and an installed-content inventory. It also runs on Linux: AssettoServer and `hostd` were validated on an Ubuntu 24.04 Proxmox VM, where a player joined over Tailscale (#42).
 
-Linux virtual machines are the intended service-provider target for scalable, repeatable hosting. Their Assetto Corsa runtime compatibility and operating benefits must be validated before they replace the proof-of-concept host model.
+Linux virtual machines are the intended service-provider target for scalable, repeatable hosting. The runtime works on Linux. The multi-tenant platform built on it is described in [the Linux VM platform design](docs/linux-vm-platform-design.md).
 
 The broader platform direction includes:
 
@@ -71,6 +71,7 @@ This repository contains a working host-side proof of concept alongside design d
 - Start, stop, and retry a server process; report `Running` only after its configured ready signal. `-auto-start` optionally starts the server when `hostd` starts.
 - A local admin screen with server and network reachability status, copyable internet and Tailscale join links, and installed car/track inventory classified as Kunos, third-party, or do not share.
 - Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in.
+- A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
 - Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
 

@@ -1,0 +1,8 @@
+# Minimal AssettoServer extra_cfg.yml. Keys left out keep AssettoServer's defaults.
+# Full reference: https://assettoserver.org/docs/
+# Content Manager shows server details and offers missing-content downloads (hostd's cm_content).
+EnableServerDetails: true
+IgnoreConfigurationErrors:
+  # The server has no content/ folder, so it cannot check car data.acd checksums.
+  # Copy content/cars/<car>/data.acd to the server and set this to false to enforce them.
+  MissingCarChecksums: true

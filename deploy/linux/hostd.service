@@ -7,7 +7,8 @@
 #   acserver                        system user: useradd --system --home /opt/assettoserver --shell /usr/sbin/nologin acserver
 #   libicu74                        needed by AssettoServer
 #
-# Install: copy to /etc/systemd/system/, then systemctl daemon-reload && systemctl enable --now hostd.
+# Install with install.sh next to this file (see README.md), or copy it to
+# /etc/systemd/system/ and run systemctl daemon-reload && systemctl enable --now hostd.
 # The admin screen listens on loopback only; reach it with ssh -L 8080:127.0.0.1:8080.
 [Unit]
 Description=hostd - Assetto Corsa server lifecycle
