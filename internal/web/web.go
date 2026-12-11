@@ -126,6 +126,7 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	h.mux.HandleFunc("GET /{$}", h.page)
 	h.mux.HandleFunc("GET /api/status", h.status)
 	h.mux.HandleFunc("GET /api/content", h.content)
+	h.mux.HandleFunc("GET /metrics", h.metrics)
 	h.mux.HandleFunc("POST /actions/{action}", h.action)
 	h.mux.HandleFunc("POST /reachability/check", h.checkReachability)
 	h.mux.HandleFunc("GET /config", h.configPage)

@@ -70,6 +70,7 @@ This repository contains a working host-side proof of concept alongside design d
 
 - Start, stop, and retry a server process; report `Running` only after its configured ready signal. `-auto-start` optionally starts the server when `hostd` starts.
 - A local admin screen with server and network reachability status, copyable internet and Tailscale join links, and installed car/track inventory classified as Kunos, third-party, or do not share.
+- Loopback-only `/metrics` endpoint with lifecycle transition counters and readiness/stop duration histograms.
 - Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in.
 - A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
