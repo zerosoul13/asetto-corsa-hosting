@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -63,7 +64,7 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	h := &handle{proc: cmd.Process, done: make(chan struct{})}
+	h := &handle{proc: cmd.Process, grace: a.cfg.StopGrace, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
 		h.exit = exitInfo(cmd.ProcessState, err, time.Now())
@@ -75,9 +76,11 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 // handle is a launched process. A goroutine started by Launch reaps it, so
 // the process never lingers as a zombie whether or not anyone calls Wait.
 type handle struct {
-	proc *os.Process
-	done chan struct{} // closed once exit is set
-	exit lifecycle.ExitInfo
+	proc  *os.Process
+	grace time.Duration
+	done  chan struct{} // closed once exit is set
+	exit  lifecycle.ExitInfo
+	stop  sync.Once
 }
 
 func (h *handle) Wait() lifecycle.ExitInfo {
@@ -85,11 +88,27 @@ func (h *handle) Wait() lifecycle.ExitInfo {
 	return h.exit
 }
 
+// Terminate asks the process to stop and kills it if it is still running
+// after the grace period. Only the first call acts.
 func (h *handle) Terminate() error {
-	if err := h.proc.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return err
+	var err error
+	h.stop.Do(func() {
+		if err = interrupt(h.proc); errors.Is(err, os.ErrProcessDone) {
+			err = nil
+		}
+		go h.killAfterGrace()
+	})
+	return err
+}
+
+func (h *handle) killAfterGrace() {
+	timer := time.NewTimer(h.grace)
+	defer timer.Stop()
+	select {
+	case <-h.done:
+	case <-timer.C:
+		h.proc.Kill()
 	}
-	return nil
 }
 
 // exitInfo reports a process that ran to exit by its code alone. A process
