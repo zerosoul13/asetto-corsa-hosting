@@ -1,0 +1,12 @@
+# Example timer for appd-backup.service: daily, catching up after downtime.
+# Enable with: systemctl enable --now appd-backup.timer
+[Unit]
+Description=appd - daily SQLite backup
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

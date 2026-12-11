@@ -144,6 +144,32 @@ On a distribution without `apt-get`, do what `install.sh` does:
 6. `chown -R acserver:acserver /opt/assettoserver`.
 7. Copy `hostd.service` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now hostd`.
 
+## Back up and restore appd
+
+This applies to a VM running `appd` (the application server), not to a game server running `hostd`. `appd backup` takes a consistent copy of its SQLite database while it keeps serving.
+
+Install the daily timer (adjust the paths in `appd-backup.service` first; put the backup directory on a second disk or mount):
+
+```bash
+sudo install -m 644 appd-backup.service appd-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now appd-backup.timer
+```
+
+Backups are `appd-YYYYMMDDTHHMMSSZ.db` files (UTC). Each run keeps the newest 14 (`-keep N`) and deletes older `appd-*.db` files; nothing else in the directory is touched. With a daily timer that is two weeks of history.
+
+To restore on a new or broken VM:
+
+```bash
+sudo systemctl stop appd
+sudo mv /var/lib/appd/appd.db /var/lib/appd/appd.db.old   # skip on a new VM
+sudo -u appd appd restore -backup /var/backups/appd/appd-20261211T030000Z.db -db /var/lib/appd/appd.db
+sudo systemctl start appd
+```
+
+`restore` refuses to overwrite an existing database and checks that the backup opens and migrates before putting it in place. Copy the backup directory off the failed VM first if you can.
+
+Run `./restore-drill.sh` to rehearse this end to end: it backs up a throwaway database, restores it to a fresh path, starts `appd` on it and checks `/healthz`. It needs `curl` and `sqlite3`, and Go unless you pass `--appd PATH`.
+
 ## Remove
 
 ```bash
