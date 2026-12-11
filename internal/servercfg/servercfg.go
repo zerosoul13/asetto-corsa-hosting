@@ -1,0 +1,518 @@
+package servercfg
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type iniLine struct {
+	text   string
+	ending string
+}
+
+type Document struct {
+	lines   []iniLine
+	newline string
+	bom     bool
+}
+
+type sectionRange struct {
+	name       string
+	headerLine int
+	endLine    int
+}
+
+type Config struct {
+	Name        string
+	Track       string
+	TrackLayout string
+	Cars        []string
+	MaxClients  int
+	Practice    *TimedSession
+	Qualify     *TimedSession
+	Race        *RaceSession
+	Ports       struct {
+		TCP  int
+		UDP  int
+		HTTP int
+	}
+}
+
+type TimedSession struct {
+	Name    string
+	Minutes int
+	Open    bool
+}
+
+type RaceSession struct {
+	Name        string
+	Laps        int
+	Minutes     int
+	WaitSeconds int
+	Open        bool
+}
+
+type Entry struct {
+	Model     string
+	Skin      string
+	Spectator bool
+}
+
+type Problem = string
+
+type Server struct {
+	configFile *Document
+	entryFile  *Document
+}
+
+func Parse(data []byte) *Document {
+	doc := &Document{newline: "\n"}
+	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+		doc.bom = true
+		data = data[3:]
+	}
+
+	for len(data) > 0 {
+		index := bytes.IndexByte(data, '\n')
+		if index < 0 {
+			doc.lines = append(doc.lines, iniLine{text: string(data)})
+			break
+		}
+		text := data[:index]
+		ending := "\n"
+		if len(text) > 0 && text[len(text)-1] == '\r' {
+			text = text[:len(text)-1]
+			ending = "\r\n"
+		}
+		if len(doc.lines) == 0 {
+			doc.newline = ending
+		}
+		doc.lines = append(doc.lines, iniLine{text: string(text), ending: ending})
+		data = data[index+1:]
+	}
+	return doc
+}
+
+func (d *Document) Bytes() []byte {
+	var result bytes.Buffer
+	if d.bom {
+		result.Write([]byte{0xef, 0xbb, 0xbf})
+	}
+	for _, line := range d.lines {
+		result.WriteString(line.text)
+		result.WriteString(line.ending)
+	}
+	return result.Bytes()
+}
+
+func (d *Document) Get(section, key string) (string, bool) {
+	currentSection := ""
+	for _, line := range d.lines {
+		if name, ok := parseSection(line.text); ok {
+			currentSection = name
+			continue
+		}
+		if !strings.EqualFold(currentSection, section) {
+			continue
+		}
+		lineKey, value, ok := parseKeyValue(line.text)
+		if ok && strings.EqualFold(lineKey, key) {
+			return strings.TrimSpace(value), true
+		}
+	}
+	return "", false
+}
+
+func (d *Document) Set(section, key, value string) {
+	sections := d.sections()
+	for _, sectionInfo := range sections {
+		if !strings.EqualFold(sectionInfo.name, section) {
+			continue
+		}
+		for i := sectionInfo.headerLine + 1; i < sectionInfo.endLine; i++ {
+			lineKey, _, ok := parseKeyValue(d.lines[i].text)
+			if ok && strings.EqualFold(lineKey, key) {
+				d.setLineValue(i, value)
+				return
+			}
+		}
+		d.insertLine(sectionInfo.endLine, iniLine{text: key + "=" + value})
+		return
+	}
+
+	terminated := len(d.lines) > 0 && d.lines[len(d.lines)-1].ending != ""
+	if len(d.lines) > 0 && d.lines[len(d.lines)-1].ending == "" {
+		d.lines[len(d.lines)-1].ending = d.newline
+	}
+	d.lines = append(d.lines, iniLine{text: "[" + section + "]", ending: d.newline})
+	lastEnding := ""
+	if terminated {
+		lastEnding = d.newline
+	}
+	d.lines = append(d.lines, iniLine{text: key + "=" + value, ending: lastEnding})
+}
+
+func (d *Document) HasPassword() bool {
+	for _, key := range []string{"PASSWORD", "ADMIN_PASSWORD"} {
+		if value, ok := d.Get("SERVER", key); ok && value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Format keeps a Document out of logs and %v output: its bytes hold
+// PASSWORD and ADMIN_PASSWORD. Use Bytes to write the file.
+func (d *Document) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(f, "servercfg.Document{%d lines}", len(d.lines))
+}
+
+func (d *Document) sections() []sectionRange {
+	var result []sectionRange
+	for i, line := range d.lines {
+		name, ok := parseSection(line.text)
+		if !ok {
+			continue
+		}
+		if len(result) > 0 {
+			result[len(result)-1].endLine = i
+		}
+		result = append(result, sectionRange{name: name, headerLine: i, endLine: len(d.lines)})
+	}
+	return result
+}
+
+func (d *Document) setLineValue(index int, value string) {
+	text := d.lines[index].text
+	equals := strings.IndexByte(text, '=')
+	if equals < 0 {
+		return
+	}
+	oldValue := text[equals+1:]
+	leading := len(oldValue) - len(strings.TrimLeft(oldValue, " \t"))
+	trimmed := strings.TrimSpace(oldValue)
+	trailing := ""
+	if trimmed != "" {
+		trailing = oldValue[len(strings.TrimRight(oldValue, " \t")):]
+	}
+	d.lines[index].text = text[:equals+1] + oldValue[:leading] + value + trailing
+}
+
+func (d *Document) insertLine(index int, line iniLine) {
+	if index > 0 && d.lines[index-1].ending == "" {
+		d.lines[index-1].ending = d.newline
+	}
+	if index == len(d.lines) {
+		if len(d.lines) > 0 && d.lines[len(d.lines)-1].ending != "" {
+			line.ending = d.lines[len(d.lines)-1].ending
+		}
+	} else {
+		line.ending = d.newline
+	}
+	d.lines = append(d.lines, iniLine{})
+	copy(d.lines[index+1:], d.lines[index:])
+	d.lines[index] = line
+}
+
+func parseSection(line string) (string, bool) {
+	line = strings.TrimSpace(line)
+	if len(line) < 2 || line[0] != '[' || line[len(line)-1] != ']' {
+		return "", false
+	}
+	return strings.TrimSpace(line[1 : len(line)-1]), true
+}
+
+func parseKeyValue(line string) (string, string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "#") {
+		return "", "", false
+	}
+	index := strings.IndexByte(line, '=')
+	if index < 0 {
+		return "", "", false
+	}
+	return strings.TrimSpace(line[:index]), line[index+1:], true
+}
+
+func Load(dir string) (*Server, error) {
+	configData, err := fs.ReadFile(os.DirFS(dir), "server_cfg.ini")
+	if err != nil {
+		return nil, fmt.Errorf("read server_cfg.ini: %w", err)
+	}
+	entryData, err := fs.ReadFile(os.DirFS(dir), "entry_list.ini")
+	if err != nil {
+		return nil, fmt.Errorf("read entry_list.ini: %w", err)
+	}
+	server := &Server{configFile: Parse(configData), entryFile: Parse(entryData)}
+	if _, err := configFromDocument(server.configFile); err != nil {
+		return nil, fmt.Errorf("parse server_cfg.ini: %w", err)
+	}
+	return server, nil
+}
+
+func (s *Server) Config() Config {
+	config, _ := configFromDocument(s.configFile)
+	return config
+}
+
+func (s *Server) Entries() []Entry {
+	var entries []Entry
+	for _, section := range s.entryFile.sections() {
+		if !isCarSection(section.name) {
+			continue
+		}
+		model, _ := s.entryFile.Get(section.name, "MODEL")
+		skin, _ := s.entryFile.Get(section.name, "SKIN")
+		spectator, _ := s.entryFile.Get(section.name, "SPECTATOR_MODE")
+		entries = append(entries, Entry{
+			Model:     model,
+			Skin:      skin,
+			Spectator: parseBool(spectator),
+		})
+	}
+	return entries
+}
+
+func (s *Server) ConfigDocument() *Document {
+	return s.configFile
+}
+
+func (s *Server) EntryListDocument() *Document {
+	return s.entryFile
+}
+
+func (s *Server) Validate() []Problem {
+	config := s.Config()
+	var problems []Problem
+	if len(config.Cars) == 0 {
+		problems = append(problems, "CARS must not be empty")
+	}
+	if config.Track == "" {
+		problems = append(problems, "TRACK must not be empty")
+	}
+	for _, port := range []struct {
+		name  string
+		value int
+	}{
+		{name: "TCP_PORT", value: config.Ports.TCP},
+		{name: "UDP_PORT", value: config.Ports.UDP},
+		{name: "HTTP_PORT", value: config.Ports.HTTP},
+	} {
+		if port.value < 1 || port.value > 65535 {
+			problems = append(problems, fmt.Sprintf("%s must be between 1 and 65535", port.name))
+		}
+	}
+	carSet := make(map[string]struct{}, len(config.Cars))
+	for _, car := range config.Cars {
+		carSet[car] = struct{}{}
+	}
+	entries := s.Entries()
+	reportedModels := make(map[string]struct{})
+	for _, entry := range entries {
+		if _, ok := carSet[entry.Model]; !ok {
+			if _, reported := reportedModels[entry.Model]; !reported {
+				problems = append(problems, fmt.Sprintf("entry_list.ini uses %s, which is not in CARS (%s)", entry.Model, strings.Join(config.Cars, ", ")))
+				reportedModels[entry.Model] = struct{}{}
+			}
+		}
+	}
+	if len(entries) > config.MaxClients {
+		problems = append(problems, fmt.Sprintf("entry_list.ini has %d entries, exceeding MAX_CLIENTS (%d)", len(entries), config.MaxClients))
+	}
+	return problems
+}
+
+func (s *Server) Save(dir string) error {
+	if s == nil || s.configFile == nil || s.entryFile == nil {
+		return errors.New("server configuration documents are not initialized")
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{name: "server_cfg.ini", data: s.configFile.Bytes()},
+		{name: "entry_list.ini", data: s.entryFile.Bytes()},
+	}
+	for _, file := range files {
+		path := filepath.Join(dir, file.name)
+		info, err := os.Stat(path)
+		switch {
+		case err == nil:
+			mode := info.Mode().Perm()
+			previous, readErr := fs.ReadFile(os.DirFS(dir), file.name)
+			if readErr != nil {
+				return fmt.Errorf("read previous %s: %w", file.name, readErr)
+			}
+			if backupErr := atomicWrite(path+".bak", previous, mode); backupErr != nil {
+				return fmt.Errorf("back up %s: %w", file.name, backupErr)
+			}
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return fmt.Errorf("stat %s: %w", file.name, err)
+		}
+	}
+	for _, file := range files {
+		path := filepath.Join(dir, file.name)
+		mode := os.FileMode(0o600)
+		if info, err := os.Stat(path); err == nil {
+			mode = info.Mode().Perm()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("stat %s: %w", file.name, err)
+		}
+		if err := atomicWrite(path, file.data, mode); err != nil {
+			return fmt.Errorf("write %s: %w", file.name, err)
+		}
+	}
+	return nil
+}
+
+func configFromDocument(doc *Document) (Config, error) {
+	value := func(key string) string {
+		result, _ := doc.Get("SERVER", key)
+		return result
+	}
+	readInt := func(section, key string) (int, error) {
+		raw, ok := doc.Get(section, key)
+		if !ok || raw == "" {
+			return 0, nil
+		}
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, fmt.Errorf("%s.%s: %w", section, key, err)
+		}
+		return parsed, nil
+	}
+	config := Config{
+		Name:        value("NAME"),
+		Track:       value("TRACK"),
+		TrackLayout: value("CONFIG_TRACK"),
+		MaxClients:  0,
+	}
+	cars := value("CARS")
+	if cars != "" {
+		for _, car := range strings.Split(cars, ";") {
+			if trimmed := strings.TrimSpace(car); trimmed != "" {
+				config.Cars = append(config.Cars, trimmed)
+			}
+		}
+	}
+	var err error
+	if config.MaxClients, err = readInt("SERVER", "MAX_CLIENTS"); err != nil {
+		return Config{}, err
+	}
+	if config.Ports.TCP, err = readInt("SERVER", "TCP_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.Ports.UDP, err = readInt("SERVER", "UDP_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.Ports.HTTP, err = readInt("SERVER", "HTTP_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.Practice, err = timedSession(doc, "PRACTICE", readInt); err != nil {
+		return Config{}, err
+	}
+	if config.Qualify, err = timedSession(doc, "QUALIFY", readInt); err != nil {
+		return Config{}, err
+	}
+	if doc.hasSection("RACE") {
+		race := &RaceSession{Name: sectionValue(doc, "RACE", "NAME"), Open: parseBool(sectionValue(doc, "RACE", "IS_OPEN"))}
+		if race.Laps, err = readInt("RACE", "LAPS"); err != nil {
+			return Config{}, err
+		}
+		if race.Minutes, err = readInt("RACE", "TIME"); err != nil {
+			return Config{}, err
+		}
+		if race.WaitSeconds, err = readInt("RACE", "WAIT_TIME"); err != nil {
+			return Config{}, err
+		}
+		config.Race = race
+	}
+	return config, nil
+}
+
+func timedSession(doc *Document, name string, readInt func(string, string) (int, error)) (*TimedSession, error) {
+	if !doc.hasSection(name) {
+		return nil, nil
+	}
+	session := &TimedSession{
+		Name: sectionValue(doc, name, "NAME"),
+		Open: parseBool(sectionValue(doc, name, "IS_OPEN")),
+	}
+	minutes, err := readInt(name, "TIME")
+	if err != nil {
+		return nil, err
+	}
+	session.Minutes = minutes
+	return session, nil
+}
+
+func (d *Document) hasSection(name string) bool {
+	for _, section := range d.sections() {
+		if strings.EqualFold(section.name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func sectionValue(doc *Document, section, key string) string {
+	value, _ := doc.Get(section, key)
+	return value
+}
+
+func parseBool(value string) bool {
+	return value == "1" || strings.EqualFold(value, "true") || strings.EqualFold(value, "yes")
+}
+
+func isCarSection(name string) bool {
+	if !strings.HasPrefix(strings.ToUpper(name), "CAR_") {
+		return false
+	}
+	_, err := strconv.Atoi(name[len("CAR_"):])
+	return err == nil
+}
+
+func atomicWrite(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".servercfg-*")
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return err
+	}
+	keep = true
+	return nil
+}
