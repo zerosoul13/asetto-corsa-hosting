@@ -106,3 +106,4 @@
 
 - Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.
 - CI skips the quality gates on documentation-only changes (#69). A required `changes` job classifies the diff with rename detection off, so renaming code to `.md` still runs every gate. `secret-scan` always runs.
+- The Linux deploy guide now clones the public repository and lets `install.sh` download `hostd` itself; `--hostd-archive` remains for servers that cannot reach this repository.
