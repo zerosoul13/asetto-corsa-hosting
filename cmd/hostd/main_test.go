@@ -16,7 +16,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.listen != "127.0.0.1:8080" || c.Path != "/srv/ac/acServer" || c.Dir != "/srv/ac" || c.StopGrace != 3*time.Second {
+	if c.listen != "127.0.0.1:8080" || c.allowTailnet || c.Path != "/srv/ac/acServer" || c.Dir != "/srv/ac" || c.StopGrace != 3*time.Second {
 		t.Fatalf("config = %+v", c)
 	}
 	if !slices.Equal(c.Args, []string{"-c", "cfg/server.ini"}) {
@@ -48,6 +48,14 @@ func TestParseConfig(t *testing.T) {
 	if err != nil || c.serverCfg != "/etc/ac.ini" {
 		t.Fatalf("explicit -server-cfg: %q, %v", c.serverCfg, err)
 	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet"}, io.Discard)
+	if err != nil || !c.allowTailnet || c.listen != "100.101.102.103:8080" || c.tailnetHost != "100.101.102.103" {
+		t.Fatalf("with -allow-tailnet: config %+v, %v", c, err)
+	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080"}, io.Discard)
+	if err == nil || c.allowTailnet {
+		t.Fatalf("without -allow-tailnet: accepted tailnet listener, config %+v", c)
+	}
 
 	refused := map[string][]string{
 		"missing server path":  {},
@@ -61,6 +69,18 @@ func TestParseConfig(t *testing.T) {
 	for name, args := range refused {
 		if _, err := parseConfig(args, io.Discard); err == nil {
 			t.Errorf("%s: accepted %q", name, args)
+		}
+	}
+}
+
+func TestAllowTailnetHelpWarnsAboutUnauthenticatedAccess(t *testing.T) {
+	var help strings.Builder
+	if _, err := parseConfig([]string{"-h"}, &help); err == nil {
+		t.Fatal("help flag did not stop config parsing")
+	}
+	for _, warning := range []string{"-allow-tailnet", "no login", "anyone on your tailnet can control the server"} {
+		if !strings.Contains(help.String(), warning) {
+			t.Errorf("help text lacks %q", warning)
 		}
 	}
 }

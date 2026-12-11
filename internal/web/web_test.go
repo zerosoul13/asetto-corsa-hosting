@@ -731,6 +731,92 @@ func TestHostHeaderMustBeLoopback(t *testing.T) {
 	}
 }
 
+func TestTailnetHostHeaderAndActions(t *testing.T) {
+	const tailnetHost = "100.101.102.103"
+	e := newEnvWith(t, web.Options{TailnetHost: tailnetHost})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Host = tailnetHost + ":8080"
+	if res := e.do(req); res.code != http.StatusOK {
+		t.Fatalf("GET with tailnet Host: code %d, want 200", res.code)
+	}
+
+	token := e.token()
+	req = e.postReq("start", token)
+	req.Host = tailnetHost + ":8080"
+	req.Header.Del("Sec-Fetch-Site")
+	req.Header.Set("Origin", "http://"+tailnetHost+":8080")
+	if res := e.do(req); res.code != http.StatusSeeOther {
+		t.Fatalf("same-origin POST with tailnet Host: code %d, want 303", res.code)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		origin string
+		token  string
+	}{
+		{name: "foreign origin", origin: "http://100.101.102.104:8080", token: token},
+		{name: "missing token", origin: "http://" + tailnetHost + ":8080"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := e.postReq("start", tc.token)
+			req.Host = tailnetHost + ":8080"
+			req.Header.Del("Sec-Fetch-Site")
+			req.Header.Set("Origin", tc.origin)
+			if res := e.do(req); res.code != http.StatusForbidden {
+				t.Fatalf("POST with %s: code %d, want 403", tc.name, res.code)
+			}
+		})
+	}
+}
+
+func TestTailnetHostGuardRequiresExactConfiguredIP(t *testing.T) {
+	e := newEnvWith(t, web.Options{TailnetHost: "100.101.102.103"})
+	for _, h := range []string{"100.101.102.104:8080", "100.64.0.1:8080"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		req.Host = h
+		if res := e.do(req); res.code != http.StatusMisdirectedRequest {
+			t.Errorf("Host %q: code %d, want 421", h, res.code)
+		}
+	}
+	e = newEnv(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Host = "100.101.102.103:8080"
+	if res := e.do(req); res.code != http.StatusMisdirectedRequest {
+		t.Errorf("unconfigured tailnet Host: code %d, want 421", res.code)
+	}
+
+	e = newEnvWith(t, web.Options{TailnetHost: "fd7a:115c:a1e0::1"})
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Host = "[fd7a:115c:a1e0::1]:8080"
+	if res := e.do(req); res.code != http.StatusOK {
+		t.Errorf("bracketed IPv6 tailnet Host: code %d, want 200", res.code)
+	}
+}
+
+func TestTailnetWarningBannerVisibility(t *testing.T) {
+	const warning = "This screen is reachable from your tailnet. It has no login, so anyone on your tailnet can start and stop the server."
+	for _, tc := range []struct {
+		name       string
+		tailnet    string
+		wantBanner bool
+	}{
+		{name: "loopback", wantBanner: false},
+		{name: "tailnet", tailnet: "100.101.102.103", wantBanner: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnvWith(t, web.Options{TailnetHost: tc.tailnet})
+			page := e.get("/").body
+			if got := strings.Contains(page, warning); got != tc.wantBanner {
+				t.Fatalf("warning banner visible = %t, want %t", got, tc.wantBanner)
+			}
+			if tc.wantBanner && !strings.Contains(page, `role="status"`) {
+				t.Fatal("tailnet warning banner has no status role")
+			}
+		})
+	}
+}
+
 func TestSecurityHeaders(t *testing.T) {
 	e := newEnv(t)
 	bad := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -801,14 +887,57 @@ func TestRefreshIntervals(t *testing.T) {
 }
 
 func TestValidateListenAddr(t *testing.T) {
-	for _, addr := range []string{"127.0.0.1:8080", "[::1]:8080", "localhost:9000", "127.0.0.1:0", "127.1.2.3:80"} {
-		if err := web.ValidateListenAddr(addr); err != nil {
-			t.Errorf("%q: %v, want accepted", addr, err)
-		}
+	tests := []struct {
+		addr              string
+		allowTailnet      bool
+		wantErr           bool
+		wantTailnetRanges bool
+	}{
+		{addr: "127.0.0.1:8080"},
+		{addr: "[::1]:8080"},
+		{addr: "localhost:9000"},
+		{addr: "127.0.0.1:0"},
+		{addr: "127.1.2.3:80"},
+		{addr: "127.0.0.1:8080", allowTailnet: true},
+		{addr: "100.101.102.103:8080", wantErr: true},
+		{addr: "100.101.102.103:8080", allowTailnet: true},
+		{addr: "[fd7a:115c:a1e0::1]:8080", allowTailnet: true},
+		{addr: "[::ffff:100.101.102.103]:8080", allowTailnet: true},
+		{addr: ":8080", wantErr: true},
+		{addr: ":8080", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "0.0.0.0:8080", wantErr: true},
+		{addr: "0.0.0.0:8080", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "[::]:8080", wantErr: true},
+		{addr: "[::]:8080", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "192.168.1.5:80", wantErr: true},
+		{addr: "192.168.1.5:80", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "8.8.8.8:80", wantErr: true},
+		{addr: "8.8.8.8:80", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "100.63.255.255:80", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "100.128.0.1:80", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "example.com:80", wantErr: true},
+		{addr: "example.com:80", allowTailnet: true, wantErr: true, wantTailnetRanges: true},
+		{addr: "127.0.0.1", wantErr: true},
+		{addr: "127.0.0.1:http", wantErr: true},
+		{addr: "localhost:99999", wantErr: true},
 	}
-	for _, addr := range []string{":8080", "0.0.0.0:8080", "[::]:8080", "192.168.1.5:80", "example.com:80", "127.0.0.1", "127.0.0.1:http", "localhost:99999"} {
-		if err := web.ValidateListenAddr(addr); err == nil {
-			t.Errorf("%q: accepted, want refused", addr)
-		}
+	for _, tc := range tests {
+		t.Run(tc.addr, func(t *testing.T) {
+			err := web.ValidateListenAddr(tc.addr, tc.allowTailnet)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateListenAddr(%q, %t) error = %v, wantErr %t", tc.addr, tc.allowTailnet, err, tc.wantErr)
+			}
+			if tc.wantTailnetRanges && err != nil {
+				if !strings.Contains(err.Error(), "100.64.0.0/10") || !strings.Contains(err.Error(), "fd7a:115c:a1e0::/48") {
+					t.Errorf("error %q does not name allowed Tailscale ranges", err)
+				}
+			}
+			if tc.addr == "100.101.102.103:8080" && !tc.allowTailnet && err != nil {
+				const want = `listen address "100.101.102.103:8080": host must be loopback (127.0.0.1, ::1 or localhost); the admin screen has no login`
+				if err.Error() != want {
+					t.Errorf("default rejection = %q, want unchanged error %q", err, want)
+				}
+			}
+		})
 	}
 }

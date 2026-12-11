@@ -34,7 +34,7 @@ B lost as the immediate proof-of-concept runtime because it would add Linux comp
 
 ### Local host administration
 
-The first lifecycle UI is local-only on the Windows host. It must not expose administrative controls to the public internet. Players connect to the game server separately from host administration. This gives up remote host operation: the host must use the machine running the service.
+The first lifecycle UI is local-only on the Windows host. It must not expose administrative controls to the public internet. Players connect to the game server separately from host administration. This gives up remote host operation: the host must use the machine running the service. The operator may explicitly opt in with `hostd -allow-tailnet` and a Tailscale `-listen` address to reach it over their tailnet; it has no login, so every tailnet member can control the server, while public and LAN addresses stay refused.
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |

@@ -67,6 +67,7 @@
   - Local-only protections: loopback-only listening, Host-header checks against DNS rebinding, same-origin and CSRF checks on every command, and a strict Content Security Policy.
   - Structured logs for accepted commands and state transitions, with nothing logged for routine status reads.
   - Tests for the transition table, the supervisor, a real child process, and the HTTP handler. The UI was also checked in a headless browser and with axe accessibility checks.
+- Added an explicit `hostd -allow-tailnet` opt-in to bind the unauthenticated admin screen to a Tailscale IP, with startup and page warnings; public and LAN addresses remain refused.
 
 ### Known limitations
 
