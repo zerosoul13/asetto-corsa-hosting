@@ -68,13 +68,16 @@
   - Structured logs for accepted commands and state transitions, with nothing logged for routine status reads.
   - Tests for the transition table, the supervisor, a real child process, and the HTTP handler. The UI was also checked in a headless browser and with axe accessibility checks.
 - Added an explicit `hostd -allow-tailnet` opt-in to bind the unauthenticated admin screen to a Tailscale IP, with startup and page warnings; public and LAN addresses remain refused.
+- Added host reachability checks for Tailscale and game-server endpoints, plus copyable internet and Tailscale invite links (PR #5).
+- Added required CI quality gates on the private runner, pinned tool versions, and a bounded TLA+ lifecycle model (PR #1).
+- Added an on-demand Podman runner for CI (PR #4).
 
 ### Known limitations
 
 - The Windows stop path and the recommended AssettoServer ready line (`Starting update loop with an update rate of`) are not yet verified on a real Windows host.
-- hostd starts in Stopped and does not detect a server left running by an earlier hostd. Stopping hostd also stops the server.
-- The admin screen has no login; local-only access is the whole access model.
-- Reachability checks, start/stop metrics, and persistent transition history are not implemented yet.
+- Without `-auto-start`, hostd starts in Stopped. It does not detect or adopt a server left running by an earlier hostd; stopping hostd stops the managed server.
+- The admin screen has no login; it listens on loopback by default, while `-allow-tailnet` explicitly grants control to users on the host's tailnet.
+- Start/stop metrics and persistent transition history are not implemented yet.
 
 ### Changed
 
@@ -88,4 +91,7 @@
 
 ### Added
 
+- Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
+- Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
+- Added installed car and track inventory to the host screen, classifying content as Kunos, third-party, or do not share (PR #29).
 - Added a tag-triggered release workflow that publishes Windows and Linux hostd artifacts with SHA-256 checksums.

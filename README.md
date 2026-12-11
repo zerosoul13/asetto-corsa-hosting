@@ -40,7 +40,7 @@ Although the initial target is a small team or group of friends, the platform is
 
 ## Platform Direction
 
-The proof of concept starts with a Go-based lifecycle service for one Assetto Corsa server process on a Windows host. This provides a testable first experience for starting, stopping, retrying, and observing a real game server.
+The current proof of concept is a Go-based `hostd` service for one Assetto Corsa server process on a Windows host. It provides lifecycle controls, readiness-aware startup, optional auto-start, reachability checks, join links, and an installed-content inventory. Linux builds are published, but Assetto Corsa server runtime compatibility on Linux still needs validation.
 
 Linux virtual machines are the intended service-provider target for scalable, repeatable hosting. Their Assetto Corsa runtime compatibility and operating benefits must be validated before they replace the proof-of-concept host model.
 
@@ -66,7 +66,15 @@ The broader platform direction includes:
 
 ## Project Status
 
-This repository is currently in the design and proof-of-concept stage. It contains architecture and product design documentation rather than a complete hosted platform implementation.
+This repository contains a working host-side proof of concept alongside design documentation for the broader hosted platform. The current `hostd` capabilities include:
+
+- Start, stop, and retry a server process; report `Running` only after its configured ready signal. `-auto-start` optionally starts the server when `hostd` starts.
+- A local admin screen with server and network reachability status, copyable internet and Tailscale join links, and installed car/track inventory classified as Kunos, third-party, or do not share.
+- Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in.
+- A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
+- Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
+
+The admin screen has no login and listens on loopback by default. Enabling Tailscale access allows users on that tailnet to control the server.
 
 Relevant design documents:
 
@@ -81,9 +89,7 @@ Relevant design documents:
 
 ## Repository Goals
 
-The near-term implementation goal is to deliver a complete, reliable first component: a host-side Go service that controls one Assetto Corsa process and presents a clear, tested lifecycle UI.
-
-Later components will expand toward cloud status, team onboarding, in-house mod distribution, private communication, leaderboards, and performance insights.
+The first host-side component is implemented as a working proof of concept. Further work will expand toward cloud status, team onboarding, in-house mod distribution, private communication, leaderboards, and performance insights.
 
 ## Contributing
 
