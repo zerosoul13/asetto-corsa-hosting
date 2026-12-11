@@ -31,6 +31,11 @@ func (s *Store) Backup(ctx context.Context, dest string) (err error) {
 	if _, err = s.db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
 		return fmt.Errorf("backup %q: %w", dest, err)
 	}
+	// SQLite creates the file under the process umask; a backup holds the
+	// same data as the live database, so only its owner may read it.
+	if err = os.Chmod(tmp, 0o600); err != nil {
+		return fmt.Errorf("backup %q: %w", dest, err)
+	}
 	if err = os.Rename(tmp, dest); err != nil {
 		return fmt.Errorf("backup %q: %w", dest, err)
 	}
