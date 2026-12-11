@@ -99,6 +99,9 @@ jobs:
         run: go tool -modfile=tools/golangci-lint/go.mod golangci-lint run ./...
       - name: actionlint
         run: go tool -modfile=tools/actionlint/go.mod actionlint
+      - name: CI pipeline contract tests
+        working-directory: tools/actionlint
+        run: go test ./...
 
   test:
     name: test
