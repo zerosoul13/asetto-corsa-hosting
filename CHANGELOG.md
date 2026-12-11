@@ -95,6 +95,7 @@
 - Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
 - Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
+- Added `hostd -admin-password-file`: the admin screen now requires that password (HTTP Basic, any username) for requests that arrive off loopback, and hostd refuses to start on a non-loopback `-listen` without it (#57). Loopback is unchanged.
 - Added installed car and track inventory to the host screen, classifying content as Kunos, third-party, or do not share (PR #29).
 - Added a tag-triggered release workflow that publishes Windows and Linux hostd artifacts with SHA-256 checksums.
 - Added match setup (`/config`): pick track and layout, cars, max players and sessions from installed content only; "Save and apply" validates everything, rewrites only changed keys, regenerates `entry_list.ini`, and restarts a running server (Stop, save, Start), with "Restore previous config" from the `.bak` copies if it does not come back (#8, #10).
