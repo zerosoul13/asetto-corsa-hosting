@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
@@ -46,6 +47,15 @@ type Reachability interface {
 	CheckNow(ctx context.Context) error
 }
 
+// ContentView is one published result from the background content scan.
+type ContentView struct {
+	Scanning  bool              `json:"scanning"`
+	Inventory content.Inventory `json:"inventory"`
+	Errors    int               `json:"errors"`
+	ScannedAt time.Time         `json:"scannedAt,omitzero"`
+	Err       string            `json:"err,omitempty"`
+}
+
 // Options describe the server being supervised. Log defaults to discarding.
 // With no Reachability the screen shows Unknown and ReachabilityOff, one
 // sentence saying why checks are off.
@@ -57,15 +67,17 @@ type Options struct {
 	ReachabilityOff string
 	TailnetHost     string // exact Tailscale IP allowed by the Host-header guard
 	Invite          func() (url string, ok bool)
+	Content         func() ContentView
 }
 
 //go:embed templates static
 var assets embed.FS
 
 var page = template.Must(template.New("index.html").Funcs(template.FuncMap{
-	"clock":   func(t time.Time) string { return t.UTC().Format("15:04:05") },
-	"iso":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-	"seconds": func(d time.Duration) int64 { return int64(d / time.Second) },
+	"clock":      func(t time.Time) string { return t.UTC().Format("15:04:05") },
+	"iso":        func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"seconds":    func(d time.Duration) int64 { return int64(d / time.Second) },
+	"originTone": originTone,
 }).ParseFS(assets, "templates/index.html"))
 
 const csp = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -90,6 +102,7 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	}
 	h.mux.HandleFunc("GET /{$}", h.page)
 	h.mux.HandleFunc("GET /api/status", h.status)
+	h.mux.HandleFunc("GET /api/content", h.content)
 	h.mux.HandleFunc("POST /actions/{action}", h.action)
 	h.mux.HandleFunc("POST /reachability/check", h.checkReachability)
 	h.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
@@ -125,6 +138,9 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		TailnetHost   string
 		SteadyRefresh time.Duration
 		ActiveRefresh time.Duration
+		Content       ContentView
+		ContentSet    bool
+		ContentCounts []contentOriginCount
 	}{
 		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
@@ -134,7 +150,10 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		TailnetHost:   h.opts.TailnetHost,
 		SteadyRefresh: SteadyRefresh,
 		ActiveRefresh: ActiveRefresh,
+		Content:       h.contentView(),
+		ContentSet:    h.opts.Content != nil,
 	}
+	data.ContentCounts = contentCounts(data.Content.Inventory)
 	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
 		data.Notice = &n
 	}
@@ -147,6 +166,18 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) status(w http.ResponseWriter, _ *http.Request) {
 	h.writeJSON(w, http.StatusOK, h.view(h.sup.Status()))
+}
+
+func (h *handler) content(w http.ResponseWriter, _ *http.Request) {
+	h.writeJSON(w, http.StatusOK, h.contentView())
+}
+
+func (h *handler) contentView() ContentView {
+	v := ContentView{Inventory: content.Inventory{Cars: []content.Car{}, Tracks: []content.Track{}}}
+	if h.opts.Content != nil {
+		v = h.opts.Content()
+	}
+	return v
 }
 
 func (h *handler) view(s lifecycle.Snapshot) view {

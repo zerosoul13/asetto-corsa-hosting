@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	lc "github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
@@ -598,6 +599,69 @@ func TestReachabilityOffSaysWhy(t *testing.T) {
 	}
 }
 
+func TestContentPageAndAPI(t *testing.T) {
+	inventory := content.Inventory{
+		Cars: []content.Car{
+			{ID: "official", Name: "Kunos Car", Author: "Kunos", Origin: content.Kunos},
+			{ID: "bathurst_fm7", Name: "<script>Bathurst</script>", Author: "Terra21 & Jim Lloyd", Origin: content.DoNotShare},
+		},
+		Tracks: []content.Track{
+			{ID: "mod_track", Name: "Mod Track", Author: "Modder", Origin: content.ThirdParty, Layouts: []content.Layout{{ID: "gp", Name: "GP"}}},
+		},
+	}
+	e := newEnvWith(t, web.Options{Content: func() web.ContentView {
+		return web.ContentView{Inventory: inventory, Errors: 2, ScannedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}
+	}})
+	page := e.get("/").body
+	for _, want := range []string{
+		"Installed content", "Kunos", "Third-party", "Do not share",
+		"Cars", "Tracks", "bathurst_fm7", "&lt;script&gt;Bathurst&lt;/script&gt;",
+		`class="chip origin-badge tone-bad">Do not share</span>`,
+		`class="chip tone-idle">Kunos</span>`,
+		`class="chip tone-info">Third-party</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if got := strings.Count(page, `<span class="num">1</span>`); got != 3 {
+		t.Errorf("origin counts have %d count badges showing one, want 3", got)
+	}
+	if strings.Contains(page, "<script>Bathurst</script>") {
+		t.Fatal("content name was not HTML-escaped")
+	}
+
+	res := e.get("/api/content")
+	if res.code != http.StatusOK || !strings.HasPrefix(res.header.Get("Content-Type"), "application/json") {
+		t.Fatalf("GET /api/content: %d %q", res.code, res.header.Get("Content-Type"))
+	}
+	for _, want := range []string{`"inventory"`, `"errors":2`, `"ID":"bathurst_fm7"`, `"Origin":"Do not share"`} {
+		if !strings.Contains(res.body, want) {
+			t.Errorf("/api/content JSON lacks %s: %s", want, res.body)
+		}
+	}
+	if res := e.do(e.postReq("/api/content", "")); res.code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /api/content: %d, want 405", res.code)
+	}
+}
+
+func TestContentPageExplainsUnsetAndScanning(t *testing.T) {
+	e := newEnv(t)
+	page := e.get("/").body
+	for _, want := range []string{"-content-dir", `C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("unset content page lacks %q", want)
+		}
+	}
+
+	e = newEnvWith(t, web.Options{Content: func() web.ContentView {
+		return web.ContentView{Scanning: true}
+	}})
+	if page := e.get("/").body; !strings.Contains(page, "Scanning content…") {
+		t.Fatalf("scanning page lacks progress message: %s", page)
+	}
+}
+
 func TestRepeatedStartSaysAlready(t *testing.T) {
 	e := newEnv(t)
 	if r := e.postJSON("start"); r.Status.State != "Starting" {
@@ -720,7 +784,7 @@ func TestHostHeaderMustBeLoopback(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"evil.example:8080", "192.168.1.10:8080", "", "localhost.evil.example", "127.0.0.1.nip.io:8080"} {
-		for _, path := range []string{"/", "/api/status", "/static/app.js"} {
+		for _, path := range []string{"/", "/api/status", "/api/content", "/static/app.js"} {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			req.Host = h
 			if res := e.do(req); res.code != http.StatusMisdirectedRequest {
