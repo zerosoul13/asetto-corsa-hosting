@@ -79,6 +79,7 @@ The admin screen has no login and listens on loopback by default. Enabling Tails
 Relevant design documents:
 
 - [Platform proof of concept](docs/assetto-corsa-hosting-design.md)
+- [Linux VM platform](docs/linux-vm-platform-design.md)
 - [Private GitHub Actions and quality gates](docs/github-actions-quality-gates-design.md)
 - [Private runner setup and operations](docs/private-github-runner.md)
 - [User onboarding](docs/user-onboarding-design.md)
