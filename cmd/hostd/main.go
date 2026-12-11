@@ -43,7 +43,9 @@ func main() {
 
 type config struct {
 	process.Config
-	listen string
+	listen    string
+	serverCfg string // server_cfg.ini, for the game ports; empty turns reachability off
+	tailscale string // tailscale CLI; empty searches the usual places
 }
 
 type stringsFlag []string
@@ -77,8 +79,13 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		return err
 	})
 	fs.DurationVar(&c.ReadyTimeout, "ready-timeout", process.DefaultReadyTimeout, "with -ready-log, how long Starting waits for the ready line before killing the server")
+	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
+	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.serverCfg == "" && c.Dir != "" {
+		c.serverCfg = filepath.Join(c.Dir, "cfg", "server_cfg.ini")
 	}
 	switch {
 	case fs.NArg() > 0:
@@ -100,8 +107,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Stdout = newPrefixer(os.Stderr, "server stdout | ")
-	cfg.Stderr = newPrefixer(os.Stderr, "server stderr | ")
+	invites := &inviteHolder{}
+	cfg.Stdout = newInviteWriter(newPrefixer(os.Stderr, "server stdout | "), invites)
+	cfg.Stderr = newInviteWriter(newPrefixer(os.Stderr, "server stderr | "), invites)
 	adapter, err := process.New(cfg.Config)
 	if err != nil {
 		return err
@@ -111,15 +119,33 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 		return err
 	}
 
-	sup := lifecycle.New(adapter, log, time.Now)
+	sup := lifecycle.New(inviteAdapter{Adapter: adapter, holder: invites}, log, time.Now)
 	// The supervisor outlives ctx so shutdown can still stop the server.
 	supCtx, endSup := context.WithCancel(context.WithoutCancel(ctx))
 	supDone := make(chan struct{})
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log}
+	opts.Invite = func() (string, bool) {
+		invite, ok := invites.Get()
+		return invite.URL, ok
+	}
+	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
+	if checker == nil {
+		log.Warn("reachability checks off", "reason", off)
+		opts.ReachabilityOff = off
+	} else {
+		reach := newReachRunner(checker.Run, reachEvery)
+		reachCtx, endReach := context.WithCancel(ctx)
+		reachDone := make(chan struct{})
+		go func() { reach.Run(reachCtx); close(reachDone) }()
+		defer func() { endReach(); <-reachDone }()
+		opts.Reachability = reach
+	}
+
 	srv := &http.Server{
-		Handler:           web.NewHandler(sup, web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log}),
+		Handler:           web.NewHandler(sup, opts),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

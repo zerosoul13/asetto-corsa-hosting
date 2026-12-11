@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +32,21 @@ func TestParseConfig(t *testing.T) {
 	}
 	if c.ReadyPattern == nil || !c.ReadyPattern.MatchString("SERVER READY") || c.ReadyPattern.MatchString("booting") || c.ReadyTimeout != 2*time.Second {
 		t.Fatalf("readiness = %v within %v, want ^SERVER READY$ within 2s", c.ReadyPattern, c.ReadyTimeout)
+	}
+
+	if c.serverCfg != "" || c.tailscale != "" {
+		t.Fatalf("without -server-dir or -server-cfg: server cfg %q, tailscale %q; want both empty", c.serverCfg, c.tailscale)
+	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-dir", "/srv/ac", "-tailscale", "/opt/ts"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join("/srv/ac", "cfg", "server_cfg.ini"); c.serverCfg != want || c.tailscale != "/opt/ts" {
+		t.Fatalf("with -server-dir: server cfg %q, tailscale %q; want %q and /opt/ts", c.serverCfg, c.tailscale, want)
+	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-dir", "/srv/ac", "-server-cfg", "/etc/ac.ini"}, io.Discard)
+	if err != nil || c.serverCfg != "/etc/ac.ini" {
+		t.Fatalf("explicit -server-cfg: %q, %v", c.serverCfg, err)
 	}
 
 	refused := map[string][]string{

@@ -8,6 +8,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
 
 // SteadyRefresh is the only automatic refresh interval in a steady state.
@@ -21,21 +22,23 @@ const (
 // view is the screen's model of one snapshot. The page template renders it,
 // /api/status serves it, and the page script applies it, so all three agree.
 type view struct {
-	State        string    `json:"state"`
-	Tone         string    `json:"tone"` // idle, busy, ok or bad
-	Transitional bool      `json:"transitional"`
-	Gen          uint64    `json:"gen"`
-	Since        time.Time `json:"since"`
-	Cause        string    `json:"cause"`
-	CauseLabel   string    `json:"causeLabel"`
-	ObservedAt   time.Time `json:"observedAt"`
-	LastExit     *exitView `json:"lastExit"`
-	LastError    *string   `json:"lastError"`
-	Failure      string    `json:"failure"` // one line, set only when Failed
-	Actions      actions   `json:"actions"`
-	Reachability string    `json:"reachability"`
-	History      []change  `json:"history"`
-	PollSeconds  int       `json:"pollSeconds"`
+	State         string    `json:"state"`
+	Invite        string    `json:"invite,omitempty"`
+	TailnetInvite string    `json:"tailnetInvite,omitempty"`
+	Tone          string    `json:"tone"` // idle, busy, ok or bad
+	Transitional  bool      `json:"transitional"`
+	Gen           uint64    `json:"gen"`
+	Since         time.Time `json:"since"`
+	Cause         string    `json:"cause"`
+	CauseLabel    string    `json:"causeLabel"`
+	ObservedAt    time.Time `json:"observedAt"`
+	LastExit      *exitView `json:"lastExit"`
+	LastError     *string   `json:"lastError"`
+	Failure       string    `json:"failure"` // one line, set only when Failed
+	Actions       actions   `json:"actions"`
+	Reachability  reachView `json:"reachability"`
+	History       []change  `json:"history"`
+	PollSeconds   int       `json:"pollSeconds"`
 }
 
 type exitView struct {
@@ -80,7 +83,53 @@ var causeLabels = map[string]string{
 	"Exited":       "Process exited",
 }
 
-func newView(s lifecycle.Snapshot, now time.Time) view {
+// reachView is the screen's model of one reachability report. It comes only
+// from a network check, never from the process state.
+type reachView struct {
+	State     string      `json:"state"`
+	Tone      string      `json:"tone"` // ok, bad or unknown
+	Address   string      `json:"address,omitempty"`
+	CheckedAt time.Time   `json:"checkedAt,omitzero"`
+	Checks    []checkView `json:"checks"`
+	Off       string      `json:"off,omitempty"` // why checks are off
+}
+
+// checkView is one fact behind a report. Result is pass, fail or
+// "not checked"; a check that was not probed is not a failure.
+type checkView struct {
+	Name   string `json:"name"`
+	Result string `json:"result"`
+	Detail string `json:"detail"`
+}
+
+var reachTones = map[reachability.State]string{
+	reachability.Reachable:            "ok",
+	reachability.Unreachable:          "bad",
+	reachability.TailscaleUnavailable: "bad",
+}
+
+func newReachView(r reachability.Report) reachView {
+	v := reachView{State: string(r.State), Tone: reachTones[r.State], Address: r.Address, CheckedAt: r.CheckedAt}
+	if v.State == "" {
+		v.State = string(reachability.Unknown)
+	}
+	if v.Tone == "" {
+		v.Tone = "unknown"
+	}
+	for _, c := range r.Checks {
+		result := "fail"
+		switch {
+		case c.Skipped:
+			result = "not checked"
+		case c.OK:
+			result = "pass"
+		}
+		v.Checks = append(v.Checks, checkView{Name: c.Name, Result: result, Detail: c.Detail})
+	}
+	return v
+}
+
+func newView(s lifecycle.Snapshot, reach reachView, now time.Time) view {
 	v := view{
 		State:        s.State.String(),
 		Tone:         tones[s.State],
@@ -95,7 +144,7 @@ func newView(s lifecycle.Snapshot, now time.Time) view {
 			Stop:  applies(s, lifecycle.Stop{}),
 			Retry: applies(s, lifecycle.Retry{}),
 		},
-		Reachability: "Unknown", // no probe yet; never derived from State
+		Reachability: reach, // never derived from State
 		History:      make([]change, len(s.History)),
 		PollSeconds:  int(SteadyRefresh / time.Second),
 	}
@@ -187,6 +236,9 @@ var notices = map[string]notice{
 	"not-failed":       {"Retry is only available after a failure.", "bad"},
 	"nothing-to-do":    {"Nothing to do in the current state.", "info"},
 	"unavailable":      {"The supervisor is not running. Restart hostd.", "bad"},
+	"reach-checked":    {"Reachability checked.", "info"},
+	"reach-unfinished": {"The reachability check did not finish. Try again.", "bad"},
+	"reach-off":        {"Reachability checks are off. The Reachability card says why.", "bad"},
 }
 
 var rejections = []struct {

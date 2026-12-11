@@ -54,9 +54,11 @@ func TestHelperProcess(t *testing.T) {
 		code, _ := strconv.Atoi(args[1])
 		os.Exit(code)
 	case "serve":
+		term := armTerm()
 		fmt.Println("ready")
-		serve()
+		serve(term)
 	case "boot":
+		term := armTerm()
 		fmt.Print("booting\r\n")
 		fmt.Fprint(os.Stderr, "warming up\n")
 		if _, err := os.ReadFile(args[1]); err != nil {
@@ -64,11 +66,12 @@ func TestHelperProcess(t *testing.T) {
 		}
 		fmt.Fprint(os.Stderr, "SERVER READY\r\n")
 		fmt.Print("tail without newline")
-		serve()
+		serve(term)
 	case "flood":
+		term := armTerm()
 		fmt.Println(strings.Repeat("x", 1<<20))
 		fmt.Println("SERVER READY")
-		serve()
+		serve(term)
 	case "orphan":
 		exe, _ := os.Executable()
 		grandchild := exec.CommandContext(context.Background(), exe, "-test.run=^TestHelperProcess$", "--", "drip")
@@ -94,9 +97,16 @@ func TestHelperProcess(t *testing.T) {
 }
 
 // serve exits 0 on SIGTERM, or 101 after helperLifetime.
-func serve() {
+// armTerm catches SIGTERM. A mode calls it before printing anything the
+// test waits for, so a Terminate sent right after that output cannot find
+// the default handler and kill the helper with a signal.
+func armTerm() <-chan os.Signal {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
+	return term
+}
+
+func serve(term <-chan os.Signal) {
 	select {
 	case <-term:
 		os.Exit(0)

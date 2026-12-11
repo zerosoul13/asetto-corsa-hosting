@@ -122,17 +122,68 @@
       </dl>
     </section>
 
-    <section class="card reach" aria-labelledby="reach-title">
+    {{with .View.Reachability}}
+    <section class="card reach" id="reach" data-checked="{{if not .CheckedAt.IsZero}}{{.CheckedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" aria-labelledby="reach-title">
       <div class="card-head">
         <h2 class="card-title" id="reach-title">Reachability</h2>
-        <span class="pill pill-sm tone-unknown">
-          <svg class="icon" aria-hidden="true"><use href="#i-unknown"/></svg><span id="reachability-state">{{.View.Reachability}}</span>
+        <span class="pill pill-sm tone-{{.Tone}}">
+          <svg class="icon" aria-hidden="true"><use href="#i-{{.Tone}}"/></svg><span id="reachability-state">{{.State}}</span>
         </span>
       </div>
-      <p class="reach-lead">Reachability checks are not available yet.</p>
-      <p class="fine">A running process does not mean players can connect. This stays Unknown until a network probe reports.</p>
+      {{if .Off}}
+      <p class="reach-lead">{{.Off}}</p>
+      {{else}}
+      <dl class="kv">
+        <div><dt>Join address</dt><dd class="num">{{with .Address}}{{.}}{{else}}Not known yet{{end}}</dd></div>
+        <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{end}}</dd></div>
+      </dl>
+      {{if .Checks}}
+      <ul class="checks">
+        {{range .Checks}}
+        <li class="check" data-result="{{.Result}}"><span class="check-result">{{.Result}}</span><span class="check-name">{{.Name}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}</li>
+        {{end}}
+      </ul>
+      {{end}}
+      {{if eq .State "Reachable"}}
+      <p class="fine">This proves the server answers on its Tailscale address from this host. It does not prove your friends' devices are allowed through Windows Firewall or Tailscale ACLs, and UDP is not checked.</p>
+      {{end}}
+      <form method="post" action="/reachability/check" class="reach-action">
+        <input type="hidden" name="csrf" value="{{$.Token}}">
+        <button class="btn btn-secondary" type="submit" data-pending="Checking…">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="btn-label">Check now</span>
+        </button>
+      </form>
+      {{end}}
+      <p class="fine">A running process does not mean players can connect. Only a network check sets this.</p>
     </section>
+    {{end}}
   </div>
+
+  {{if and (eq .View.State "Running") .View.Invite}}
+  <section class="card invite" aria-labelledby="invite-title">
+    <h2 class="card-title" id="invite-title">Invite link</h2>
+    <div class="invite-row">
+      <span class="invite-label">Over the internet</span>
+      <div class="invite-link">
+        <a id="internet-invite" href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
+        <button class="btn btn-secondary" type="button" data-copy-target="internet-invite">Copy link</button>
+        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+      </div>
+    </div>
+    {{if .View.TailnetInvite}}
+    <div class="invite-row">
+      <span class="invite-label">Over Tailscale</span>
+      <div class="invite-link">
+        <a id="tailnet-invite" href="{{.View.TailnetInvite}}" target="_blank" rel="noopener noreferrer" data-tailnet-invite-link>{{.View.TailnetInvite}}</a>
+        <button class="btn btn-secondary" type="button" data-copy-target="tailnet-invite">Copy link</button>
+        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+      </div>
+      <span class="invite-tag">Not yet tested with Content Manager</span>
+    </div>
+    {{end}}
+    <p class="fine">The internet link works only if your router forwards the game ports. The Tailscale link works for friends on your tailnet.</p>
+  </section>
+  {{end}}
 
   <section class="card" aria-labelledby="history-title">
     <div class="card-head">

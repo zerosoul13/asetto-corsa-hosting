@@ -96,7 +96,13 @@
   // state had changed.
   async function apply(view, key) {
     const card = document.getElementById("instance");
-    const changed = card.dataset.state !== view.state || card.dataset.since !== view.since;
+    const reach = document.getElementById("reach");
+    const currentInvite = document.querySelector("[data-invite-link]");
+    const currentTailnetInvite = document.querySelector("[data-tailnet-invite-link]");
+    const changed = card.dataset.state !== view.state || card.dataset.since !== view.since ||
+      reach.dataset.checked !== (view.reachability.checkedAt || "") ||
+      (currentInvite?.textContent || "") !== (view.invite || "") ||
+      (currentTailnetInvite?.textContent || "") !== (view.tailnetInvite || "");
     if (changed) {
       await swapPage(key);
     } else {
@@ -139,7 +145,7 @@
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || !form.getAttribute("action").startsWith("/actions/")) return;
+    if (!(form instanceof HTMLFormElement) || !/^\/(actions|reachability)\//.test(form.getAttribute("action"))) return;
     event.preventDefault();
     if (pending) return;
     pending = true;
@@ -185,6 +191,21 @@
     link.classList.add("is-pending");
     await poll(true);
     link.classList.remove("is-pending");
+  });
+
+  document.addEventListener("click", async (event) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest("[data-copy-target]");
+    if (!button) return;
+    const link = document.getElementById(button.dataset.copyTarget);
+    const status = button.closest(".invite-link")?.querySelector("[data-copy-status]");
+    if (!link || !status) return;
+    try {
+      await navigator.clipboard.writeText(link.textContent);
+      status.textContent = "Copied";
+    } catch {
+      status.textContent = "Could not copy link.";
+    }
   });
 
   localize(document);
