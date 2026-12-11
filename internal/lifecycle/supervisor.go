@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -11,13 +12,31 @@ import (
 // ErrClosed is returned by commands sent after Run has returned.
 var ErrClosed = errors.New("lifecycle: supervisor is not running")
 
-// Snapshot is the published lifecycle status. Since is when State last changed.
+// historyLimit is how many changes a Snapshot keeps.
+const historyLimit = 20
+
+// Snapshot is the published lifecycle status. Since is when State last
+// changed, and Cause names the event that changed it. History holds the most
+// recent changes, newest first; it lives in memory only.
 type Snapshot struct {
 	State    State
 	Gen      uint64
 	LastExit ExitInfo
 	LastErr  error
 	Since    time.Time
+	Cause    string
+	History  []Change
+}
+
+// Change is one recorded state change. Exit is set when a process exit caused
+// it, and Err when a failed launch did.
+type Change struct {
+	From, To State
+	Gen      uint64
+	Cause    string
+	At       time.Time
+	Exit     ExitInfo
+	Err      error
 }
 
 // Supervisor owns one Machine in its Run goroutine. Commands and process
@@ -55,8 +74,12 @@ func New(adapter Adapter, log *slog.Logger, now func() time.Time) *Supervisor {
 	return s
 }
 
-// Status returns the latest published snapshot.
-func (s *Supervisor) Status() Snapshot { return *s.status.Load() }
+// Status returns the latest published snapshot. The caller owns its History.
+func (s *Supervisor) Status() Snapshot {
+	snap := *s.status.Load()
+	snap.History = slices.Clone(snap.History)
+	return snap
+}
 
 func (s *Supervisor) Start(ctx context.Context) (Outcome, error) { return s.command(ctx, Start{}) }
 func (s *Supervisor) Stop(ctx context.Context) (Outcome, error)  { return s.command(ctx, Stop{}) }
@@ -154,14 +177,28 @@ func (s *Supervisor) record(prev, next Machine, e Event, out Outcome) {
 		return
 	}
 
-	since := s.Status().Since
+	prevSnap := s.status.Load()
+	snap := Snapshot{
+		State: next.State, Gen: next.Gen, LastExit: next.LastExit, LastErr: next.LastErr,
+		Since: prevSnap.Since, Cause: prevSnap.Cause, History: prevSnap.History,
+	}
 	if next.State != prev.State {
-		since = s.now()
+		change := Change{From: prev.State, To: next.State, Gen: next.Gen, Cause: name, At: s.now()}
+		switch e := e.(type) {
+		case Exited:
+			change.Exit = e.Exit
+		case LaunchFailed:
+			change.Err = e.Err
+		}
+		snap.Since, snap.Cause = change.At, name
+		// A new slice each time: published snapshots never share a mutable array.
+		snap.History = append([]Change{change}, prevSnap.History[:min(len(prevSnap.History), historyLimit-1)]...)
+
 		attrs := []any{"from", prev.State.String(), "to", next.State.String(), "gen", next.Gen, "cause", name}
 		if next.State == Failed {
 			attrs = append(attrs, "exit_code", next.LastExit.Code, "exit_error", next.LastExit.Err, "launch_error", next.LastErr)
 		}
 		s.log.Info("lifecycle transition", attrs...)
 	}
-	s.status.Store(&Snapshot{State: next.State, Gen: next.Gen, LastExit: next.LastExit, LastErr: next.LastErr, Since: since})
+	s.status.Store(&snap)
 }
