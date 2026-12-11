@@ -72,6 +72,7 @@ Relevant design documents:
 
 - [Platform proof of concept](docs/assetto-corsa-hosting-design.md)
 - [Private GitHub Actions and quality gates](docs/github-actions-quality-gates-design.md)
+- [Private runner setup and operations](docs/private-github-runner.md)
 - [User onboarding](docs/user-onboarding-design.md)
 - [Web interface](docs/web-user-interface-design.md)
 - [Grafana Alloy monitoring](docs/grafana-alloy-monitoring-design.md)
