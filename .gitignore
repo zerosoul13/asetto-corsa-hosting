@@ -1,0 +1,5 @@
+# Root-level build artifacts
+/*.zip
+/hostd
+/hostd.exe
+/dist/

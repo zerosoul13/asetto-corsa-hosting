@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 )
 
@@ -16,7 +20,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.listen != "127.0.0.1:8080" || c.allowTailnet || c.Path != "/srv/ac/acServer" || c.Dir != "/srv/ac" || c.StopGrace != 3*time.Second {
+	if c.listen != "127.0.0.1:8080" || c.allowTailnet || c.autoStart || c.Path != "/srv/ac/acServer" || c.Dir != "/srv/ac" || c.StopGrace != 3*time.Second {
 		t.Fatalf("config = %+v", c)
 	}
 	if !slices.Equal(c.Args, []string{"-c", "cfg/server.ini"}) {
@@ -48,6 +52,10 @@ func TestParseConfig(t *testing.T) {
 	if err != nil || c.serverCfg != "/etc/ac.ini" {
 		t.Fatalf("explicit -server-cfg: %q, %v", c.serverCfg, err)
 	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-auto-start"}, io.Discard)
+	if err != nil || !c.autoStart {
+		t.Fatalf("with -auto-start: config %+v, %v", c, err)
+	}
 	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet"}, io.Discard)
 	if err != nil || !c.allowTailnet || c.listen != "100.101.102.103:8080" || c.tailnetHost != "100.101.102.103" {
 		t.Fatalf("with -allow-tailnet: config %+v, %v", c, err)
@@ -70,6 +78,47 @@ func TestParseConfig(t *testing.T) {
 		if _, err := parseConfig(args, io.Discard); err == nil {
 			t.Errorf("%s: accepted %q", name, args)
 		}
+	}
+}
+
+func TestAutoStartServer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	adapter := lifecycletest.NewAdapter(t)
+	sup := lifecycle.New(adapter, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
+	supCtx, stopSup := context.WithCancel(context.Background())
+	supDone := make(chan struct{})
+	go func() {
+		sup.Run(supCtx)
+		close(supDone)
+	}()
+	defer func() {
+		stopSup()
+		<-supDone
+	}()
+
+	if err := autoStartServer(ctx, true, sup); err != nil {
+		t.Fatal(err)
+	}
+	launch := adapter.NextLaunch(t)
+	deadline := time.Now().Add(lifecycletest.Timeout)
+	for sup.Status().State != lifecycle.Starting && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := sup.Status().State; got != lifecycle.Starting {
+		t.Fatalf("server state = %s, want starting after launch", got)
+	}
+	launch.Fail(context.Canceled)
+}
+
+func TestAutoStartServerDisabled(t *testing.T) {
+	adapter := lifecycletest.NewAdapter(t)
+	sup := lifecycle.New(adapter, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
+	if err := autoStartServer(context.Background(), false, sup); err != nil {
+		t.Fatal(err)
+	}
+	if got := sup.Status().State; got != lifecycle.Stopped {
+		t.Fatalf("server state = %s, want stopped", got)
 	}
 }
 
