@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>{{.View.State}} · {{.Name}} · hostd</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+<noscript><meta http-equiv="refresh" content="{{seconds .SteadyRefresh}}"></noscript>
+</head>
+<body data-steady-poll="{{seconds .SteadyRefresh}}" data-active-poll="{{seconds .ActiveRefresh}}">
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-idle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-busy" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M3 12h3M18 12h3M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5.5"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-unknown" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5Z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+<div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect width="8" height="8"/><rect x="8" y="8" width="8" height="8"/></svg>
+      <span class="brand-name">hostd</span>
+      <span class="brand-sub">Assetto Corsa</span>
+    </div>
+    <div class="topbar-end">
+      <span class="badge" title="No login. Only this machine can open this page.">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Local only<span class="badge-addr">{{.Listen}}</span>
+      </span>
+      <a class="btn btn-ghost" id="refresh" href="/">
+        <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
+
+  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" aria-labelledby="instance-title">
+    <div class="instance-head">
+      <div>
+        <p class="eyebrow">Game server</p>
+        <h1 id="instance-title" tabindex="-1">{{.Name}}</h1>
+      </div>
+      <div class="pill" id="state-pill">
+        <span class="pill-icon" aria-hidden="true"><svg class="icon"><use href="#i-{{.View.Tone}}"/></svg></span>
+        <span class="sr-only">Process state:</span>
+        <span class="pill-label">{{.View.State}}</span>
+      </div>
+    </div>
+
+    <dl class="facts">
+      <div class="fact">
+        <dt>Cause</dt>
+        <dd>{{.View.CauseLabel}}</dd>
+      </div>
+      <div class="fact">
+        <dt>In this state</dt>
+        <dd><span class="num" data-ago="{{iso .View.Since}}">since {{clock .View.Since}} UTC</span></dd>
+      </div>
+      <div class="fact">
+        <dt>Last observed</dt>
+        <dd><time class="num" id="observed" datetime="{{iso .View.ObservedAt}}">{{clock .View.ObservedAt}} UTC</time></dd>
+      </div>
+    </dl>
+
+    {{if .View.Failure}}
+    <div class="banner" id="failure">
+      <svg class="icon banner-icon" aria-hidden="true"><use href="#i-bad"/></svg>
+      <div class="banner-body">
+        <p class="banner-title">The server is not running</p>
+        <p class="banner-text">{{.View.Failure}}{{with .View.LastExit}}{{if not .At.IsZero}}<span class="banner-at"> at <time datetime="{{iso .At}}">{{clock .At}} UTC</time></span>{{end}}{{end}}</p>
+      </div>
+      <form method="post" action="/actions/retry" class="banner-action">
+        <input type="hidden" name="csrf" value="{{$.Token}}">
+        <button class="btn btn-danger" type="submit" data-pending="Retrying…">
+          <svg class="icon" aria-hidden="true"><use href="#i-retry"/></svg><span class="btn-label">Retry</span>
+        </button>
+      </form>
+    </div>
+    {{end}}
+
+    <div class="actions" role="group" aria-label="Server actions">
+      <form method="post" action="/actions/start">
+        <input type="hidden" name="csrf" value="{{.Token}}">
+        <button class="btn btn-primary" type="submit" data-pending="Starting…"{{if not .View.Actions.Start}} disabled{{end}}>
+          <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span class="btn-label">Start</span>
+        </button>
+      </form>
+      <form method="post" action="/actions/stop">
+        <input type="hidden" name="csrf" value="{{.Token}}">
+        <button class="btn btn-secondary" type="submit" data-pending="Stopping…"{{if not .View.Actions.Stop}} disabled{{end}}>
+          <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span>
+        </button>
+      </form>
+      <p class="actions-hint">{{if eq .View.State "Starting"}}Waiting for the server to report ready. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="process-title">
+      <h2 class="card-title" id="process-title">Process</h2>
+      <dl class="kv">
+        <div><dt>Attempt</dt><dd class="num">{{if .View.Gen}}#{{.View.Gen}}{{else}}None yet{{end}}</dd></div>
+        <div><dt>State since</dt><dd><time class="num" datetime="{{iso .View.Since}}">{{clock .View.Since}} UTC</time></dd></div>
+        <div><dt>Last exit</dt><dd class="num">{{with .View.LastExit}}code {{.Code}}{{with .Error}} · {{.}}{{end}}{{else}}None{{end}}</dd></div>
+        <div><dt>Executable</dt><dd class="num path" title="{{.Executable}}">{{.Executable}}</dd></div>
+      </dl>
+    </section>
+
+    <section class="card reach" aria-labelledby="reach-title">
+      <div class="card-head">
+        <h2 class="card-title" id="reach-title">Reachability</h2>
+        <span class="pill pill-sm tone-unknown">
+          <svg class="icon" aria-hidden="true"><use href="#i-unknown"/></svg><span id="reachability-state">{{.View.Reachability}}</span>
+        </span>
+      </div>
+      <p class="reach-lead">Reachability checks are not available yet.</p>
+      <p class="fine">A running process does not mean players can connect. This stays Unknown until a network probe reports.</p>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="history-title">
+    <div class="card-head">
+      <h2 class="card-title" id="history-title">Recent transitions</h2>
+      <span class="card-note">In memory, clears on restart</span>
+    </div>
+    {{if .View.History}}
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Transitions table, scrollable">
+      <table class="history">
+        <thead><tr><th scope="col">Time</th><th scope="col">Transition</th><th scope="col">Cause</th><th scope="col" class="col-gen">Attempt</th></tr></thead>
+        <tbody>
+        {{range .View.History}}
+          <tr>
+            <td class="num"><time datetime="{{iso .At}}">{{clock .At}}</time></td>
+            <td><span class="transition"><span class="from">{{.From}}</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg><span class="sr-only">to</span><span class="chip tone-{{.ToTone}}">{{.To}}</span></span></td>
+            <td>{{.CauseLabel}}{{with .Detail}}<span class="detail">{{.}}</span>{{end}}</td>
+            <td class="num col-gen">#{{.Gen}}</td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty">No transitions yet. Start the server to record one.</p>
+    {{end}}
+  </section>
+</main>
+</body>
+</html>

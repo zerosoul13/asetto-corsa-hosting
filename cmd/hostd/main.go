@@ -1,0 +1,207 @@
+// Command hostd supervises one Assetto Corsa server process and serves its
+// local admin screen.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := run(ctx, log, os.Args[1:])
+	stop()
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		os.Exit(2)
+	case err != nil:
+		log.Error("hostd stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+type config struct {
+	process.Config
+	listen string
+}
+
+type stringsFlag []string
+
+func (f *stringsFlag) String() string     { return strings.Join(*f, " ") }
+func (f *stringsFlag) Set(v string) error { *f = append(*f, v); return nil }
+
+func parseConfig(args []string, usage io.Writer) (config, error) {
+	var c config
+	var serverArgs stringsFlag
+	fs := flag.NewFlagSet("hostd", flag.ContinueOnError)
+	fs.SetOutput(usage)
+	fs.StringVar(&c.Path, "server-path", "", "absolute path of the server executable (required)")
+	fs.StringVar(&c.Dir, "server-dir", "", "working directory of the server (default: the executable's directory)")
+	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "loopback address of the admin screen")
+	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
+	// AssettoServer logs this line once its TCP and UDP listeners are up, when
+	// it starts the main update loop (v0.0.54):
+	// https://github.com/compujuckel/AssettoServer/blob/v0.0.54/AssettoServer/Server/ACServer.cs#L189
+	// It is not the default because nothing here has run AssettoServer to
+	// confirm it.
+	fs.Func("ready-log", "regular expression for the server log line (stdout or stderr) that means it is ready; "+
+		"Starting holds until a line matches (default: none, Running as soon as the process starts). "+
+		"For AssettoServer use 'Starting update loop with an update rate of'", func(v string) error {
+		if v == "" {
+			return errors.New("must not be empty")
+		}
+		re, err := regexp.Compile(v)
+		c.ReadyPattern = re
+		return err
+	})
+	fs.DurationVar(&c.ReadyTimeout, "ready-timeout", process.DefaultReadyTimeout, "with -ready-log, how long Starting waits for the ready line before killing the server")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return c, fmt.Errorf("unexpected argument %q; pass server arguments with -server-arg", fs.Arg(0))
+	case c.Path == "":
+		return c, errors.New("-server-path is required")
+	case !filepath.IsAbs(c.Path):
+		return c, fmt.Errorf("-server-path must be absolute, got %q", c.Path)
+	}
+	if c.Dir == "" {
+		c.Dir = filepath.Dir(c.Path)
+	}
+	c.Args = serverArgs
+	return c, web.ValidateListenAddr(c.listen)
+}
+
+func run(ctx context.Context, log *slog.Logger, args []string) error {
+	cfg, err := parseConfig(args, os.Stderr)
+	if err != nil {
+		return err
+	}
+	cfg.Stdout = newPrefixer(os.Stderr, "server stdout | ")
+	cfg.Stderr = newPrefixer(os.Stderr, "server stderr | ")
+	adapter, err := process.New(cfg.Config)
+	if err != nil {
+		return err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
+	if err != nil {
+		return err
+	}
+
+	sup := lifecycle.New(adapter, log, time.Now)
+	// The supervisor outlives ctx so shutdown can still stop the server.
+	supCtx, endSup := context.WithCancel(context.WithoutCancel(ctx))
+	supDone := make(chan struct{})
+	go func() { sup.Run(supCtx); close(supDone) }()
+	defer func() { endSup(); <-supDone }()
+
+	srv := &http.Server{
+		Handler:           web.NewHandler(sup, web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log}),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	log.Info("hostd listening", "url", "http://"+ln.Addr().String()+"/", "server_path", cfg.Path)
+
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("hostd shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.StopGrace+10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Warn("http shutdown", "error", err)
+	}
+	return stopServer(shutdownCtx, log, sup)
+}
+
+// stopServer stops the game server before hostd exits. Nothing adopts an
+// orphaned server on the next start, so leaving it running would hide it.
+func stopServer(ctx context.Context, log *slog.Logger, sup *lifecycle.Supervisor) error {
+	if _, err := sup.Stop(ctx); err != nil {
+		return err
+	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		switch s := sup.Status(); s.State {
+		case lifecycle.Stopped, lifecycle.Failed:
+			log.Info("game server stopped", "state", s.State.String())
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("game server still %v: %w", sup.Status().State, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+// prefixer writes each complete line with a prefix. It holds back a partial
+// line until its newline arrives, or until it grows past maxLine.
+type prefixer struct {
+	w      io.Writer
+	prefix []byte
+	buf    []byte
+}
+
+const maxLine = 64 << 10
+
+// stderrMu keeps lines from the server's two streams whole.
+var stderrMu sync.Mutex
+
+func newPrefixer(w io.Writer, prefix string) *prefixer {
+	return &prefixer{w: w, prefix: []byte(prefix)}
+}
+
+// Write never fails: a lost log line must not block the server's output pipe.
+func (p *prefixer) Write(b []byte) (int, error) {
+	p.buf = append(p.buf, b...)
+	for {
+		i := bytes.IndexByte(p.buf, '\n')
+		if i < 0 && len(p.buf) < maxLine {
+			break
+		}
+		if i < 0 {
+			i = len(p.buf) - 1
+		}
+		line := append(append([]byte{}, p.prefix...), p.buf[:i+1]...)
+		if line[len(line)-1] != '\n' {
+			line = append(line, '\n')
+		}
+		stderrMu.Lock()
+		_, _ = p.w.Write(line)
+		stderrMu.Unlock()
+		p.buf = p.buf[i+1:]
+	}
+	return len(b), nil
+}

@@ -1,0 +1,63 @@
+package main
+
+import (
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+)
+
+func TestParseConfig(t *testing.T) {
+	c, err := parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-arg", "-c", "-server-arg", "cfg/server.ini", "-stop-grace", "3s"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.listen != "127.0.0.1:8080" || c.Path != "/srv/ac/acServer" || c.Dir != "/srv/ac" || c.StopGrace != 3*time.Second {
+		t.Fatalf("config = %+v", c)
+	}
+	if !slices.Equal(c.Args, []string{"-c", "cfg/server.ini"}) {
+		t.Fatalf("args = %q", c.Args)
+	}
+	if c.ReadyPattern != nil || c.ReadyTimeout != process.DefaultReadyTimeout {
+		t.Fatalf("readiness = %v within %v, want no probe and the default timeout", c.ReadyPattern, c.ReadyTimeout)
+	}
+
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-ready-log", `^SERVER READY$`, "-ready-timeout", "2s"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ReadyPattern == nil || !c.ReadyPattern.MatchString("SERVER READY") || c.ReadyPattern.MatchString("booting") || c.ReadyTimeout != 2*time.Second {
+		t.Fatalf("readiness = %v within %v, want ^SERVER READY$ within 2s", c.ReadyPattern, c.ReadyTimeout)
+	}
+
+	refused := map[string][]string{
+		"missing server path":  {},
+		"relative path":        {"-server-path", "acServer"},
+		"all interfaces":       {"-server-path", "/srv/ac/acServer", "-listen", ":8080"},
+		"lan address":          {"-server-path", "/srv/ac/acServer", "-listen", "192.168.1.20:8080"},
+		"stray argument":       {"-server-path", "/srv/ac/acServer", "extra"},
+		"invalid ready regexp": {"-server-path", "/srv/ac/acServer", "-ready-log", "(unclosed"},
+		"empty ready regexp":   {"-server-path", "/srv/ac/acServer", "-ready-log", ""},
+	}
+	for name, args := range refused {
+		if _, err := parseConfig(args, io.Discard); err == nil {
+			t.Errorf("%s: accepted %q", name, args)
+		}
+	}
+}
+
+func TestPrefixLines(t *testing.T) {
+	var out strings.Builder
+	w := newPrefixer(&out, "server | ")
+	for _, chunk := range []string{"one\ntw", "o\n", "three"} {
+		if n, err := w.Write([]byte(chunk)); n != len(chunk) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v", chunk, n, err)
+		}
+	}
+	if got, want := out.String(), "server | one\nserver | two\n"; got != want {
+		t.Fatalf("output = %q, want %q (partial line held back)", got, want)
+	}
+}
