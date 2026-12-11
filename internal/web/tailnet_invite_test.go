@@ -32,16 +32,17 @@ func TestTailnetInvite(t *testing.T) {
 		{name: "http invite", invite: "http://acstuff.ru/s?ip=192.0.2.1", address: "100.64.0.7:9600"},
 		{name: "wrong host", invite: "https://example.com/s?ip=192.0.2.1", address: "100.64.0.7:9600"},
 		{name: "host with port", invite: "https://acstuff.ru:443/s?ip=192.0.2.1", address: "100.64.0.7:9600"},
-		{name: "malformed address", invite: "https://acstuff.ru/s?ip=192.0.2.1", address: "100.64.0.7"},
+		{name: "bare ip", invite: "https://acstuff.ru/s?ip=192.0.2.1", address: "100.64.0.7", want: "https://acstuff.ru/s?ip=100.64.0.7", ok: true},
+		{name: "malformed address", invite: "https://acstuff.ru/s?ip=192.0.2.1", address: "not-an-ip:9600"},
 		{name: "malformed invite", invite: "://bad", address: "100.64.0.7:9600"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := tailnetInvite(tt.invite, tt.address)
+			got, ok := TailnetInvite(tt.invite, tt.address)
 			if ok != tt.ok || got != tt.want {
-				t.Fatalf("tailnetInvite(%q, %q) = (%q, %v), want (%q, %v)", tt.invite, tt.address, got, ok, tt.want, tt.ok)
+				t.Fatalf("TailnetInvite(%q, %q) = (%q, %v), want (%q, %v)", tt.invite, tt.address, got, ok, tt.want, tt.ok)
 			}
 		})
 	}

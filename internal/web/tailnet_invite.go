@@ -8,10 +8,12 @@ import (
 
 var tailnetPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
-func tailnetInvite(invite string, address string) (string, bool) {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return "", false
+// TailnetInvite rewrites an acstuff.ru invite link to point at a
+// Tailscale IPv4 address. address is an IP or an IP:port.
+func TailnetInvite(invite string, address string) (string, bool) {
+	host := address
+	if h, _, err := net.SplitHostPort(address); err == nil {
+		host = h
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil || !ip.Is4() || !tailnetPrefix.Contains(ip) {

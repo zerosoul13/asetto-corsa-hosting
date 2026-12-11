@@ -437,6 +437,9 @@ h1 {
 .inventory tbody tr:hover { background: rgba(255, 255, 255, .02); }
 .origin-badge { white-space: nowrap; }
 .content-details .empty { padding: 0 0 10px; }
+.downloads { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; display: grid; gap: 8px; }
+.downloads-title { font-size: inherit; margin: 0; }
+.downloads-list { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 
 .invite-link {
   display: flex;

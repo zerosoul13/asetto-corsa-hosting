@@ -229,6 +229,23 @@
       </details>
     </div>
     {{end}}
+    {{with .Downloads}}
+    <div class="downloads">
+      <h3 class="downloads-title">Offered downloads</h3>
+      {{range .Warnings}}<p class="content-message content-error" role="status">{{.}}</p>{{end}}
+      {{if .Err}}<p class="content-message content-error" role="status">{{.Err}}</p>{{end}}
+      {{if .Off}}
+      <p class="content-message">{{.Off}}</p>
+      {{else}}
+      <ul class="downloads-list">
+        {{range .Items}}{{if eq .Status "offered"}}<li><span class="num">{{.ID}}</span> from {{.Host}}</li>{{end}}{{end}}
+        {{range .Items}}{{if eq .Status "refused"}}<li class="content-error"><span class="num">{{.ID}}</span> not offered: {{.Reason}}</li>{{end}}{{end}}
+      </ul>
+      {{with .Missing}}<p class="content-message">Players must already have:{{range .}} <span class="num">{{.}}</span>{{end}}</p>{{end}}
+      <p class="fine">Content Manager offers these when a player joins. AssettoServer reads them when it starts.</p>
+      {{end}}
+    </div>
+    {{end}}
   </section>
 
   {{if and (eq .View.State "Running") .View.Invite}}
