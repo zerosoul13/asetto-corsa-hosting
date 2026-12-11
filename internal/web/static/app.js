@@ -97,8 +97,10 @@
   async function apply(view, key) {
     const card = document.getElementById("instance");
     const reach = document.getElementById("reach");
+    const currentInvite = document.querySelector("[data-invite-link]");
     const changed = card.dataset.state !== view.state || card.dataset.since !== view.since ||
-      reach.dataset.checked !== (view.reachability.checkedAt || "");
+      reach.dataset.checked !== (view.reachability.checkedAt || "") ||
+      (currentInvite?.textContent || "") !== (view.invite || "");
     if (changed) {
       await swapPage(key);
     } else {
@@ -187,6 +189,21 @@
     link.classList.add("is-pending");
     await poll(true);
     link.classList.remove("is-pending");
+  });
+
+  document.addEventListener("click", async (event) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest("[data-copy-invite]");
+    if (!button) return;
+    const link = document.querySelector("[data-invite-link]");
+    const status = document.querySelector("[data-copy-status]");
+    if (!link || !status) return;
+    try {
+      await navigator.clipboard.writeText(link.textContent);
+      status.textContent = "Copied";
+    } catch {
+      status.textContent = "Could not copy link.";
+    }
   });
 
   localize(document);

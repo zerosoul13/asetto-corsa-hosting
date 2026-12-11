@@ -405,6 +405,19 @@ h1 {
 .reach-action { margin-top: 12px; }
 .fine { margin-top: 6px; color: var(--muted); font-size: 13px; }
 
+.invite-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.invite-link a {
+  color: var(--info);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.invite-copy-status { color: var(--ok); }
+
 /* History */
 
 .table-wrap { overflow-x: auto; margin: 0 -20px -20px; border-top: 1px solid var(--border); }

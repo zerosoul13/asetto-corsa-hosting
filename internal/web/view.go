@@ -23,6 +23,7 @@ const (
 // /api/status serves it, and the page script applies it, so all three agree.
 type view struct {
 	State        string    `json:"state"`
+	Invite       string    `json:"invite,omitempty"`
 	Tone         string    `json:"tone"` // idle, busy, ok or bad
 	Transitional bool      `json:"transitional"`
 	Gen          uint64    `json:"gen"`

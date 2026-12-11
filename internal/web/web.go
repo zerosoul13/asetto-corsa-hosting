@@ -52,6 +52,7 @@ type Options struct {
 	Log             *slog.Logger
 	Reachability    Reachability
 	ReachabilityOff string
+	Invite          func() (url string, ok bool)
 }
 
 //go:embed templates static
@@ -147,7 +148,13 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 	if h.opts.Reachability != nil {
 		r = newReachView(h.opts.Reachability.Latest())
 	}
-	return newView(s, r, time.Now())
+	v := newView(s, r, time.Now())
+	if s.State == lifecycle.Running && h.opts.Invite != nil {
+		if invite, ok := h.opts.Invite(); ok {
+			v.Invite = invite
+		}
+	}
+	return v
 }
 
 func (h *handler) action(w http.ResponseWriter, r *http.Request) {

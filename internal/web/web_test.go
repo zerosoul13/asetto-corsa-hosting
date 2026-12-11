@@ -146,6 +146,7 @@ type actionReply struct {
 
 type status struct {
 	State        string
+	Invite       string
 	Gen          uint64
 	Cause        string
 	Reachability reachView
@@ -250,6 +251,66 @@ func TestRunningOnlyAfterReady(t *testing.T) {
 	}
 	if len(s.History) != 2 || s.History[0].To != "Running" || s.History[1].To != "Starting" {
 		t.Fatalf("history = %+v, want Starting then Running, newest first", s.History)
+	}
+}
+
+func TestInviteLinkIsOnlyShownWhileRunning(t *testing.T) {
+	const invite = "https://acstuff.ru/s?q=one&x=two"
+	e := newEnvWith(t, web.Options{Invite: func() (string, bool) { return invite, true }})
+
+	if page := e.get("/").body; strings.Contains(page, "Invite link") {
+		t.Fatal("Stopped page shows invite link")
+	}
+	if got := e.status().Invite; got != "" {
+		t.Fatalf("Stopped status invite = %q, want empty", got)
+	}
+	if body := e.get("/api/status").body; strings.Contains(body, `"invite"`) {
+		t.Fatalf("Stopped status JSON contains an empty invite field: %s", body)
+	}
+
+	e.post("start")
+	if page := e.get("/").body; strings.Contains(page, "Invite link") {
+		t.Fatal("Starting page shows invite link")
+	}
+	if got := e.status().Invite; got != "" {
+		t.Fatalf("Starting status invite = %q, want empty", got)
+	}
+	e.adapter.NextLaunch(t).Fail(errors.New("launch failed"))
+	e.waitFor(lc.Failed)
+	if page := e.get("/").body; strings.Contains(page, "Invite link") {
+		t.Fatal("Failed page shows invite link")
+	}
+	if got := e.status().Invite; got != "" {
+		t.Fatalf("Failed status invite = %q, want empty", got)
+	}
+}
+
+func TestRunningInviteLinkIsRenderedEscapedAndInStatus(t *testing.T) {
+	const invite = "https://acstuff.ru/s?q=one&x=two"
+	e := newEnvWith(t, web.Options{Invite: func() (string, bool) { return invite, true }})
+	e.running()
+
+	page := e.get("/").body
+	for _, want := range []string{
+		"Invite link",
+		`href="https://acstuff.ru/s?q=one&amp;x=two"`,
+		`target="_blank" rel="noopener noreferrer"`,
+		"Copy link",
+		`aria-live="polite"`,
+		"This link uses the address the server detected. Friends joining over Tailscale may need the Tailscale address instead.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Running page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `href="https://acstuff.ru/s?q=one&x=two"`) {
+		t.Fatal("invite href contains an unescaped ampersand")
+	}
+	if got := e.status().Invite; got != invite {
+		t.Fatalf("Running status invite = %q, want %q", got, invite)
+	}
+	if body := e.get("/api/status").body; !strings.Contains(body, `"invite":"https://acstuff.ru/s?q=one\u0026x=two"`) {
+		t.Fatalf("Running status JSON lacks invite field: %s", body)
 	}
 }
 

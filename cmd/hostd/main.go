@@ -107,8 +107,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Stdout = newPrefixer(os.Stderr, "server stdout | ")
-	cfg.Stderr = newPrefixer(os.Stderr, "server stderr | ")
+	invites := &inviteHolder{}
+	cfg.Stdout = newInviteWriter(newPrefixer(os.Stderr, "server stdout | "), invites)
+	cfg.Stderr = newInviteWriter(newPrefixer(os.Stderr, "server stderr | "), invites)
 	adapter, err := process.New(cfg.Config)
 	if err != nil {
 		return err
@@ -118,7 +119,7 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 		return err
 	}
 
-	sup := lifecycle.New(adapter, log, time.Now)
+	sup := lifecycle.New(inviteAdapter{Adapter: adapter, holder: invites}, log, time.Now)
 	// The supervisor outlives ctx so shutdown can still stop the server.
 	supCtx, endSup := context.WithCancel(context.WithoutCancel(ctx))
 	supDone := make(chan struct{})
@@ -126,6 +127,10 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	defer func() { endSup(); <-supDone }()
 
 	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log}
+	opts.Invite = func() (string, bool) {
+		invite, ok := invites.Get()
+		return invite.URL, ok
+	}
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)

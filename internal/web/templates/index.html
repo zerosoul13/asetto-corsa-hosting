@@ -159,6 +159,18 @@
     {{end}}
   </div>
 
+  {{if and (eq .View.State "Running") .View.Invite}}
+  <section class="card invite" aria-labelledby="invite-title">
+    <h2 class="card-title" id="invite-title">Invite link</h2>
+    <div class="invite-link">
+      <a href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
+      <button class="btn btn-secondary" type="button" data-copy-invite>Copy link</button>
+      <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+    </div>
+    <p class="fine">This link uses the address the server detected. Friends joining over Tailscale may need the Tailscale address instead.</p>
+  </section>
+  {{end}}
+
   <section class="card" aria-labelledby="history-title">
     <div class="card-head">
       <h2 class="card-title" id="history-title">Recent transitions</h2>
