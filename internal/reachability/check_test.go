@@ -3,11 +3,14 @@ package reachability
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -329,4 +332,45 @@ func hasFailed(cs []Check, prefix string) bool {
 		}
 	}
 	return false
+}
+
+func TestDialFailureNamesThePortAndTheLikelyFix(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	timeout := &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	other := errors.New("no route to host")
+	tests := []struct {
+		name  string
+		proto string
+		port  int
+		err   error
+		want  string
+	}{
+		{"refused", "TCP", 9600, refused, "TCP 9600 refused the connection: nothing is listening. Is the game server running?"},
+		{"timeout", "TCP", 9600, timeout, "TCP 9600 did not answer: a firewall may be dropping it. Allow it on Tailscale: sudo ufw allow in on tailscale0 to any port 9600 proto tcp"},
+		{"context deadline", "HTTP", 8081, context.DeadlineExceeded, "HTTP 8081 did not answer: a firewall may be dropping it. Allow it on Tailscale: sudo ufw allow in on tailscale0 to any port 8081 proto tcp"},
+		{"wrapped refused", "HTTP", 8081, fmt.Errorf("Get: %w", refused), "HTTP 8081 refused the connection: nothing is listening. Is the game server running?"},
+		{"other", "TCP", 9600, other, "TCP 9600: no route to host"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := dialFailure(tt.proto, tt.port, tt.err); got != tt.want {
+				t.Fatalf("dialFailure = %q\nwant         %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProbeTCPOnAClosedPortSaysNothingIsListening(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	c := probeTCP(t.Context(), "127.0.0.1", port, time.Second)
+	want := fmt.Sprintf("TCP %d refused the connection", port)
+	if c.OK || !strings.HasPrefix(c.Detail, want) {
+		t.Fatalf("probeTCP = %+v, want detail starting %q", c, want)
+	}
 }
