@@ -58,7 +58,7 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 	}
 	// Launching the operator-configured server executable is this adapter's job;
 	// Path and Args come from host configuration, never from a remote caller.
-	cmd := exec.Command(a.cfg.Path, a.cfg.Args...) //nolint:gosec // G204: see above
+	cmd := exec.Command(a.cfg.Path, a.cfg.Args...) //nolint:gosec,noctx // G204: see above; noctx: the process must outlive Launch's ctx (Adapter contract)
 	cmd.Dir = a.cfg.Dir
 	cmd.Env = a.cfg.Env
 	cmd.Stdout = a.cfg.Stdout
