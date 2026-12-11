@@ -2,6 +2,8 @@
 
 This design defines the interface and interaction boundaries for account onboarding, personal tenant creation, hosting-access approval, and resumable host enrollment. It is a tenant-safe setup experience; it does not grant infrastructure or instance lifecycle permissions.
 
+Superseded in part: tenant owners and team admins now operate their own server (see [the Linux VM platform design](linux-vm-platform-design.md), Reversed decisions).
+
 ## Terms
 
 - **Personal tenant**: The user's private workspace, created from their verified identity and independently usable without a host. Avoid: account, workspace.
@@ -147,21 +149,14 @@ Separate setup cards from read-only availability and session cards under explici
 - A single sign-in surface can be unclear if provider state and tenant creation are not visibly resolved.
 - Hosting access approval must never imply instance control or host-enrollment capability until server checks are complete.
 
-## Deferred
+## Tracked work
 
-- Concrete OIDC provider selection.
-- Concrete visual framework for the implementation.
-- Notification delivery for approval changes.
-- Additional workspace invitation and management UI.
-- Team naming and team-workspace differentiation.
-- Detailed copy for individual host-enrollment steps.
-- Operator-admin approval queue and moderation UI.
-
-## Open threads
-
-- Operator support handoff should eventually identify the exact support channel and escalation expectations.
-- The host-enrollment wizard still needs implementation-level state-machine names and retry rules.
-- Account return behavior should account for OIDC callback failures and provider outages.
+- Approval notifications: #75.
+- Approval queue and moderation UI: #46.
+- Team workspace invitation, management and naming: #40.
+- OIDC provider and callback failures: #44.
+- Visual framework: #58.
+- Host-enrollment steps, state machine and retry rules: #61.
 
 ## Visual system
 

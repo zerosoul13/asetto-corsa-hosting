@@ -1,0 +1,36 @@
+name: Feature
+description: Propose or track a piece of work that delivers an outcome.
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What can a person do once this is done?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in, and what is explicitly out.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checks that show the outcome is met.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: depends-on
+    attributes:
+      label: Depends on
+      description: Issues that must land first, as #N.
+  - type: textarea
+    id: open-questions
+    attributes:
+      label: Open questions
+      description: Anything unresolved. Link a decision issue where one exists.

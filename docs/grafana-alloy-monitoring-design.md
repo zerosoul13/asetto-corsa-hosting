@@ -109,27 +109,18 @@ B lost because UI filtering does not protect the backing telemetry query. C lost
 
 ## Risks
 
-- A community fleet manager may become unmaintained or have supply-chain, authentication, or upgrade issues. Production use requires source/release provenance review, pinned artifacts, vulnerability review, and documented upgrades.
+- A community fleet manager may become unmaintained or have supply-chain, authentication, or upgrade issues. Production use requires source/release provenance review, pinned artifacts, vulnerability review, and documented upgrades (#81).
 - Alloy remote configuration can make a collector deliver logs or metrics without clear effective-policy provenance. Require pipeline versions, collector attributes, audit records, and effective-config previews.
-- Pull-based remote configuration can leave stale or unreachable collectors. Track fleet enrollment, last check-in, configuration version, and last successful signal ingestion.
-- VictoriaMetrics or VictoriaLogs single-node deployments need tested restore procedures and enough disk capacity. Backups alone are not evidence of recoverability.
-- Operational labels and log fields can leak tenant identifiers or host details. Treat label cardinality, log redaction, and tenant scoping as a quality gate.
-- Broad process or endpoint catalogs can collect secrets or sensitive network information. Validate catalog fields and redact credentials or authentication material.
+- Pull-based remote configuration can leave stale or unreachable collectors. Track fleet enrollment, last check-in, configuration version, and last successful signal ingestion (#81).
+- VictoriaMetrics or VictoriaLogs single-node deployments need tested restore procedures and enough disk capacity. Backups alone are not evidence of recoverability (#65).
+- Operational labels and log fields can leak tenant identifiers or host details. Treat label cardinality, log redaction, and tenant scoping as a quality gate (#82).
+- Broad process or endpoint catalogs can collect secrets or sensitive network information. Validate catalog fields and redact credentials or authentication material (#82).
 - Player telemetry and operational telemetry must remain separate; adding performance fields to Alloy pipelines would blur privacy, retention, and export ownership boundaries.
 
-## Deferred
+## Tracked work
 
-- **Catalog inheritance**: Define whether overrides apply at catalog, fleet, environment, host-group, and collector scope; choose precedence, merge behavior, conflict handling, effective-config rendering, and direct-edit policy. Reopen before authoring the first production pipelines.
-- **Fleet authentication**: Select credentials, enrollment approval, collector identities, key rotation, and mTLS or equivalent transport protection.
-- **Fleet rollout control**: Add staged/canary deployment or defer because the selected OSS manager does not currently provide it.
-- **Victoria retention values**: Set exact metrics/log retention periods, storage limits, backup cadence, and restore objectives after measuring volume.
-- **Victoria deployment details**: Choose container/systemd/Kubernetes packaging and the control-plane location.
-- **Alert routing**: Define notification channels, severity, deduplication, escalation, and quiet windows.
-- **Dashboard tenancy**: Define server-side authorization and allowed tenant summary fields before exposing operational data to tenants.
-- **Windows/Linux packages**: Define Alloy installation, upgrades, service supervision, configuration validation, and host unregistration for each runtime.
-- **Catalog sources**: Decide whether the catalog is maintained in PostgreSQL, Git, or both, and which process/endpoint types ship in the initial version.
-- **Observability of fleet and storage**: Add health metrics and alerts for the Fleet Manager, VictoriaLogs, VictoriaMetrics, and their storage layers.
-
-## Open Threads
-
-- The monitoring catalog requirement is settled, but the exact inheritance precedence and effective configuration merge rules remain unresolved.
+- VictoriaLogs and VictoriaMetrics deployment, retention and backups: #65.
+- Alloy packages, fleet manager, authentication and rollout: #81.
+- Alert routing: #85.
+- Tenant-safe summaries and label policy: #82.
+- Catalog store, sources and inheritance: #66.

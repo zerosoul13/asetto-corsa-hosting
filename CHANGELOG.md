@@ -100,3 +100,7 @@
 - Added Content Manager download offers for mod content (#21): hostd writes `cfg/cm_content/content.json` from the operator's `cfg/hostd-downloads.json` at startup and before every Start. Only third-party content over https is offered; Kunos and do-not-share content is refused with a reason on the host screen, which also warns when `extra_cfg.yml` lacks `EnableServerDetails: true`.
 - Added a report-only `scorecard` CI job that compares per-package coverage, cyclomatic complexity, and mutation efficacy with `quality/baseline.json` in the job summary; `go run ./tools/scorecard update` ratchets the baseline (#33).
 - Added a Linux deployment for existing servers (#42): `deploy/linux/install.sh` installs or updates `hostd` and AssettoServer 0.0.54 (checksum-verified) as the hardened `hostd.service` systemd unit, and is safe to re-run. It comes with example configs and a step-by-step guide in `deploy/linux/README.md`. Validated on an Ubuntu 24.04 Proxmox VM: a player joined over Tailscale, systemd restarts hostd after a crash, and stopping it stops the game server cleanly.
+
+### Changed
+
+- Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.

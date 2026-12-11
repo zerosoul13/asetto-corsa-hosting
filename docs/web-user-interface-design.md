@@ -9,6 +9,8 @@ The web interface is divided into two surfaces:
 
 Only team/admin accounts receive instance management. The tenant dashboard is read-only.
 
+Superseded in part: tenant owners and team admins now operate their own server (see [the Linux VM platform design](linux-vm-platform-design.md), Reversed decisions).
+
 ## Application Shell
 
 Use a persistent application shell with:
@@ -20,7 +22,7 @@ Use a persistent application shell with:
 - Tenant/workspace status
 - Account status
 
-The implementation may use server-rendered Go HTML rather than a separate React application. A specific UI framework remains open.
+The implementation may use server-rendered Go HTML rather than a separate React application. Decision: #58.
 
 ## Admin Surface
 
@@ -133,7 +135,7 @@ Use:
 
 ## Data and Privacy
 
-- Lap, telemetry, and AI-review features require implementation of a consented, versioned performance-data format.
+- Lap, telemetry, and AI-review features require implementation of a consented, versioned performance-data format (#84, #86).
 - Tenant performance data remains user/export-controlled.
 - Tenant dashboards show aggregate player counts rather than player identities by default.
 - Admin access to identity or moderation data requires a justified support, audit, or moderation need.

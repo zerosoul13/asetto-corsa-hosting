@@ -104,6 +104,8 @@ Version tags trigger a release workflow on the private runner. Only its release 
 
 ## Quality scorecard
 
+Tracked in #68.
+
 The `scorecard` CI job measures three things per package and in total, and compares them with the committed `quality/baseline.json`:
 
 - `coverage/<pkg>`: statement coverage from `go test -coverprofile`.
@@ -137,16 +139,12 @@ To raise the baseline after a change improves a number, regenerate the tool outp
 - A Go race test does not prove correctness on every target OS, and TLA+ only checks the modeled state space. Keep the fake-adapter integration checks and add Linux runtime smoke coverage before Linux production use.
 - Mutation testing and formal checking can make feedback slow. Measure job duration and only parallelize after ensuring the runner and checks remain isolated and deterministic.
 
-## Deferred
+## Tracked work
 
-- **Runner provisioning and rebuild**: Choose cloud/hypervisor provider, image management, patch cadence, ephemeral registration tokens, monitoring, and recovery procedure before production CI use.
-- **Exact outbound allowlist/cache**: Determine required GitHub endpoints, Go module source, action download, and artifact paths when the runner network is implemented; revisit if the dependency source changes.
-- **Workflow implementation details**: Choose the Go version policy, pinned linter and scanner versions, job names, and test sharding when the Go module is created. Keep required job names stable after configuring the ruleset.
-- **Ruleset settings**: Configure the repository's actual `main` ruleset, required approval count, CODEOWNERS, merge queue/strategy, and narrowly defined emergency bypass after confirming GitHub plan support.
-- **Windows runner**: Reopen only when repeatable Windows smoke testing justifies the cost and maintenance of a second isolated runner.
-- **Mutation and TLA+ thresholds**: Set an initial mutation score, model invariants/bounds, and CI duration target alongside the first implementation, then adjust based on measured signal and runtime.
-- **Trusted deployment workflow**: If CI/CD later deploys services, design a distinct deployment runner/job with restricted identity and short-lived credentials; do not add production access to the general pull-request runner.
-
-## Open Threads
-
-No unresolved discussion threads remain.
+- Ruleset, fork approval and emergency bypass: #73.
+- Per-job VMs, Windows runner and deploy workflow: #78.
+- Measurement and thresholds: #72.
+- Runner patch and rebuild routine: #71.
+- Outbound allowlist: #70.
+- Linux smoke test in CI: #54.
+- Scorecard enforcement: #68.

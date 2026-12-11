@@ -1,0 +1,28 @@
+name: Decision
+description: Record a choice that needs to be made before work can proceed.
+labels: ["type:decision"]
+body:
+  - type: textarea
+    id: decision-needed
+    attributes:
+      label: Decision needed
+      description: The question to settle.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Each option with its tradeoffs.
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+      description: Which option and why.
+  - type: textarea
+    id: blocks
+    attributes:
+      label: Blocks
+      description: Issues waiting on this decision, as #N.

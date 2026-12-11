@@ -36,7 +36,7 @@ player PC ── AC / Content Manager ── Tailscale ──┐            │ 
 | Linux VMs at a cloud provider | good | poor | poor | Rejected |
 | Windows hosts per tenant | poor | mixed | good | Rejected |
 
-Self-hosted Proxmox keeps the game content on the operator's own hardware for the operator's own community. A cloud provider adds recurring cost, and it makes the platform look like a commercial redistributor of Kunos content. Windows hosts need a license each and are harder to clone and patch. Linux must still pass the feasibility gate in [Rollout](#rollout) before tenants use it.
+Self-hosted Proxmox keeps the game content on the operator's own hardware for the operator's own community. A cloud provider adds recurring cost, and it makes the platform look like a commercial redistributor of Kunos content. Windows hosts need a license each and are harder to clone and patch. Linux must still pass the feasibility gate (#42) before tenants use it.
 
 **Licensing boundary:** the platform serves the operator's own community. Opening it to the public as a paid service needs its own licensing review first.
 
@@ -106,25 +106,23 @@ One `appd` instance with SQLite (a pure-Go driver, no cgo) holds users, tenants,
 
 Everything else stands: OIDC with one provider, server-side tenant isolation, outbound-only agent, serialized idempotent lifecycle, Tailscale-first game traffic, and the CI gates.
 
-## Rollout
+## Tracked work
 
-Each phase ends in something a person can use. Items within a phase that touch separate areas run in parallel.
+Each milestone ends in something a person can use. Issues and their order live on GitHub.
 
-1. **Foundations.** A Linux feasibility gate (AssettoServer and `hostd` on a Proxmox VM, two players join, systemd restart works), the `appd` skeleton, OIDC sign-in and log retention.
-2. **Tenancy.** Personal tenants with server-side ownership, teams and invitations, and hosting-access approval.
-3. **Tenant VMs.** The template recipe, the agent channel, the Proxmox provisioner, and the tenant server page (status, start, stop, match setup).
-4. **Players.** `hostd -client` inventory publishing, group matchmaking, and community-map offers per tenant VM.
-
-Later, not yet filed: race results and leaderboards, team voice, metrics and Alloy, config backups, and several servers per VM.
+- [M1 · Your group's Linux server](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/1)
+- [M2 · Accounts, tenants and teams](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/2)
+- [M3 · One-click server per tenant](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/3)
+- [M4 · Play together](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/4)
 
 ## Verified facts
 
 - On 2026-12-11, AssettoServer 0.0.54 (linux-x64) ran natively under `hostd` v0.1.1 on an Ubuntu 24.04 Proxmox VM (2 vCPU, 4 GB) with the operator's Windows config unchanged. The operator joined over Tailscale with Content Manager. systemd restarted `hostd` after `kill -9`, and `systemctl stop` stopped the game server cleanly (#42).
 - AssettoServer needs `server_cfg.ini` and `entry_list.ini`, and an `ADMIN_PASSWORD` of at least 8 characters. With no `content/` folder it needs `IgnoreConfigurationErrors.MissingCarChecksums: true`, and it regenerates `data_track_params.ini`.
 
-## Open questions
+## Tracked decisions
 
-- **OIDC provider.** Still unchosen. Choose it before the sign-in item starts.
-- **Proxmox access.** Which API token, node and storage pool `appd` uses, and whether `appd` itself runs on the same cluster.
-- **Template content.** How AssettoServer and the Kunos content get onto the template: SteamCMD with the operator's account, or copied from the operator's install.
-- **Tailscale for tenants.** Whether each player needs their own Tailscale account, or the operator shares VMs to a tailnet the players already use.
+- OIDC provider: #44.
+- Proxmox access and template content: #49.
+- Car checksums without a `content/` folder: #53.
+- Tailscale for tenants: #60.
