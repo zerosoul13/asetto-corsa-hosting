@@ -411,6 +411,20 @@ h1 {
   align-items: center;
   gap: 12px;
 }
+.invite-row {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.invite-label {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.invite-tag {
+  color: var(--muted);
+  font-size: 12px;
+}
 .invite-link a {
   color: var(--info);
   font-family: var(--mono);

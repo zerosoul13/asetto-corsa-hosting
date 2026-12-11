@@ -152,6 +152,9 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 	if s.State == lifecycle.Running && h.opts.Invite != nil {
 		if invite, ok := h.opts.Invite(); ok {
 			v.Invite = invite
+			if tailnet, ok := tailnetInvite(invite, r.Address); ok {
+				v.TailnetInvite = tailnet
+			}
 		}
 	}
 	return v

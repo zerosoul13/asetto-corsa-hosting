@@ -98,9 +98,11 @@
     const card = document.getElementById("instance");
     const reach = document.getElementById("reach");
     const currentInvite = document.querySelector("[data-invite-link]");
+    const currentTailnetInvite = document.querySelector("[data-tailnet-invite-link]");
     const changed = card.dataset.state !== view.state || card.dataset.since !== view.since ||
       reach.dataset.checked !== (view.reachability.checkedAt || "") ||
-      (currentInvite?.textContent || "") !== (view.invite || "");
+      (currentInvite?.textContent || "") !== (view.invite || "") ||
+      (currentTailnetInvite?.textContent || "") !== (view.tailnetInvite || "");
     if (changed) {
       await swapPage(key);
     } else {
@@ -193,10 +195,10 @@
 
   document.addEventListener("click", async (event) => {
     if (!(event.target instanceof Element)) return;
-    const button = event.target.closest("[data-copy-invite]");
+    const button = event.target.closest("[data-copy-target]");
     if (!button) return;
-    const link = document.querySelector("[data-invite-link]");
-    const status = document.querySelector("[data-copy-status]");
+    const link = document.getElementById(button.dataset.copyTarget);
+    const status = button.closest(".invite-link")?.querySelector("[data-copy-status]");
     if (!link || !status) return;
     try {
       await navigator.clipboard.writeText(link.textContent);

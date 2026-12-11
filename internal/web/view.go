@@ -22,22 +22,23 @@ const (
 // view is the screen's model of one snapshot. The page template renders it,
 // /api/status serves it, and the page script applies it, so all three agree.
 type view struct {
-	State        string    `json:"state"`
-	Invite       string    `json:"invite,omitempty"`
-	Tone         string    `json:"tone"` // idle, busy, ok or bad
-	Transitional bool      `json:"transitional"`
-	Gen          uint64    `json:"gen"`
-	Since        time.Time `json:"since"`
-	Cause        string    `json:"cause"`
-	CauseLabel   string    `json:"causeLabel"`
-	ObservedAt   time.Time `json:"observedAt"`
-	LastExit     *exitView `json:"lastExit"`
-	LastError    *string   `json:"lastError"`
-	Failure      string    `json:"failure"` // one line, set only when Failed
-	Actions      actions   `json:"actions"`
-	Reachability reachView `json:"reachability"`
-	History      []change  `json:"history"`
-	PollSeconds  int       `json:"pollSeconds"`
+	State         string    `json:"state"`
+	Invite        string    `json:"invite,omitempty"`
+	TailnetInvite string    `json:"tailnetInvite,omitempty"`
+	Tone          string    `json:"tone"` // idle, busy, ok or bad
+	Transitional  bool      `json:"transitional"`
+	Gen           uint64    `json:"gen"`
+	Since         time.Time `json:"since"`
+	Cause         string    `json:"cause"`
+	CauseLabel    string    `json:"causeLabel"`
+	ObservedAt    time.Time `json:"observedAt"`
+	LastExit      *exitView `json:"lastExit"`
+	LastError     *string   `json:"lastError"`
+	Failure       string    `json:"failure"` // one line, set only when Failed
+	Actions       actions   `json:"actions"`
+	Reachability  reachView `json:"reachability"`
+	History       []change  `json:"history"`
+	PollSeconds   int       `json:"pollSeconds"`
 }
 
 type exitView struct {

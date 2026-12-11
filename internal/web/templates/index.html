@@ -145,7 +145,7 @@
       </ul>
       {{end}}
       {{if eq .State "Reachable"}}
-      <p class="fine">This proves the server answers on its Tailscale address from this host, not that Windows Firewall admits your friends' devices.</p>
+      <p class="fine">This proves the server answers on its Tailscale address from this host. It does not prove your friends' devices are allowed through Windows Firewall or Tailscale ACLs, and UDP is not checked.</p>
       {{end}}
       <form method="post" action="/reachability/check" class="reach-action">
         <input type="hidden" name="csrf" value="{{$.Token}}">
@@ -162,12 +162,26 @@
   {{if and (eq .View.State "Running") .View.Invite}}
   <section class="card invite" aria-labelledby="invite-title">
     <h2 class="card-title" id="invite-title">Invite link</h2>
-    <div class="invite-link">
-      <a href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
-      <button class="btn btn-secondary" type="button" data-copy-invite>Copy link</button>
-      <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+    <div class="invite-row">
+      <span class="invite-label">Over the internet</span>
+      <div class="invite-link">
+        <a id="internet-invite" href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
+        <button class="btn btn-secondary" type="button" data-copy-target="internet-invite">Copy link</button>
+        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+      </div>
     </div>
-    <p class="fine">This link uses the address the server detected. Friends joining over Tailscale may need the Tailscale address instead.</p>
+    {{if .View.TailnetInvite}}
+    <div class="invite-row">
+      <span class="invite-label">Over Tailscale</span>
+      <div class="invite-link">
+        <a id="tailnet-invite" href="{{.View.TailnetInvite}}" target="_blank" rel="noopener noreferrer" data-tailnet-invite-link>{{.View.TailnetInvite}}</a>
+        <button class="btn btn-secondary" type="button" data-copy-target="tailnet-invite">Copy link</button>
+        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+      </div>
+      <span class="invite-tag">Not yet tested with Content Manager</span>
+    </div>
+    {{end}}
+    <p class="fine">The internet link works only if your router forwards the game ports. The Tailscale link works for friends on your tailnet.</p>
   </section>
   {{end}}
 

@@ -145,17 +145,18 @@ type actionReply struct {
 }
 
 type status struct {
-	State        string
-	Invite       string
-	Gen          uint64
-	Cause        string
-	Reachability reachView
-	PollSeconds  int
-	Actions      struct{ Start, Stop, Retry bool }
-	LastExit     *struct{ Code int }
-	LastError    *string
-	Failure      string
-	History      []struct{ From, To, Cause string }
+	State         string
+	Invite        string
+	TailnetInvite string
+	Gen           uint64
+	Cause         string
+	Reachability  reachView
+	PollSeconds   int
+	Actions       struct{ Start, Stop, Retry bool }
+	LastExit      *struct{ Code int }
+	LastError     *string
+	Failure       string
+	History       []struct{ From, To, Cause string }
 }
 
 type reachView struct {
@@ -297,7 +298,8 @@ func TestRunningInviteLinkIsRenderedEscapedAndInStatus(t *testing.T) {
 		`target="_blank" rel="noopener noreferrer"`,
 		"Copy link",
 		`aria-live="polite"`,
-		"This link uses the address the server detected. Friends joining over Tailscale may need the Tailscale address instead.",
+		"The internet link works only if your router forwards the game ports.",
+		"The Tailscale link works for friends on your tailnet.",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Running page lacks %q", want)
@@ -311,6 +313,44 @@ func TestRunningInviteLinkIsRenderedEscapedAndInStatus(t *testing.T) {
 	}
 	if body := e.get("/api/status").body; !strings.Contains(body, `"invite":"https://acstuff.ru/s?q=one\u0026x=two"`) {
 		t.Fatalf("Running status JSON lacks invite field: %s", body)
+	}
+}
+
+func TestRunningInviteHasTailnetLinkOnlyFromObservedAddress(t *testing.T) {
+	const invite = "https://acstuff.ru/s?ip=203.0.113.4&httpPort=8081"
+	reach := &fakeReach{latest: reachability.Report{
+		State:   reachability.Reachable,
+		Address: "100.64.0.7:9600",
+	}}
+	e := newEnvWith(t, web.Options{
+		Invite:       func() (string, bool) { return invite, true },
+		Reachability: reach,
+	})
+	e.running()
+
+	page := e.get("/").body
+	for _, want := range []string{
+		"Over the internet",
+		"Over Tailscale",
+		`href="https://acstuff.ru/s?httpPort=8081&amp;ip=100.64.0.7"`,
+		"Not yet tested with Content Manager",
+		"The internet link works only if your router forwards the game ports.",
+		"The Tailscale link works for friends on your tailnet.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Running page lacks %q", want)
+		}
+	}
+	if got := e.status().TailnetInvite; got != "https://acstuff.ru/s?httpPort=8081&ip=100.64.0.7" {
+		t.Fatalf("Running status tailnet invite = %q", got)
+	}
+	if body := e.get("/api/status").body; !strings.Contains(body, `"tailnetInvite":"https://acstuff.ru/s?httpPort=8081\u0026ip=100.64.0.7"`) {
+		t.Fatalf("Running status JSON lacks tailnetInvite field: %s", body)
+	}
+
+	reach.setLatest(reachability.Report{State: reachability.Reachable, Address: "203.0.113.8:9600"})
+	if got := e.status().TailnetInvite; got != "" {
+		t.Fatalf("public address produced tailnet invite %q", got)
 	}
 }
 
@@ -434,6 +474,12 @@ func (f *fakeReach) calls() int {
 	return f.checks
 }
 
+func (f *fakeReach) setLatest(report reachability.Report) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.latest = report
+}
+
 func TestReachabilityIsNeverInferredFromProcessState(t *testing.T) {
 	check := func(e *env, when, want string) {
 		t.Helper()
@@ -501,12 +547,12 @@ func TestReachabilityShowsEachCheck(t *testing.T) {
 			t.Errorf("page lacks %s", w)
 		}
 	}
-	if strings.Contains(page, "not that Windows Firewall") {
+	if strings.Contains(page, "This proves the server answers") {
 		t.Error("Unreachable page shows the Reachable limitation line")
 	}
 
-	reach.latest.State = reachability.Reachable
-	if page := e.get("/").body; !strings.Contains(page, "not that Windows Firewall admits your friends") {
+	reach.setLatest(reachability.Report{State: reachability.Reachable, Address: "100.64.0.7:9600"})
+	if page := e.get("/").body; !strings.Contains(page, "This proves the server answers on its Tailscale address from this host. It does not prove your friends' devices are allowed through Windows Firewall or Tailscale ACLs, and UDP is not checked.") {
 		t.Error("Reachable page lacks the limitation line")
 	}
 }
