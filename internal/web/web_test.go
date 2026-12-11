@@ -333,7 +333,6 @@ func TestRunningInviteHasTailnetLinkOnlyFromObservedAddress(t *testing.T) {
 		"Over the internet",
 		"Over Tailscale",
 		`href="https://acstuff.ru/s?httpPort=8081&amp;ip=100.64.0.7"`,
-		"Not yet tested with Content Manager",
 		"The internet link works only if your router forwards the game ports.",
 		"The Tailscale link works for friends on your tailnet.",
 	} {
