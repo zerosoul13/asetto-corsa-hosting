@@ -37,8 +37,8 @@
       <span class="brand-sub">Assetto Corsa</span>
     </div>
     <div class="topbar-end">
-      <span class="badge" title="No login. Only this machine can open this page.">
-        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Local only<span class="badge-addr">{{.Listen}}</span>
+      <span class="badge" title="{{if .TailnetHost}}No login. Anyone on your tailnet can open and control this screen.{{else}}No login. Only this machine can open this page.{{end}}">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>{{if .TailnetHost}}Tailnet access{{else}}Local only{{end}}<span class="badge-addr">{{.Listen}}</span>
       </span>
       <a class="btn btn-ghost" id="refresh" href="/">
         <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh</span>
@@ -48,6 +48,9 @@
 </header>
 
 <main id="main" class="page">
+  {{if .TailnetHost}}
+  <div class="notice notice-bad tailnet-warning" role="status">This screen is reachable from your tailnet. It has no login, so anyone on your tailnet can start and stop the server.</div>
+  {{end}}
   <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
 
   <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" aria-labelledby="instance-title">

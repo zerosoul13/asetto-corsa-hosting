@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -43,9 +44,11 @@ func main() {
 
 type config struct {
 	process.Config
-	listen    string
-	serverCfg string // server_cfg.ini, for the game ports; empty turns reachability off
-	tailscale string // tailscale CLI; empty searches the usual places
+	listen       string
+	allowTailnet bool
+	tailnetHost  string
+	serverCfg    string // server_cfg.ini, for the game ports; empty turns reachability off
+	tailscale    string // tailscale CLI; empty searches the usual places
 }
 
 type stringsFlag []string
@@ -61,7 +64,8 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.Path, "server-path", "", "absolute path of the server executable (required)")
 	fs.StringVar(&c.Dir, "server-dir", "", "working directory of the server (default: the executable's directory)")
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
-	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "loopback address of the admin screen")
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "address of the admin screen (loopback by default)")
+	fs.BoolVar(&c.allowTailnet, "allow-tailnet", false, "allow binding to a Tailscale IP; the screen has no login and anyone on your tailnet can control the server")
 	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
 	// AssettoServer logs this line once its TCP and UDP listeners are up, when
 	// it starts the main update loop (v0.0.54):
@@ -99,7 +103,16 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		c.Dir = filepath.Dir(c.Path)
 	}
 	c.Args = serverArgs
-	return c, web.ValidateListenAddr(c.listen)
+	if err := web.ValidateListenAddr(c.listen, c.allowTailnet); err != nil {
+		return c, err
+	}
+	if c.allowTailnet {
+		host, _, _ := net.SplitHostPort(c.listen)
+		if ip, err := netip.ParseAddr(host); err == nil && !ip.Unmap().IsLoopback() {
+			c.tailnetHost = ip.Unmap().String()
+		}
+	}
+	return c, nil
 }
 
 func run(ctx context.Context, log *slog.Logger, args []string) error {
@@ -118,6 +131,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.tailnetHost != "" {
+		log.Warn("admin screen reachable from the tailnet; it has no login", "listen", cfg.listen)
+	}
 
 	sup := lifecycle.New(inviteAdapter{Adapter: adapter, holder: invites}, log, time.Now)
 	// The supervisor outlives ctx so shutdown can still stop the server.
@@ -126,7 +142,7 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
-	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log}
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost}
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
 		return invite.URL, ok

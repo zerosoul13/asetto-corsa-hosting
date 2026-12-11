@@ -206,6 +206,7 @@ h1:focus { outline: none; }
 }
 .notice-ok { border-left-color: var(--ok); }
 .notice-bad { border-left-color: var(--bad); }
+.tailnet-warning { font-weight: 600; }
 
 /* Instance card */
 

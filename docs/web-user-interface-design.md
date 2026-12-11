@@ -24,6 +24,8 @@ The implementation may use server-rendered Go HTML rather than a separate React 
 
 ## Admin Surface
 
+The admin screen is local-only by default. The operator may explicitly opt in with `hostd -allow-tailnet` and a Tailscale `-listen` address to reach it over their tailnet; it has no login, so every tailnet member can control the server, while public and LAN addresses stay refused.
+
 The admin surface owns:
 
 - Start

@@ -2,10 +2,12 @@
 // lifecycle status, the Start, Stop and Retry commands, and its observed
 // network reachability.
 //
-// The screen has no login, so it trusts only the local machine. It listens on
-// loopback, answers only requests addressed to a loopback host (DNS
-// rebinding), and accepts a command only from its own page: same-origin fetch
-// metadata or Origin, plus a per-process form token (CSRF).
+// The screen has no login, so by default it trusts only the local machine. It
+// listens on loopback, answers only requests addressed to a loopback host
+// (DNS rebinding), and accepts a command only from its own page: same-origin
+// fetch metadata or Origin, plus a per-process form token (CSRF). Operators
+// may explicitly allow one Tailscale IP, which grants the tailnet access to
+// these unauthenticated controls.
 package web
 
 import (
@@ -19,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +55,7 @@ type Options struct {
 	Log             *slog.Logger
 	Reachability    Reachability
 	ReachabilityOff string
+	TailnetHost     string // exact Tailscale IP allowed by the Host-header guard
 	Invite          func() (url string, ok bool)
 }
 
@@ -98,7 +102,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Frame-Options", "DENY")
 	hd.Set("Referrer-Policy", "no-referrer")
 	hd.Set("X-Content-Type-Options", "nosniff")
-	if !loopbackHost(r.Host) {
+	if !loopbackHost(r.Host) && !matchesHostIP(r.Host, h.opts.TailnetHost) {
 		h.reject(w, r, http.StatusMisdirectedRequest, "host is not loopback")
 		return
 	}
@@ -118,6 +122,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Executable    string
 		Token         string
 		Listen        string
+		TailnetHost   string
 		SteadyRefresh time.Duration
 		ActiveRefresh time.Duration
 	}{
@@ -126,6 +131,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Executable:    h.opts.Executable,
 		Token:         h.token,
 		Listen:        r.Host,
+		TailnetHost:   h.opts.TailnetHost,
 		SteadyRefresh: SteadyRefresh,
 		ActiveRefresh: ActiveRefresh,
 	}
@@ -270,10 +276,7 @@ func sameOrigin(r *http.Request) string {
 // loopbackHost reports whether a Host header names this machine's loopback
 // interface, with or without a port.
 func loopbackHost(hostport string) bool {
-	host := hostport
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		host = h
-	}
+	host := hostPart(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
@@ -281,9 +284,50 @@ func loopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// ValidateListenAddr accepts only a loopback host and a numeric port, so the
-// unauthenticated screen is never reachable from another machine.
-func ValidateListenAddr(addr string) error {
+func hostPart(hostport string) string {
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		return host
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
+}
+
+func matchesHostIP(hostport, allowed string) bool {
+	if allowed == "" {
+		return false
+	}
+	requestIP, err := netip.ParseAddr(hostPart(hostport))
+	if err != nil {
+		return false
+	}
+	allowedIP, err := netip.ParseAddr(allowed)
+	if err != nil {
+		return false
+	}
+	return requestIP.Unmap() == allowedIP.Unmap()
+}
+
+var tailnetPrefixes = [...]netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+}
+
+func isTailnetIP(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, prefix := range tailnetPrefixes {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateListenAddr allows loopback by default. A Tailscale IP may also be
+// used only with the explicit tailnet opt-in.
+func ValidateListenAddr(addr string, allowTailnet bool) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
@@ -291,7 +335,10 @@ func ValidateListenAddr(addr string) error {
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return &listenError{addr, "port must be a number from 0 to 65535"}
 	}
-	if !loopbackHost(host) {
+	if !loopbackHost(host) && (!allowTailnet || !isTailnetIP(host)) {
+		if allowTailnet {
+			return &listenError{addr, "host must be loopback (127.0.0.1, ::1 or localhost) or a Tailscale IP in 100.64.0.0/10 or fd7a:115c:a1e0::/48; the admin screen has no login"}
+		}
 		return &listenError{addr, "host must be loopback (127.0.0.1, ::1 or localhost); the admin screen has no login"}
 	}
 	return nil
