@@ -1,0 +1,7 @@
+# Workflow, CI tooling and lifecycle-contract changes are executable policy:
+# they need an owner's review.
+/.github/           @zerosoul13
+/tools/             @zerosoul13
+/.golangci.yml      @zerosoul13
+/.go-version        @zerosoul13
+/spec/tla/          @zerosoul13
