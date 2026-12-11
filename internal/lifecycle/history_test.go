@@ -38,8 +38,9 @@ func TestSnapshotCauseAndHistory(t *testing.T) {
 	}
 	expect(t, do(t, h.Start), lc.NoOp, nil)
 	p := h.adapter.NextLaunch(t).Succeed()
-	if s := h.waitFor(t, lc.Running); s.Cause != "Launched" {
-		t.Fatalf("cause when running = %q, want Launched", s.Cause)
+	p.ReportReady()
+	if s := h.waitFor(t, lc.Running); s.Cause != "Ready" {
+		t.Fatalf("cause when running = %q, want Ready", s.Cause)
 	}
 
 	crash := lc.ExitInfo{Code: 3, Err: errors.New("exit status 3")}
@@ -74,7 +75,7 @@ func TestSnapshotCauseAndHistory(t *testing.T) {
 		{lc.Starting, lc.Failed, 2, "LaunchFailed"},
 		{lc.Failed, lc.Starting, 2, "Retry"},
 		{lc.Running, lc.Failed, 1, "Exited"},
-		{lc.Starting, lc.Running, 1, "Launched"},
+		{lc.Starting, lc.Running, 1, "Ready"},
 		{lc.Stopped, lc.Starting, 1, "Start"},
 	}
 	if got := steps(s.History); !slices.Equal(got, want) {
@@ -117,7 +118,7 @@ func TestHistoryKeepsNewestTwenty(t *testing.T) {
 	for gen := uint64(1); gen <= cycles; gen++ {
 		all = append(all,
 			step{lc.Stopped, lc.Starting, gen, "Start"},
-			step{lc.Starting, lc.Running, gen, "Launched"},
+			step{lc.Starting, lc.Running, gen, "Ready"},
 			step{lc.Running, lc.Stopping, gen, "Stop"},
 			step{lc.Stopping, lc.Stopped, gen, "Exited"},
 		)
@@ -138,7 +139,7 @@ func TestStatusHistoryIsACopy(t *testing.T) {
 	mine.History[0].Cause = "tampered"
 	mine.History[1] = lc.Change{}
 	if got := steps(h.Status().History); !slices.Equal(got, []step{
-		{lc.Starting, lc.Running, 1, "Launched"},
+		{lc.Starting, lc.Running, 1, "Ready"},
 		{lc.Stopped, lc.Starting, 1, "Start"},
 	}) {
 		t.Fatalf("published history changed by a caller: %v", got)

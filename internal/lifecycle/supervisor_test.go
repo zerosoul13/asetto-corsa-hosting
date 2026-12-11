@@ -78,7 +78,20 @@ func (h *harness) running(t *testing.T) *lifecycletest.Process {
 	t.Helper()
 	expect(t, do(t, h.Start), lc.Applied, nil)
 	p := h.adapter.NextLaunch(t).Succeed()
+	p.ReportReady()
 	h.waitFor(t, lc.Running)
+	return p
+}
+
+// launched starts the server and returns its process once the supervisor has
+// applied Launched and waits for the process to report ready.
+func (h *harness) launched(t *testing.T) *lifecycletest.Process {
+	t.Helper()
+	expect(t, do(t, h.Start), lc.Applied, nil)
+	p := h.adapter.NextLaunch(t).Succeed()
+	closedWithin(t, p.Watched(), "wait for ready")
+	// Run applied Launched before it reads this command.
+	expect(t, do(t, h.Start), lc.NoOp, nil)
 	return p
 }
 
@@ -91,7 +104,7 @@ func closedWithin(t *testing.T, c <-chan struct{}, what string) {
 	}
 }
 
-func TestStartReportsRunningOnlyAfterLaunchObserved(t *testing.T) {
+func TestStartReportsRunningOnlyAfterReady(t *testing.T) {
 	h := start(t)
 
 	expect(t, do(t, h.Start), lc.Applied, nil)
@@ -104,9 +117,58 @@ func TestStartReportsRunningOnlyAfterLaunchObserved(t *testing.T) {
 		t.Fatalf("launch in progress: %v, want Starting", s.State)
 	}
 
-	l.Succeed()
-	if s := h.waitFor(t, lc.Running); s.Gen != 1 {
-		t.Fatalf("running gen = %d, want 1", s.Gen)
+	p := l.Succeed()
+	closedWithin(t, p.Watched(), "wait for ready")
+	expect(t, do(t, h.Start), lc.NoOp, nil)
+	if s := h.Status(); s.State != lc.Starting || s.Cause != "Start" {
+		t.Fatalf("launched, not ready: %v cause %q, want Starting cause Start", s.State, s.Cause)
+	}
+
+	p.ReportReady()
+	if s := h.waitFor(t, lc.Running); s.Gen != 1 || s.Cause != "Ready" {
+		t.Fatalf("running: gen %d cause %q, want gen 1 cause Ready", s.Gen, s.Cause)
+	}
+}
+
+func TestExitBeforeReadyFails(t *testing.T) {
+	h := start(t)
+	p := h.launched(t)
+
+	crash := lc.ExitInfo{Code: 0, At: time.Unix(42, 0)} // a clean exit before ready still fails
+	p.Exit(crash)
+	failed := h.waitFor(t, lc.Failed)
+	if failed.LastExit != crash || failed.Cause != "Exited" || failed.Gen != 1 {
+		t.Fatalf("failed status: %+v, want exit %+v caused by Exited in gen 1", failed, crash)
+	}
+	if got := steps(failed.History); !slices.Equal(got, []step{
+		{lc.Starting, lc.Failed, 1, "Exited"},
+		{lc.Stopped, lc.Starting, 1, "Start"},
+	}) {
+		t.Fatalf("history = %v, want Starting then Failed, never Running", got)
+	}
+}
+
+func TestStopWhileWaitingForReady(t *testing.T) {
+	h := start(t)
+	p := h.launched(t)
+
+	expect(t, do(t, h.Stop), lc.Applied, nil)
+	closedWithin(t, p.Terminated(), "termination of the launched process")
+
+	p.ReportReady() // too late: the process is already being stopped
+	expect(t, do(t, h.Stop), lc.NoOp, nil)
+	if s := h.Status(); s.State != lc.Stopping {
+		t.Fatalf("ready while stopping: %v, want Stopping", s.State)
+	}
+
+	p.Exit(lc.ExitInfo{Code: -1})
+	s := h.waitFor(t, lc.Stopped)
+	if got := steps(s.History); !slices.Equal(got, []step{
+		{lc.Stopping, lc.Stopped, 1, "Exited"},
+		{lc.Starting, lc.Stopping, 1, "Stop"},
+		{lc.Stopped, lc.Starting, 1, "Start"},
+	}) {
+		t.Fatalf("history = %v, want Starting, Stopping, Stopped", got)
 	}
 }
 
@@ -120,7 +182,7 @@ func TestRepeatedStartIsNoOp(t *testing.T) {
 		t.Fatalf("repeated start changed status: gen %d since %v", s.Gen, s.Since)
 	}
 
-	h.adapter.NextLaunch(t).Succeed()
+	h.adapter.NextLaunch(t).Succeed().ReportReady()
 	running := h.waitFor(t, lc.Running)
 	if !running.Since.After(startingSince) {
 		t.Fatalf("Since did not advance on transition: %v", running.Since)
@@ -195,7 +257,7 @@ func TestUnexpectedExitFailsUntilRetry(t *testing.T) {
 	}
 
 	expect(t, do(t, h.Retry), lc.Applied, nil)
-	h.adapter.NextLaunch(t).Succeed()
+	h.adapter.NextLaunch(t).Succeed().ReportReady()
 	s := h.waitFor(t, lc.Running)
 	if s.Gen != 2 || s.LastExit != (lc.ExitInfo{}) {
 		t.Fatalf("after retry: %+v, want gen 2 with failure cleared", s)
@@ -244,7 +306,7 @@ func TestTelemetry(t *testing.T) {
 
 	expect(t, do(t, h.Start), lc.Applied, nil)
 	expect(t, do(t, h.Start), lc.NoOp, nil)
-	h.adapter.NextLaunch(t).Succeed()
+	h.adapter.NextLaunch(t).Succeed().ReportReady()
 	h.waitFor(t, lc.Running)
 
 	var commands, transitions [][2]string

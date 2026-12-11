@@ -77,9 +77,16 @@ type PendingLaunch struct {
 // Cancelled is closed when the supervisor abandons this launch.
 func (l *PendingLaunch) Cancelled() <-chan struct{} { return l.ctx.Done() }
 
-// Succeed returns a live process from Launch.
+// Succeed returns a live process from Launch. It is not ready until the test
+// calls ReportReady.
 func (l *PendingLaunch) Succeed() *Process {
-	p := &Process{exit: make(chan lifecycle.ExitInfo, 1), terminated: make(chan struct{}), closed: l.closed}
+	p := &Process{
+		exit:       make(chan lifecycle.ExitInfo, 1),
+		ready:      make(chan struct{}),
+		watched:    make(chan struct{}),
+		terminated: make(chan struct{}),
+		closed:     l.closed,
+	}
 	l.result <- result{process: p}
 	return p
 }
@@ -87,13 +94,30 @@ func (l *PendingLaunch) Succeed() *Process {
 // Fail makes Launch return err.
 func (l *PendingLaunch) Fail(err error) { l.result <- result{err: err} }
 
-// Process is a fake running process. It exits only when the test calls Exit.
+// Process is a fake running process. It is ready only when the test calls
+// ReportReady, and exits only when the test calls Exit.
 type Process struct {
 	exit       chan lifecycle.ExitInfo
+	ready      chan struct{}
+	readyOnce  sync.Once
+	watched    chan struct{}
+	watchOnce  sync.Once
 	terminated chan struct{}
 	once       sync.Once
 	closed     chan struct{}
 }
+
+func (p *Process) Ready() <-chan struct{} {
+	p.watchOnce.Do(func() { close(p.watched) })
+	return p.ready
+}
+
+// ReportReady makes the process report that it is ready.
+func (p *Process) ReportReady() { p.readyOnce.Do(func() { close(p.ready) }) }
+
+// Watched is closed once the supervisor starts waiting for the process to
+// report ready, which it does only after it has posted Launched.
+func (p *Process) Watched() <-chan struct{} { return p.watched }
 
 func (p *Process) Wait() lifecycle.ExitInfo {
 	select {

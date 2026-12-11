@@ -158,6 +158,7 @@ func (e *env) running() *lifecycletest.Process {
 	e.t.Helper()
 	e.post("start")
 	p := e.adapter.NextLaunch(e.t).Succeed()
+	p.ReportReady()
 	e.waitFor(lc.Running)
 	return p
 }
@@ -177,7 +178,7 @@ func hasForm(body, action string) bool {
 	return strings.Contains(body, `action="/actions/`+action+`"`)
 }
 
-func TestRunningOnlyAfterLaunchObserved(t *testing.T) {
+func TestRunningOnlyAfterReady(t *testing.T) {
 	e := newEnv(t)
 	if got := pageState(t, e.get("/").body); got != "Stopped" {
 		t.Fatalf("initial page state = %s, want Stopped", got)
@@ -196,14 +197,18 @@ func TestRunningOnlyAfterLaunchObserved(t *testing.T) {
 		t.Fatalf("status with launch pending = %+v, want Starting, 1s poll, only Stop enabled", s)
 	}
 
-	l.Succeed()
+	l.Succeed().ReportReady()
 	e.waitFor(lc.Running)
-	if got := pageState(t, e.get("/").body); got != "Running" {
-		t.Fatalf("page state after launch observed = %s, want Running", got)
+	page = e.get("/").body
+	if got := pageState(t, page); got != "Running" {
+		t.Fatalf("page state after ready = %s, want Running", got)
+	}
+	if !strings.Contains(page, "Ready reported") {
+		t.Fatal("running page does not say the server reported ready")
 	}
 	s := e.status()
-	if s.State != "Running" || s.Gen != 1 || s.Cause != "Launched" || s.PollSeconds < 60 {
-		t.Fatalf("status when running = %+v, want Running gen 1 caused by Launched, steady poll", s)
+	if s.State != "Running" || s.Gen != 1 || s.Cause != "Ready" || s.PollSeconds < 60 {
+		t.Fatalf("status when running = %+v, want Running gen 1 caused by Ready, steady poll", s)
 	}
 	if len(s.History) != 2 || s.History[0].To != "Running" || s.History[1].To != "Starting" {
 		t.Fatalf("history = %+v, want Starting then Running, newest first", s.History)
@@ -216,7 +221,7 @@ func TestRunningOnlyAfterLaunchObserved(t *testing.T) {
 func TestAppliedNoticeStaysTrueAfterStateMovesOn(t *testing.T) {
 	e := newEnv(t)
 	loc := e.post("start").header.Get("Location")
-	e.adapter.NextLaunch(t).Succeed()
+	e.adapter.NextLaunch(t).Succeed().ReportReady()
 	e.waitFor(lc.Running)
 
 	page := e.get(loc).body

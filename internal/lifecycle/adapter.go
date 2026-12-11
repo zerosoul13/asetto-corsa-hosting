@@ -14,6 +14,10 @@ type Adapter interface {
 type Handle interface {
 	// Wait blocks until the process ends. The supervisor calls it once.
 	Wait() ExitInfo
+	// Ready is closed once the process reports it is ready to serve. It is
+	// never closed if the process ends first. A handle with no readiness probe
+	// returns a closed channel.
+	Ready() <-chan struct{}
 	// Terminate asks the process to stop. It must not wait for the exit;
 	// Wait reports it.
 	Terminate() error

@@ -66,7 +66,8 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	h := &handle{proc: cmd.Process, grace: a.cfg.StopGrace, done: make(chan struct{})}
+	h := &handle{proc: cmd.Process, grace: a.cfg.StopGrace, ready: make(chan struct{}), done: make(chan struct{})}
+	close(h.ready) // no readiness probe: alive is ready
 	go func() {
 		err := cmd.Wait()
 		h.exit = exitInfo(cmd.ProcessState, err, time.Now())
@@ -80,10 +81,13 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 type handle struct {
 	proc  *os.Process
 	grace time.Duration
+	ready chan struct{}
 	done  chan struct{} // closed once exit is set
 	exit  lifecycle.ExitInfo
 	stop  sync.Once
 }
+
+func (h *handle) Ready() <-chan struct{} { return h.ready }
 
 func (h *handle) Wait() lifecycle.ExitInfo {
 	<-h.done

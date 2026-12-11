@@ -122,10 +122,11 @@ func (s *Supervisor) Run(ctx context.Context) {
 				cur = s.launch(ctx, eff.Gen)
 			case CancelLaunch:
 				cur.cancel()
-			case Terminate:
-				if err := cur.handle.Terminate(); err != nil {
-					s.log.Warn("lifecycle terminate failed", "gen", eff.Gen, "error", err)
+				if cur.handle != nil { // launched, but not ready yet
+					s.terminate(cur.handle, eff.Gen)
 				}
+			case Terminate:
+				s.terminate(cur.handle, eff.Gen)
 			}
 		}
 		m = next
@@ -135,8 +136,15 @@ func (s *Supervisor) Run(ctx context.Context) {
 	}
 }
 
+func (s *Supervisor) terminate(h Handle, gen uint64) {
+	if err := h.Terminate(); err != nil {
+		s.log.Warn("lifecycle terminate failed", "gen", gen, "error", err)
+	}
+}
+
 // launch runs one process attempt. Its goroutine posts the attempt's
-// observations in order and the terminal one (LaunchFailed or Exited) last.
+// observations in order: Launched, then Ready if the process reports it before
+// it ends, and the terminal one (LaunchFailed or Exited) last.
 func (s *Supervisor) launch(ctx context.Context, gen uint64) attempt {
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
@@ -147,7 +155,15 @@ func (s *Supervisor) launch(ctx context.Context, gen uint64) attempt {
 			return
 		}
 		s.post(message{event: Launched{Gen: gen}, handle: h})
-		s.post(message{event: Exited{Gen: gen, Exit: h.Wait()}})
+		exited := make(chan ExitInfo, 1)
+		go func() { exited <- h.Wait() }()
+		select {
+		case <-h.Ready():
+			s.post(message{event: Ready{Gen: gen}})
+			s.post(message{event: Exited{Gen: gen, Exit: <-exited}})
+		case exit := <-exited:
+			s.post(message{event: Exited{Gen: gen, Exit: exit}})
+		}
 	}()
 	return attempt{cancel: cancel}
 }

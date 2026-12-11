@@ -20,6 +20,7 @@ func TestTransitionTable(t *testing.T) {
 	launched := lc.Launched{Gen: cur}
 	failed := lc.LaunchFailed{Gen: cur, Err: errBoom}
 	exited := lc.Exited{Gen: cur, Exit: exit1}
+	ready := lc.Ready{Gen: cur}
 
 	tests := []struct {
 		name    string
@@ -53,7 +54,7 @@ func TestTransitionTable(t *testing.T) {
 		{"failed retry launches next attempt", lc.Failed, lc.Retry{}, lc.Starting, cur + 1, []lc.Effect{lc.Launch{Gen: cur + 1}}, lc.Applied, nil},
 
 		// Launched
-		{"starting launched is running", lc.Starting, launched, lc.Running, cur, nil, lc.Applied, nil},
+		{"starting launched waits for ready", lc.Starting, launched, lc.Starting, cur, nil, lc.Applied, nil},
 		{"stopping launched terminates late process", lc.Stopping, launched, lc.Stopping, cur, []lc.Effect{lc.Terminate{Gen: cur}}, lc.Applied, nil},
 		{"stopped launched is unexpected", lc.Stopped, launched, lc.Stopped, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
 		{"running launched is unexpected", lc.Running, launched, lc.Running, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
@@ -66,11 +67,18 @@ func TestTransitionTable(t *testing.T) {
 		{"running launch failure is unexpected", lc.Running, failed, lc.Running, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
 		{"failed launch failure is unexpected", lc.Failed, failed, lc.Failed, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
 
+		// Ready
+		{"starting ready is running", lc.Starting, ready, lc.Running, cur, nil, lc.Applied, nil},
+		{"stopping ready is ignored", lc.Stopping, ready, lc.Stopping, cur, nil, lc.NoOp, nil},
+		{"stopped ready is unexpected", lc.Stopped, ready, lc.Stopped, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
+		{"running ready is unexpected", lc.Running, ready, lc.Running, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
+		{"failed ready is unexpected", lc.Failed, ready, lc.Failed, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
+
 		// Exited
 		{"running exit fails without restart", lc.Running, exited, lc.Failed, cur, nil, lc.Applied, nil},
 		{"stopping exit stops", lc.Stopping, exited, lc.Stopped, cur, nil, lc.Applied, nil},
 		{"stopped exit is unexpected", lc.Stopped, exited, lc.Stopped, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
-		{"starting exit is unexpected", lc.Starting, exited, lc.Starting, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
+		{"starting exit fails before ready", lc.Starting, exited, lc.Failed, cur, nil, lc.Applied, nil},
 		{"failed exit is unexpected", lc.Failed, exited, lc.Failed, cur, nil, lc.Rejected, lc.ErrUnexpectedEvent},
 	}
 
@@ -97,6 +105,7 @@ func TestTransitionIgnoresStaleObservations(t *testing.T) {
 		lc.Launched{Gen: stale},
 		lc.LaunchFailed{Gen: stale, Err: errBoom},
 		lc.Exited{Gen: stale, Exit: exit1},
+		lc.Ready{Gen: stale},
 	}
 	for _, s := range []lc.State{lc.Stopped, lc.Starting, lc.Running, lc.Stopping, lc.Failed} {
 		for _, e := range events {
@@ -118,6 +127,11 @@ func TestTransitionRecordsFailureDetails(t *testing.T) {
 	m, _, _ = lc.Transition(lc.Machine{State: lc.Running, Gen: cur}, lc.Exited{Gen: cur, Exit: exit1})
 	if m.State != lc.Failed || m.LastExit != exit1 {
 		t.Fatalf("after unexpected exit: %+v, want Failed with LastExit", m)
+	}
+
+	m, _, _ = lc.Transition(lc.Machine{State: lc.Starting, Gen: cur}, lc.Exited{Gen: cur, Exit: exit1})
+	if m.State != lc.Failed || m.LastExit != exit1 {
+		t.Fatalf("after exit before ready: %+v, want Failed with LastExit", m)
 	}
 
 	m, _, _ = lc.Transition(m, lc.Retry{})

@@ -74,7 +74,7 @@ var causeLabels = map[string]string{
 	"Start":        "Start requested",
 	"Stop":         "Stop requested",
 	"Retry":        "Retry requested",
-	"Launched":     "Launch observed",
+	"Ready":        "Ready reported",
 	"LaunchFailed": "Launch failed",
 	"Exited":       "Process exited",
 }

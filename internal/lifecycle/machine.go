@@ -60,6 +60,7 @@ type (
 	Stop         struct{}
 	Retry        struct{}
 	Launched     struct{ Gen uint64 }
+	Ready        struct{ Gen uint64 }
 	LaunchFailed struct {
 		Gen uint64
 		Err error
@@ -79,10 +80,11 @@ const (
 	evLaunched
 	evLaunchFailed
 	evExited
+	evReady
 )
 
 func (k eventKind) String() string {
-	return [...]string{"Start", "Stop", "Retry", "Launched", "LaunchFailed", "Exited"}[k]
+	return [...]string{"Start", "Stop", "Retry", "Launched", "LaunchFailed", "Exited", "Ready"}[k]
 }
 
 func (k eventKind) isCommand() bool { return k <= evRetry }
@@ -93,6 +95,7 @@ func (Retry) kind() eventKind        { return evRetry }
 func (Launched) kind() eventKind     { return evLaunched }
 func (LaunchFailed) kind() eventKind { return evLaunchFailed }
 func (Exited) kind() eventKind       { return evExited }
+func (Ready) kind() eventKind        { return evReady }
 
 // Effect is work the supervisor must perform after a transition.
 type Effect interface{ isEffect() }
@@ -158,12 +161,14 @@ var table = map[State]map[eventKind]rule{
 		evStop:  noop,
 		evRetry: reject(ErrNotFailed),
 	},
-	Starting: {
+	Starting: { // until the launched process reports ready
 		evStart:        noop,
 		evStop:         then(Stopping, cancelLaunch),
 		evRetry:        reject(ErrNotFailed),
-		evLaunched:     to(Running),
+		evLaunched:     to(Starting),
+		evReady:        to(Running),
 		evLaunchFailed: to(Failed),
+		evExited:       to(Failed),
 	},
 	Running: {
 		evStart:  noop,
@@ -176,6 +181,7 @@ var table = map[State]map[eventKind]rule{
 		evStop:         noop,
 		evRetry:        reject(ErrNotFailed),
 		evLaunched:     then(Stopping, terminate),
+		evReady:        noop, // already being stopped
 		evLaunchFailed: to(Stopped),
 		evExited:       to(Stopped),
 	},
@@ -222,6 +228,8 @@ func Transition(m Machine, e Event) (Machine, []Effect, Outcome) {
 func observedGen(e Event) (uint64, bool) {
 	switch e := e.(type) {
 	case Launched:
+		return e.Gen, true
+	case Ready:
 		return e.Gen, true
 	case LaunchFailed:
 		return e.Gen, true
