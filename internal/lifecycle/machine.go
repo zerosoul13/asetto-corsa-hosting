@@ -81,6 +81,12 @@ const (
 	evExited
 )
 
+func (k eventKind) String() string {
+	return [...]string{"Start", "Stop", "Retry", "Launched", "LaunchFailed", "Exited"}[k]
+}
+
+func (k eventKind) isCommand() bool { return k <= evRetry }
+
 func (Start) kind() eventKind        { return evStart }
 func (Stop) kind() eventKind         { return evStop }
 func (Retry) kind() eventKind        { return evRetry }
@@ -142,13 +148,13 @@ func cancelLaunch(gen uint64) Effect           { return CancelLaunch{Gen: gen} }
 func terminate(gen uint64) Effect              { return Terminate{Gen: gen} }
 
 var noop = rule{outcome: NoOp}
-var attempt = rule{next: Starting, newAttempt: true}
+var launchAttempt = rule{next: Starting, newAttempt: true}
 
 // table is the complete lifecycle contract. A pair missing from it is an
 // observation the supervisor can never produce, and is rejected.
 var table = map[State]map[eventKind]rule{
 	Stopped: {
-		evStart: attempt,
+		evStart: launchAttempt,
 		evStop:  noop,
 		evRetry: reject(ErrNotFailed),
 	},
@@ -176,7 +182,7 @@ var table = map[State]map[eventKind]rule{
 	Failed: {
 		evStart: reject(ErrRetryRequired),
 		evStop:  to(Stopped),
-		evRetry: attempt,
+		evRetry: launchAttempt,
 	},
 }
 
