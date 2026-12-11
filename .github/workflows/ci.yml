@@ -1,0 +1,209 @@
+# Required quality gates. See docs/github-actions-quality-gates-design.md.
+#
+# Job names (`name:`) are the required status checks in the `main` ruleset
+# (.github/rulesets/main.json). Renaming one silently drops it from the gate:
+# change the workflow and the ruleset together.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+
+# No token authority by default; each job asks for exactly what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Use exactly the Go in .go-version; never download another toolchain.
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  # Bumped deliberately, with the jar's SHA-256 below.
+  TLA_TOOLS_VERSION: v1.7.4
+  TLA_TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+# Every job runs on the single isolated private runner (one job at a time).
+# Untrusted contributions must be approved before they reach it, and no job
+# here receives secrets.
+jobs:
+  lint:
+    name: lint
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: go mod tidy is clean
+        run: go mod tidy -diff
+      - name: Formatting
+        run: |
+          out=$(go tool -modfile=tools/golangci-lint/go.mod golangci-lint fmt --diff ./...)
+          if [ -n "$out" ]; then echo "$out"; echo "::error::run golangci-lint fmt"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        run: go tool -modfile=tools/golangci-lint/go.mod golangci-lint run ./...
+      - name: actionlint
+        run: go tool -modfile=tools/actionlint/go.mod actionlint
+
+  test:
+    name: test
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Unit tests with the race detector
+        run: go test -race -shuffle=on -count=1 ./...
+
+  # Service-level behavior through the fakeable process adapter: the supervisor
+  # actor, the adapter port and telemetry together. Repeated and shuffled to
+  # flush out ordering and timing races. Extend to service-to-UI tests when the
+  # local UI lands.
+  integration:
+    name: integration
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Supervisor with fake adapter, repeated under race
+        run: go test -race -shuffle=on -count=10 ./internal/lifecycle/...
+
+  tla:
+    name: tla
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Fetch and verify TLA+ tools
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/tla2tools.jar" \
+            "https://github.com/tlaplus/tlaplus/releases/download/${TLA_TOOLS_VERSION}/tla2tools.jar"
+          echo "${TLA_TOOLS_SHA256}  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - name: Model-check the lifecycle (bounded)
+        working-directory: spec/tla
+        # -deadlock: the bounded model halts once MaxGen attempts are used;
+        # that halt is the bound, not a bug.
+        run: >-
+          java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC
+          -workers auto -deadlock -cleanup -metadir "$RUNNER_TEMP/tlc"
+          -config Lifecycle.cfg Lifecycle.tla
+
+  mutation:
+    name: mutation
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      # Targeted at the lifecycle state/command core. Thresholds sit just under
+      # the measured baseline (efficacy ~71-73%, coverage ~87%); raise them as
+      # surviving mutants get killed, never lower them to pass a PR.
+      - name: Mutation test the lifecycle core
+        run: >-
+          go tool -modfile=tools/gremlins/go.mod gremlins unleash
+          --workers 1
+          --exclude-files 'lifecycletest/'
+          --threshold-efficacy 70
+          --threshold-mcover 80
+          ./internal/lifecycle
+
+  vulncheck:
+    name: vulncheck
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Reachable vulnerabilities (symbol level)
+        run: go tool -modfile=tools/govulncheck/go.mod govulncheck -show verbose ./...
+
+  # GitHub's dependency-review action needs GitHub Advanced Security on a
+  # private repository, which this repository does not have. Until it does,
+  # this job is the dependency gate: module integrity plus any known
+  # vulnerability in an imported package, called or not.
+  dependency-review:
+    name: dependency-review
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Module checksums match go.sum
+        run: go mod verify
+      - name: Known vulnerabilities in imported packages
+        run: go tool -modfile=tools/govulncheck/go.mod govulncheck -scan package ./...
+
+  secret-scan:
+    name: secret-scan
+    runs-on: [self-hosted, linux, x64, ac-ci]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan every commit, not just the tip
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: gitleaks
+        run: go tool -modfile=tools/gitleaks/go.mod gitleaks git --redact --no-banner .
