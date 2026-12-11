@@ -12,12 +12,14 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	lc "github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
 
@@ -32,13 +34,20 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, web.Options{})
+}
+
+// newEnvWith serves the screen with opts; Name and Executable are filled in.
+func newEnvWith(t *testing.T, opts web.Options) *env {
+	t.Helper()
 	a := lifecycletest.NewAdapter(t)
 	sup := lc.New(a, slog.New(slog.DiscardHandler), time.Now)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { sup.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	h := web.NewHandler(sup, web.Options{Name: "acServer", Executable: "/srv/ac/acServer"})
+	opts.Name, opts.Executable = "acServer", "/srv/ac/acServer"
+	h := web.NewHandler(sup, opts)
 	return &env{t: t, handler: h, sup: sup, adapter: a}
 }
 
@@ -80,13 +89,18 @@ func (e *env) token() string {
 }
 
 // postReq builds the request a same-origin browser form submission sends.
+// action is a lifecycle command, or a path when it starts with a slash.
 func (e *env) postReq(action, token string) *http.Request {
 	e.t.Helper()
 	form := url.Values{}
 	if token != "" {
 		form.Set("csrf", token)
 	}
-	req := httptest.NewRequestWithContext(e.t.Context(), http.MethodPost, "/actions/"+action, strings.NewReader(form.Encode()))
+	path := action
+	if !strings.HasPrefix(path, "/") {
+		path = "/actions/" + action
+	}
+	req := httptest.NewRequestWithContext(e.t.Context(), http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://"+host)
@@ -102,12 +116,22 @@ func (e *env) post(action string) response {
 // postJSON submits like the page script does.
 func (e *env) postJSON(action string) actionReply {
 	e.t.Helper()
-	req := e.postReq(action, e.token())
-	req.Header.Set("Accept", "application/json")
-	res := e.do(req)
+	res := e.postJSONCode(action)
 	if res.code != http.StatusOK {
 		e.t.Fatalf("POST %s: %d %s", action, res.code, res.body)
 	}
+	return e.decodeReply(action, res)
+}
+
+func (e *env) postJSONCode(action string) response {
+	e.t.Helper()
+	req := e.postReq(action, e.token())
+	req.Header.Set("Accept", "application/json")
+	return e.do(req)
+}
+
+func (e *env) decodeReply(action string, res response) actionReply {
+	e.t.Helper()
 	var r actionReply
 	if err := json.Unmarshal([]byte(res.body), &r); err != nil {
 		e.t.Fatalf("POST %s: %v in %s", action, err, res.body)
@@ -124,13 +148,21 @@ type status struct {
 	State        string
 	Gen          uint64
 	Cause        string
-	Reachability string
+	Reachability reachView
 	PollSeconds  int
 	Actions      struct{ Start, Stop, Retry bool }
 	LastExit     *struct{ Code int }
 	LastError    *string
 	Failure      string
 	History      []struct{ From, To, Cause string }
+}
+
+type reachView struct {
+	State     string
+	Address   string
+	CheckedAt *time.Time
+	Off       string
+	Checks    []struct{ Name, Result, Detail string }
 }
 
 func (e *env) status() status {
@@ -297,24 +329,167 @@ func TestFailedLaunchShowsError(t *testing.T) {
 	}
 }
 
+var reachStateRE = regexp.MustCompile(`id="reachability-state">([^<]+)<`)
+
+func pageReach(t *testing.T, body string) string {
+	t.Helper()
+	m := reachStateRE.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("page has no reachability state")
+	}
+	return m[1]
+}
+
+// fakeReach is a reachability source the test sets by hand. CheckNow
+// publishes next, or fails with err.
+type fakeReach struct {
+	mu     sync.Mutex
+	latest reachability.Report
+	next   reachability.Report
+	err    error
+	checks int
+}
+
+func (f *fakeReach) Latest() reachability.Report {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.latest
+}
+
+func (f *fakeReach) CheckNow(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks++
+	if f.err != nil {
+		return f.err
+	}
+	f.latest = f.next
+	return nil
+}
+
+func (f *fakeReach) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checks
+}
+
 func TestReachabilityIsNeverInferredFromProcessState(t *testing.T) {
-	e := newEnv(t)
-	check := func(when string) {
+	check := func(e *env, when, want string) {
 		t.Helper()
-		page := e.get("/").body
-		if !strings.Contains(page, "Reachability checks are not available yet") {
-			t.Fatalf("%s: page lacks the reachability notice", when)
+		if got := pageReach(t, e.get("/").body); got != want {
+			t.Fatalf("%s: page reachability = %q, want %q", when, got, want)
 		}
-		if got := regexp.MustCompile(`id="reachability-state">([^<]+)<`).FindStringSubmatch(page); got == nil || got[1] != "Unknown" {
-			t.Fatalf("%s: reachability = %v, want Unknown", when, got)
-		}
-		if s := e.status(); s.Reachability != "Unknown" {
-			t.Fatalf("%s: status reachability = %q, want Unknown", when, s.Reachability)
+		if s := e.status(); s.Reachability.State != want {
+			t.Fatalf("%s: status reachability = %q, want %q", when, s.Reachability.State, want)
 		}
 	}
-	check("stopped")
+
+	// No checker at all: the process state must not fill the gap.
+	e := newEnv(t)
+	check(e, "stopped without checker", "Unknown")
 	e.running()
-	check("running")
+	check(e, "running without checker", "Unknown")
+
+	// A running process next to an observed Tailscale outage shows the outage.
+	reach := &fakeReach{latest: reachability.Report{
+		State:     reachability.TailscaleUnavailable,
+		Checks:    []reachability.Check{{Name: "Tailscale", Detail: "Tailscale is stopped"}},
+		CheckedAt: time.Now(),
+	}}
+	e = newEnvWith(t, web.Options{Reachability: reach})
+	e.running()
+	check(e, "running with Tailscale down", "Tailscale unavailable")
+}
+
+func TestReachabilityShowsEachCheck(t *testing.T) {
+	at := time.Date(2026, 12, 10, 18, 4, 5, 0, time.UTC)
+	reach := &fakeReach{latest: reachability.Report{
+		State:   reachability.Unreachable,
+		Address: "100.64.0.7:9600",
+		Checks: []reachability.Check{
+			{Name: "TCP 100.64.0.7:9600", OK: true, Detail: "connected"},
+			{Name: "HTTP 100.64.0.7:8081/INFO", Detail: "connection refused"},
+			{Name: "UDP 100.64.0.7:9600", Skipped: true, Detail: "not probed"},
+		},
+		CheckedAt: at,
+	}}
+	e := newEnvWith(t, web.Options{Reachability: reach})
+
+	s := e.status().Reachability
+	if s.State != "Unreachable" || s.Address != "100.64.0.7:9600" || s.CheckedAt == nil || !s.CheckedAt.Equal(at) {
+		t.Fatalf("status reachability = %+v, want Unreachable at 100.64.0.7:9600 checked %v", s, at)
+	}
+	var results []string
+	for _, c := range s.Checks {
+		results = append(results, c.Name+"="+c.Result)
+	}
+	want := []string{"TCP 100.64.0.7:9600=pass", "HTTP 100.64.0.7:8081/INFO=fail", "UDP 100.64.0.7:9600=not checked"}
+	if strings.Join(results, ", ") != strings.Join(want, ", ") {
+		t.Fatalf("checks = %q, want %q", results, want)
+	}
+
+	page := e.get("/").body
+	for _, w := range []string{
+		"100.64.0.7:9600",
+		`datetime="2026-12-10T18:04:05Z"`,
+		`data-result="pass"`, `data-result="fail"`, `data-result="not checked"`,
+		"connection refused",
+		`action="/reachability/check"`,
+	} {
+		if !strings.Contains(page, w) {
+			t.Errorf("page lacks %s", w)
+		}
+	}
+	if strings.Contains(page, "not that Windows Firewall") {
+		t.Error("Unreachable page shows the Reachable limitation line")
+	}
+
+	reach.latest.State = reachability.Reachable
+	if page := e.get("/").body; !strings.Contains(page, "not that Windows Firewall admits your friends") {
+		t.Error("Reachable page lacks the limitation line")
+	}
+}
+
+func TestCheckNowRunsACheck(t *testing.T) {
+	fresh := reachability.Report{State: reachability.Reachable, Address: "100.64.0.7:9600", CheckedAt: time.Now()}
+	reach := &fakeReach{latest: reachability.Report{State: reachability.Unknown}, next: fresh}
+	e := newEnvWith(t, web.Options{Reachability: reach})
+
+	res := e.post("/reachability/check")
+	if res.code != http.StatusSeeOther || !strings.HasPrefix(res.header.Get("Location"), "/?") {
+		t.Fatalf("form check: %d to %q, want 303 to the page", res.code, res.header.Get("Location"))
+	}
+	page := e.get(res.header.Get("Location")).body
+	if reach.calls() != 1 || pageReach(t, page) != "Reachable" || !strings.Contains(page, "Reachability checked.") {
+		t.Fatalf("after form check: %d checks, page reachability %q", reach.calls(), pageReach(t, page))
+	}
+
+	r := e.postJSON("/reachability/check")
+	if reach.calls() != 2 || r.Notice.Text != "Reachability checked." || r.Status.Reachability.State != "Reachable" {
+		t.Fatalf("script check: %d checks, reply %+v", reach.calls(), r)
+	}
+
+	reach.err = context.DeadlineExceeded
+	res = e.postJSONCode("/reachability/check")
+	if r := e.decodeReply("check", res); res.code != http.StatusServiceUnavailable || !strings.Contains(r.Notice.Text, "did not finish") {
+		t.Fatalf("unfinished check: %d %+v, want 503 and a did-not-finish notice", res.code, r.Notice)
+	}
+}
+
+func TestReachabilityOffSaysWhy(t *testing.T) {
+	const why = "Reachability checks are off because /srv/ac/cfg/server_cfg.ini does not exist."
+	e := newEnvWith(t, web.Options{ReachabilityOff: why})
+	page := e.get("/").body
+	if !strings.Contains(page, why) || strings.Contains(page, `action="/reachability/check"`) || pageReach(t, page) != "Unknown" {
+		t.Fatal("disabled page does not say why, still offers Check now, or is not Unknown")
+	}
+	if s := e.status().Reachability; s.Off != why || s.State != "Unknown" {
+		t.Fatalf("status reachability = %+v, want Unknown and off %q", s, why)
+	}
+	res := e.postJSONCode("/reachability/check")
+	if r := e.decodeReply("check", res); res.code != http.StatusServiceUnavailable || r.Notice.Tone != "bad" {
+		t.Fatalf("check while off: %d %+v, want 503 and a bad notice", res.code, r.Notice)
+	}
 }
 
 func TestRepeatedStartSaysAlready(t *testing.T) {
@@ -388,7 +563,8 @@ func TestPostsWithoutProofOfOriginAreRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t)
+			reach := &fakeReach{}
+			e := newEnvWith(t, web.Options{Reachability: reach})
 			token := e.token()
 			switch tc.token {
 			case "-":
@@ -397,15 +573,20 @@ func TestPostsWithoutProofOfOriginAreRejected(t *testing.T) {
 			default:
 				token = tc.token
 			}
-			req := e.postReq("start", token)
-			if tc.edit != nil {
-				tc.edit(req)
-			}
-			if res := e.do(req); res.code != tc.code {
-				t.Fatalf("code = %d, want %d", res.code, tc.code)
+			for _, action := range []string{"start", "/reachability/check"} {
+				req := e.postReq(action, token)
+				if tc.edit != nil {
+					tc.edit(req)
+				}
+				if res := e.do(req); res.code != tc.code {
+					t.Fatalf("%s: code = %d, want %d", action, res.code, tc.code)
+				}
 			}
 			if s := e.sup.Status(); s.State != lc.Stopped || s.Gen != 0 {
 				t.Fatalf("supervisor got a command: %v gen %d", s.State, s.Gen)
+			}
+			if reach.calls() != 0 {
+				t.Fatalf("reachability ran %d checks", reach.calls())
 			}
 		})
 	}

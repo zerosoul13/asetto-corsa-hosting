@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
+)
+
+const wait = 5 * time.Second
+
+// fakeCheck counts runs, the most that ran at once, and can hold each run
+// until the test releases it.
+type fakeCheck struct {
+	runs, running, most atomic.Int32
+	hold                chan struct{} // nil: return at once
+}
+
+func (f *fakeCheck) run(ctx context.Context) reachability.Report {
+	n := f.runs.Add(1)
+	if r := f.running.Add(1); r > f.most.Load() {
+		f.most.Store(r)
+	}
+	defer f.running.Add(-1)
+	if f.hold != nil {
+		select {
+		case <-f.hold:
+		case <-ctx.Done():
+			return reachability.Report{State: reachability.Unknown}
+		}
+	}
+	return reachability.Report{State: reachability.Reachable, Address: "run " + strconv.Itoa(int(n))}
+}
+
+// startRunner runs r until the test ends or the returned cancel is called;
+// done closes when Run has returned.
+func startRunner(t *testing.T, r *reachRunner) (cancel context.CancelFunc, done chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done = make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return cancel, done
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(wait)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestReachRunnerChecksAtStartupThenPeriodically(t *testing.T) {
+	f := &fakeCheck{}
+	r := newReachRunner(f.run, time.Hour)
+	if got := r.Latest().State; got != reachability.Unknown {
+		t.Fatalf("before any run: %q, want Unknown", got)
+	}
+	startRunner(t, r)
+	eventually(t, "the startup check", func() bool { return r.Latest().Address == "run 1" })
+	time.Sleep(20 * time.Millisecond)
+	if n := f.runs.Load(); n != 1 {
+		t.Fatalf("%d runs within 20ms of a 1h interval, want 1", n)
+	}
+
+	f2 := &fakeCheck{}
+	startRunner(t, newReachRunner(f2.run, 5*time.Millisecond))
+	eventually(t, "periodic checks", func() bool { return f2.runs.Load() >= 3 })
+}
+
+// Clicks during a run share one fresh run after it, never a run per click,
+// and never a run that started before the click.
+func TestReachRunnerCoalescesCheckNow(t *testing.T) {
+	f := &fakeCheck{hold: make(chan struct{})}
+	r := newReachRunner(f.run, time.Hour)
+	startRunner(t, r)
+	eventually(t, "the startup check to begin", func() bool { return f.runs.Load() == 1 })
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for range 5 {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- r.CheckNow(t.Context()) }()
+	}
+	time.Sleep(20 * time.Millisecond) // let every click land during run 1
+	f.hold <- struct{}{}              // finish run 1
+	f.hold <- struct{}{}              // finish run 2, the one fresh run
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("CheckNow: %v", err)
+		}
+	}
+	if got := r.Latest().Address; got != "run 2" {
+		t.Fatalf("after CheckNow: latest %q, want run 2 (the run after the clicks)", got)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n, most := f.runs.Load(), f.most.Load(); n != 2 || most != 1 {
+		t.Fatalf("%d runs, %d at once; want 2 runs, one at a time", n, most)
+	}
+}
+
+func TestReachRunnerStopsWithContext(t *testing.T) {
+	f := &fakeCheck{}
+	r := newReachRunner(f.run, time.Hour)
+	cancel, done := startRunner(t, r)
+	eventually(t, "the startup check", func() bool { return r.Latest().Address == "run 1" })
+
+	f.hold = make(chan struct{}) // the next run blocks until cancelled
+	go func() { _ = r.CheckNow(context.Background()) }()
+	eventually(t, "the second check to begin", func() bool { return f.runs.Load() == 2 })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(wait):
+		t.Fatal("Run did not return after cancel")
+	}
+	if got := r.Latest().Address; got != "run 1" {
+		t.Fatalf("latest after cancel = %q, want run 1 kept (a cancelled run is not a result)", got)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), wait)
+	defer stop()
+	if err := r.CheckNow(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("CheckNow after stop = %v (ctx %v), want an immediate error", err, ctx.Err())
+	}
+}
+
+func TestReachabilityOffWhenConfigMissing(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "cfg", "server_cfg.ini")
+	if checker, off := newChecker(missing, ""); checker != nil || !strings.Contains(off, "does not exist") {
+		t.Fatalf("missing config: checker %v, off %q; want none and a sentence saying it does not exist", checker, off)
+	}
+	if checker, off := newChecker("", ""); checker != nil || off == "" {
+		t.Fatalf("no config path: checker %v, off %q; want none and a reason", checker, off)
+	}
+	cfg := filepath.Join(dir, "server_cfg.ini")
+	if err := os.WriteFile(cfg, []byte("[SERVER]\nTCP_PORT=9700\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checker, off := newChecker(cfg, "/usr/bin/tailscale")
+	if checker == nil || off != "" || checker.Ports.TCP != 9700 {
+		t.Fatalf("valid config: checker %+v, off %q; want ports from the file", checker, off)
+	}
+}

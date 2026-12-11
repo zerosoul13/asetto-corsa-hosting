@@ -1,5 +1,6 @@
 // Package web serves the local admin screen for one supervised server: its
-// lifecycle status and the Start, Stop and Retry commands.
+// lifecycle status, the Start, Stop and Retry commands, and its observed
+// network reachability.
 //
 // The screen has no login, so it trusts only the local machine. It listens on
 // loopback, answers only requests addressed to a loopback host (DNS
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
 
 // Lifecycle is the supervisor the screen reads and commands.
@@ -33,11 +35,23 @@ type Lifecycle interface {
 	Retry(context.Context) (lifecycle.Outcome, error)
 }
 
+// Reachability is the latest observed network reachability. Latest never
+// blocks; CheckNow returns once a check that started after the call has
+// finished, or ctx ends first.
+type Reachability interface {
+	Latest() reachability.Report
+	CheckNow(ctx context.Context) error
+}
+
 // Options describe the server being supervised. Log defaults to discarding.
+// With no Reachability the screen shows Unknown and ReachabilityOff, one
+// sentence saying why checks are off.
 type Options struct {
-	Name       string // shown as the screen title
-	Executable string
-	Log        *slog.Logger
+	Name            string // shown as the screen title
+	Executable      string
+	Log             *slog.Logger
+	Reachability    Reachability
+	ReachabilityOff string
 }
 
 //go:embed templates static
@@ -72,6 +86,7 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	h.mux.HandleFunc("GET /{$}", h.page)
 	h.mux.HandleFunc("GET /api/status", h.status)
 	h.mux.HandleFunc("POST /actions/{action}", h.action)
+	h.mux.HandleFunc("POST /reachability/check", h.checkReachability)
 	h.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	return h
 }
@@ -105,7 +120,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		SteadyRefresh time.Duration
 		ActiveRefresh time.Duration
 	}{
-		View:          newView(h.sup.Status(), time.Now()),
+		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
 		Executable:    h.opts.Executable,
 		Token:         h.token,
@@ -124,7 +139,15 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) status(w http.ResponseWriter, _ *http.Request) {
-	h.writeJSON(w, http.StatusOK, newView(h.sup.Status(), time.Now()))
+	h.writeJSON(w, http.StatusOK, h.view(h.sup.Status()))
+}
+
+func (h *handler) view(s lifecycle.Snapshot) view {
+	r := reachView{State: string(reachability.Unknown), Tone: "unknown", Off: h.opts.ReachabilityOff}
+	if h.opts.Reachability != nil {
+		r = newReachView(h.opts.Reachability.Latest())
+	}
+	return newView(s, r, time.Now())
 }
 
 func (h *handler) action(w http.ResponseWriter, r *http.Request) {
@@ -139,43 +162,71 @@ func (h *handler) action(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !h.fromOwnPage(w, r) {
+		return
+	}
+	key := "unavailable"
+	out, err := command(r.Context())
+	if err == nil {
+		key = noticeKey(action, out, h.sup.Status().State)
+	} else {
+		h.opts.Log.Error("lifecycle command failed", "command", action, "error", err)
+	}
+	h.reply(w, r, key, err == nil)
+}
+
+func (h *handler) checkReachability(w http.ResponseWriter, r *http.Request) {
+	if !h.fromOwnPage(w, r) {
+		return
+	}
+	if h.opts.Reachability == nil {
+		h.reply(w, r, "reach-off", false)
+		return
+	}
+	if err := h.opts.Reachability.CheckNow(r.Context()); err != nil {
+		h.opts.Log.Warn("reachability check did not finish", "error", err)
+		h.reply(w, r, "reach-unfinished", false)
+		return
+	}
+	h.reply(w, r, "reach-checked", true)
+}
+
+// fromOwnPage rejects a command that is not proven to come from this screen:
+// same origin and the per-process form token.
+func (h *handler) fromOwnPage(w http.ResponseWriter, r *http.Request) bool {
 	if why := sameOrigin(r); why != "" {
 		h.reject(w, r, http.StatusForbidden, why)
-		return
+		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {
 		h.reject(w, r, http.StatusBadRequest, "unreadable form")
-		return
+		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(h.token)) != 1 {
 		h.reject(w, r, http.StatusForbidden, "missing or stale form token; reload the page")
-		return
+		return false
 	}
+	return true
+}
 
-	key := "unavailable"
-	out, err := command(r.Context())
-	snap := h.sup.Status()
-	if err == nil {
-		key = noticeKey(action, out, snap.State)
-	} else {
-		h.opts.Log.Error("lifecycle command failed", "command", action, "error", err)
-	}
-
+// reply answers a command: a redirect to the page for a form, the notice and
+// fresh status for the page script.
+func (h *handler) reply(w http.ResponseWriter, r *http.Request, key string, ok bool) {
 	if !wantsJSON(r) {
-		// key is always a key of the fixed notices table (noticeKey falls back
-		// to one), never request input, so this cannot redirect off-site.
+		// key is always a key of the fixed notices table, never request input,
+		// so this cannot redirect off-site.
 		http.Redirect(w, r, "/?notice="+key, http.StatusSeeOther) //nolint:gosec // G710: see above
 		return
 	}
 	code := http.StatusOK
-	if err != nil {
+	if !ok {
 		code = http.StatusServiceUnavailable
 	}
 	h.writeJSON(w, code, struct {
 		Notice notice `json:"notice"`
 		Status view   `json:"status"`
-	}{notices[key], newView(snap, time.Now())})
+	}{notices[key], h.view(h.sup.Status())})
 }
 
 func (h *handler) writeJSON(w http.ResponseWriter, code int, v any) {

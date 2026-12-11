@@ -122,16 +122,41 @@
       </dl>
     </section>
 
-    <section class="card reach" aria-labelledby="reach-title">
+    {{with .View.Reachability}}
+    <section class="card reach" id="reach" data-checked="{{if not .CheckedAt.IsZero}}{{.CheckedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" aria-labelledby="reach-title">
       <div class="card-head">
         <h2 class="card-title" id="reach-title">Reachability</h2>
-        <span class="pill pill-sm tone-unknown">
-          <svg class="icon" aria-hidden="true"><use href="#i-unknown"/></svg><span id="reachability-state">{{.View.Reachability}}</span>
+        <span class="pill pill-sm tone-{{.Tone}}">
+          <svg class="icon" aria-hidden="true"><use href="#i-{{.Tone}}"/></svg><span id="reachability-state">{{.State}}</span>
         </span>
       </div>
-      <p class="reach-lead">Reachability checks are not available yet.</p>
-      <p class="fine">A running process does not mean players can connect. This stays Unknown until a network probe reports.</p>
+      {{if .Off}}
+      <p class="reach-lead">{{.Off}}</p>
+      {{else}}
+      <dl class="kv">
+        <div><dt>Join address</dt><dd class="num">{{with .Address}}{{.}}{{else}}Not known yet{{end}}</dd></div>
+        <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{end}}</dd></div>
+      </dl>
+      {{if .Checks}}
+      <ul class="checks">
+        {{range .Checks}}
+        <li class="check" data-result="{{.Result}}"><span class="check-result">{{.Result}}</span><span class="check-name">{{.Name}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}</li>
+        {{end}}
+      </ul>
+      {{end}}
+      {{if eq .State "Reachable"}}
+      <p class="fine">This proves the server answers on its Tailscale address from this host, not that Windows Firewall admits your friends' devices.</p>
+      {{end}}
+      <form method="post" action="/reachability/check" class="reach-action">
+        <input type="hidden" name="csrf" value="{{$.Token}}">
+        <button class="btn btn-secondary" type="submit" data-pending="Checking…">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="btn-label">Check now</span>
+        </button>
+      </form>
+      {{end}}
+      <p class="fine">A running process does not mean players can connect. Only a network check sets this.</p>
     </section>
+    {{end}}
   </div>
 
   <section class="card" aria-labelledby="history-title">

@@ -390,6 +390,19 @@ h1 {
 .path { color: var(--text-2); }
 
 .reach-lead { color: var(--text); }
+.checks { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.check { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; }
+.check-result {
+  min-width: 84px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.check[data-result="pass"] .check-result { color: var(--ok); }
+.check[data-result="fail"] .check-result { color: var(--bad); }
+.check[data-result="not checked"] .check-name { color: var(--text-2); }
+.reach-action { margin-top: 12px; }
 .fine { margin-top: 6px; color: var(--muted); font-size: 13px; }
 
 /* History */
