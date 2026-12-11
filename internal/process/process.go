@@ -56,7 +56,9 @@ func (a *Adapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(a.cfg.Path, a.cfg.Args...)
+	// Launching the operator-configured server executable is this adapter's job;
+	// Path and Args come from host configuration, never from a remote caller.
+	cmd := exec.Command(a.cfg.Path, a.cfg.Args...) //nolint:gosec // G204: see above
 	cmd.Dir = a.cfg.Dir
 	cmd.Env = a.cfg.Env
 	cmd.Stdout = a.cfg.Stdout
@@ -107,7 +109,8 @@ func (h *handle) killAfterGrace() {
 	select {
 	case <-h.done:
 	case <-timer.C:
-		h.proc.Kill()
+		// A failed Kill means the process already exited; done closes either way.
+		_ = h.proc.Kill()
 	}
 }
 
