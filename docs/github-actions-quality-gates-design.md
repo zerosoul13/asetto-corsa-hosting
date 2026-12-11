@@ -102,6 +102,25 @@ B lost because default permissions can change and a mutable tag can point to dif
 
 Version tags trigger a release workflow on the private runner. Only its release job receives `contents: write`; it publishes Windows and Linux hostd archives with SHA-256 checksums after tests pass.
 
+## Quality scorecard
+
+The `scorecard` CI job measures three things per package and in total, and compares them with the committed `quality/baseline.json`:
+
+- `coverage/<pkg>`: statement coverage from `go test -coverprofile`.
+- `cyclo-avg/<pkg>`, `cyclo-max/<pkg>`, `cyclo-over15/<pkg>`: the mean and maximum cyclomatic complexity, and the number of functions over 15, from the pinned `gocyclo` (test files excluded).
+- `mutation/<pkg>`: gremlins test efficacy for `internal/lifecycle`, `internal/configapply`, `internal/servercfg`, and `internal/cmcontent`. The run adds about 90 seconds.
+
+The job writes a table of every metric, and the five most complex functions, to the job summary. Each metric is improved, same, regressed, new, or missing. A metric regresses when it is worse than the baseline by more than its family's tolerance in `tolerance` (default 0).
+
+The scorecard is report only: `"enforce": false`, and `scorecard` is not a required check. A regression shows in the summary and never fails the build. An unreadable tool output fails the job in either mode.
+
+To turn enforcement on:
+
+1. Set `"enforce": true` in `quality/baseline.json`.
+2. Add `{ "context": "scorecard" }` to the required status checks in `.github/rulesets/main.json`, and apply the ruleset.
+
+To raise the baseline after a change improves a number, regenerate the tool outputs as the job does, then run `go run ./tools/scorecard update` with the same `-baseline`, `-cover`, `-cyclo`, and `-mutation` flags. `update` only moves a metric toward better and adds new metrics. Commit the result. Never lower a baseline value to pass a pull request. Fix the regression instead.
+
 ## Verified Facts
 
 - The platform brief already selects Go, a bounded TLA+ lifecycle model, service-to-UI integration tests, and targeted lifecycle mutation testing.
