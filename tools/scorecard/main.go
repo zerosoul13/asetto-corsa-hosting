@@ -147,8 +147,10 @@ func report(base Baseline, results []Result, functions []Function, opts options,
 			return fmt.Errorf("write %s: %w", opts.json, err)
 		}
 	}
-	if base.Enforce && counts[Regressed] > 0 {
-		return fmt.Errorf("%w: %d metric(s) regressed", errRegressed, counts[Regressed])
+	// A metric that stops being measured fails too: measuring less must not
+	// pass the gate. Deleting a package means deleting its baseline keys.
+	if base.Enforce && counts[Regressed]+counts[Missing] > 0 {
+		return fmt.Errorf("%w: %d metric(s) regressed, %d missing", errRegressed, counts[Regressed], counts[Missing])
 	}
 	return nil
 }
@@ -156,7 +158,7 @@ func report(base Baseline, results []Result, functions []Function, opts options,
 func markdown(enforce bool, results []Result, counts map[Status]int) string {
 	var b strings.Builder
 	if enforce {
-		b.WriteString("## Quality scorecard (enforcing)\n\nA regression beyond tolerance fails this job.\n\n")
+		b.WriteString("## Quality scorecard (enforcing)\n\nA regression beyond tolerance, or a missing metric, fails this job.\n\n")
 	} else {
 		b.WriteString("## Quality scorecard (report only)\n\nRegressions are reported, never fail the build.\n\n")
 	}

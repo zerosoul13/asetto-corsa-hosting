@@ -147,6 +147,20 @@ func TestEnforcingFailsOnlyOnARegression(t *testing.T) {
 	}
 }
 
+func TestEnforcingFailsWhenABaselineMetricIsNotMeasured(t *testing.T) {
+	workspace(t, `{"enforce": true, "metrics": {"coverage/internal/web": 75, "coverage/gone": 10}}`)
+	var stdout bytes.Buffer
+
+	err := run(inputArgs("report"), &stdout, &bytes.Buffer{})
+
+	if !errors.Is(err, errRegressed) {
+		t.Fatalf("err = %v, want the regression error for a missing metric", err)
+	}
+	if !strings.Contains(err.Error(), "1 missing") {
+		t.Errorf("err = %v, want it to count the missing metric", err)
+	}
+}
+
 func TestReportListsTheMostComplexFunctions(t *testing.T) {
 	workspace(t, baselineWith(false, 75))
 	var lines strings.Builder

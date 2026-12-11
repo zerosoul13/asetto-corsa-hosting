@@ -112,7 +112,7 @@ The `scorecard` CI job measures three things per package and in total, and compa
 
 The job writes a table of every metric, and the five most complex functions, to the job summary. Each metric is improved, same, regressed, new, or missing. A metric regresses when it is worse than the baseline by more than its family's tolerance in `tolerance` (default 0).
 
-The scorecard is report only: `"enforce": false`, and `scorecard` is not a required check. A regression shows in the summary and never fails the build. An unreadable tool output fails the job in either mode.
+The scorecard is report only: `"enforce": false`, and `scorecard` is not a required check. A regression shows in the summary and never fails the build. An unreadable tool output fails the job in either mode. Once enforcing, a missing metric fails the job like a regression, so measuring less cannot pass the gate; a pull request that deletes a package deletes its baseline keys too.
 
 To turn enforcement on:
 
