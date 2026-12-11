@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	lc "github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
 
@@ -127,6 +129,7 @@ type status struct {
 	Actions      struct{ Start, Stop, Retry bool }
 	LastExit     *struct{ Code int }
 	LastError    *string
+	Failure      string
 	History      []struct{ From, To, Cause string }
 }
 
@@ -193,6 +196,9 @@ func TestRunningOnlyAfterReady(t *testing.T) {
 	if got := pageState(t, page); got != "Starting" {
 		t.Fatalf("page state with launch pending = %s, want Starting", got)
 	}
+	if !strings.Contains(page, "Waiting for the server to report ready. Stop cancels it.") {
+		t.Fatal("starting page does not say it waits for the server to report ready")
+	}
 	if s := e.status(); s.State != "Starting" || s.PollSeconds != 1 || s.Actions.Start || !s.Actions.Stop {
 		t.Fatalf("status with launch pending = %+v, want Starting, 1s poll, only Stop enabled", s)
 	}
@@ -228,8 +234,8 @@ func TestAppliedNoticeStaysTrueAfterStateMovesOn(t *testing.T) {
 	if got := pageState(t, page); got != "Running" {
 		t.Fatalf("page state = %s, want Running", got)
 	}
-	if strings.Contains(page, "Waiting for the process to launch") {
-		t.Fatalf("Running page at %s still says it is waiting for the launch", loc)
+	if strings.Contains(page, "Waiting for the server to report ready") {
+		t.Fatalf("Running page at %s still says it is waiting for ready", loc)
 	}
 }
 
@@ -258,6 +264,22 @@ func TestFailedShowsExitDetailsAndRetry(t *testing.T) {
 	r := e.postJSON("retry")
 	if r.Status.State != "Starting" || r.Status.Gen != 2 {
 		t.Fatalf("after retry: %+v, want Starting gen 2", r.Status)
+	}
+}
+
+func TestNotReadyInTimeExplainsTheFailure(t *testing.T) {
+	e := newEnv(t)
+	e.post("start")
+	p := e.adapter.NextLaunch(t).Succeed()
+	p.Exit(lc.ExitInfo{Code: -1, Err: fmt.Errorf("%w within 60s", process.ErrNotReady), At: time.Now()})
+	e.waitFor(lc.Failed)
+
+	const want = "Not ready within 60s. Check the server log."
+	if page := e.get("/").body; !strings.Contains(page, want) || !hasForm(page, "retry") {
+		t.Fatalf("not-ready page lacks %q or the Retry form", want)
+	}
+	if s := e.status(); s.Failure != want || s.LastExit == nil || s.LastExit.Code != -1 {
+		t.Fatalf("status = %+v, want failure %q and exit code -1", s, want)
 	}
 }
 

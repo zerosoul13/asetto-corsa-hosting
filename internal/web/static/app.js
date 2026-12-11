@@ -109,7 +109,8 @@
   }
 
   function stateMessage(view) {
-    return view.failure ? `Server is ${view.state}. ${view.failure}.` : `Server is ${view.state}.`;
+    // A failure line may already end with a sentence of advice.
+    return view.failure ? `Server is ${view.state}. ${view.failure.replace(/\.?$/, ".")}` : `Server is ${view.state}.`;
   }
 
   async function poll(manual) {

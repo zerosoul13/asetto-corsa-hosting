@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 )
 
 // SteadyRefresh is the only automatic refresh interval in a steady state.
@@ -137,6 +138,9 @@ func failureText(exit lifecycle.ExitInfo, launchErr error) string {
 	switch {
 	case launchErr != nil:
 		return "Launch failed: " + launchErr.Error()
+	case errors.Is(exit.Err, process.ErrNotReady):
+		msg := exit.Err.Error() // "not ready within 60s"
+		return strings.ToUpper(msg[:1]) + msg[1:] + ". Check the server log."
 	case exit.Code >= 0:
 		return "Exited with code " + strconv.Itoa(exit.Code)
 	case exit.Err != nil:

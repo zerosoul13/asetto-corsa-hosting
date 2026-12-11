@@ -107,7 +107,7 @@
           <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span>
         </button>
       </form>
-      <p class="actions-hint">{{if eq .View.State "Starting"}}Waiting for the process to launch. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
+      <p class="actions-hint">{{if eq .View.State "Starting"}}Waiting for the server to report ready. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
     </div>
   </section>
 
