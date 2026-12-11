@@ -163,7 +163,9 @@ func (h *handler) action(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !wantsJSON(r) {
-		http.Redirect(w, r, "/?notice="+key, http.StatusSeeOther)
+		// key is always a key of the fixed notices table (noticeKey falls back
+		// to one), never request input, so this cannot redirect off-site.
+		http.Redirect(w, r, "/?notice="+key, http.StatusSeeOther) //nolint:gosec // G710: see above
 		return
 	}
 	code := http.StatusOK
