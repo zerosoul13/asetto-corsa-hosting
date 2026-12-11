@@ -828,7 +828,7 @@ func TestHostHeaderMustBeLoopback(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"evil.example:8080", "192.168.1.10:8080", "", "localhost.evil.example", "127.0.0.1.nip.io:8080"} {
-		for _, path := range []string{"/", "/api/status", "/api/content", "/static/app.js"} {
+		for _, path := range []string{"/", "/api/status", "/api/content", "/metrics", "/static/app.js"} {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			req.Host = h
 			if res := e.do(req); res.code != http.StatusMisdirectedRequest {

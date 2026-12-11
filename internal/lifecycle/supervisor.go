@@ -26,6 +26,7 @@ type Snapshot struct {
 	Since    time.Time
 	Cause    string
 	History  []Change
+	Metrics  Metrics
 }
 
 // Change is one recorded state change. Exit is set when a process exit caused
@@ -74,10 +75,12 @@ func New(adapter Adapter, log *slog.Logger, now func() time.Time) *Supervisor {
 	return s
 }
 
-// Status returns the latest published snapshot. The caller owns its History.
+// Status returns the latest published snapshot. The caller owns its History
+// and Metrics.
 func (s *Supervisor) Status() Snapshot {
 	snap := *s.status.Load()
 	snap.History = slices.Clone(snap.History)
+	snap.Metrics.Transitions = cloneTransitions(snap.Metrics.Transitions)
 	return snap
 }
 
@@ -197,6 +200,7 @@ func (s *Supervisor) record(prev, next Machine, e Event, out Outcome) {
 	snap := Snapshot{
 		State: next.State, Gen: next.Gen, LastExit: next.LastExit, LastErr: next.LastErr,
 		Since: prevSnap.Since, Cause: prevSnap.Cause, History: prevSnap.History,
+		Metrics: prevSnap.Metrics,
 	}
 	if next.State != prev.State {
 		change := Change{From: prev.State, To: next.State, Gen: next.Gen, Cause: name, At: s.now()}
@@ -209,6 +213,7 @@ func (s *Supervisor) record(prev, next Machine, e Event, out Outcome) {
 		snap.Since, snap.Cause = change.At, name
 		// A new slice each time: published snapshots never share a mutable array.
 		snap.History = append([]Change{change}, prevSnap.History[:min(len(prevSnap.History), historyLimit-1)]...)
+		snap.Metrics = updateMetrics(prevSnap.Metrics, prevSnap, change)
 
 		attrs := []any{"from", prev.State.String(), "to", next.State.String(), "gen", next.Gen, "cause", name}
 		if next.State == Failed {
@@ -217,4 +222,15 @@ func (s *Supervisor) record(prev, next Machine, e Event, out Outcome) {
 		s.log.Info("lifecycle transition", attrs...)
 	}
 	s.status.Store(&snap)
+}
+
+func cloneTransitions(src map[StateTransition]uint64) map[StateTransition]uint64 {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[StateTransition]uint64, len(src))
+	for transition, count := range src {
+		dst[transition] = count
+	}
+	return dst
 }
