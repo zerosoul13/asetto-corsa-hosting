@@ -30,11 +30,13 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
 
+var version = "dev"
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := run(ctx, log, os.Args[1:])
+	err := run(ctx, log, os.Args[1:], os.Stdout)
 	stop()
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -48,6 +50,7 @@ func main() {
 type config struct {
 	process.Config
 	listen        string
+	showVersion   bool
 	allowTailnet  bool
 	autoStart     bool
 	tailnetHost   string
@@ -68,6 +71,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	var serverArgs stringsFlag
 	fs := flag.NewFlagSet("hostd", flag.ContinueOnError)
 	fs.SetOutput(usage)
+	fs.BoolVar(&c.showVersion, "version", false, "print the hostd version")
 	fs.StringVar(&c.Path, "server-path", "", "absolute path of the server executable (required)")
 	fs.StringVar(&c.Dir, "server-dir", "", "working directory of the server (default: the executable's directory)")
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
@@ -97,6 +101,9 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.showVersion {
+		return c, nil
 	}
 	if c.discordVoice != "" && validateDiscordVoiceInvite(c.discordVoice) != nil {
 		return c, errors.New("-discord-voice must be an HTTPS Discord invite URL")
@@ -141,10 +148,14 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	return c, nil
 }
 
-func run(ctx context.Context, log *slog.Logger, args []string) error {
+func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer) error {
 	cfg, err := parseConfig(args, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if cfg.showVersion {
+		_, writeErr := fmt.Fprintln(stdout, version)
+		return writeErr
 	}
 	webhookURL := os.Getenv("HOSTD_DISCORD_WEBHOOK")
 	if webhookURL != "" && validateDiscordWebhook(webhookURL) != nil {
@@ -248,7 +259,7 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	log.Info("hostd listening", "url", "http://"+ln.Addr().String()+"/", "server_path", cfg.Path)
+	log.Info("hostd listening", "version", version, "url", "http://"+ln.Addr().String()+"/", "server_path", cfg.Path)
 
 	select {
 	case err := <-served:

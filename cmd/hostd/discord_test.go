@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +49,7 @@ func TestDiscordWebhookValidation(t *testing.T) {
 func TestRunRejectsInvalidDiscordWebhookWithoutEchoingIt(t *testing.T) {
 	const secret = "https://evil.example/api/webhooks/secret-token"
 	t.Setenv("HOSTD_DISCORD_WEBHOOK", secret)
-	err := run(context.Background(), slog.Default(), []string{"-server-path", "/tmp/server"})
+	err := run(context.Background(), slog.Default(), []string{"-server-path", "/tmp/server"}, io.Discard)
 	if err == nil {
 		t.Fatal("run() error = nil, want invalid webhook rejection")
 	}

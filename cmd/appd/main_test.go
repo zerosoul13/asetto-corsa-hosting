@@ -96,8 +96,19 @@ func TestParseConfigHelp(t *testing.T) {
 
 func TestRunRejectsInvalidFlags(t *testing.T) {
 	log, level := newTestLogger(io.Discard)
-	if err := run(context.Background(), log, level, []string{"-log-level", "loud"}); err == nil {
+	if err := run(context.Background(), log, level, []string{"-log-level", "loud"}, io.Discard); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestRunPrintsVersionWithoutRequiredDatabase(t *testing.T) {
+	log, level := newTestLogger(io.Discard)
+	var out strings.Builder
+	if err := run(context.Background(), log, level, []string{"-version"}, &out); err != nil {
+		t.Fatalf("run() error = %v, want nil", err)
+	}
+	if got, want := out.String(), "dev\n"; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
 
@@ -205,7 +216,7 @@ func TestRunServesHealthzAndStopsCleanlyWhenContextIsCancelled(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "appd.db")
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", db, "-log-level", "debug"})
+		done <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", db, "-log-level", "debug"}, io.Discard)
 	}()
 
 	addr := listenAddr(t, logs)
@@ -241,7 +252,7 @@ func TestRunMigratesTheDatabaseOnStart(t *testing.T) {
 	defer cancel()
 	db := filepath.Join(t.TempDir(), "appd.db")
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", db}) }()
+	go func() { done <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", db}, io.Discard) }()
 	listenAddr(t, logs)
 	cancel()
 	if err := <-done; err != nil {
@@ -265,12 +276,12 @@ func TestRunFailsWhenListenAddressIsTaken(t *testing.T) {
 	defer cancel()
 	first := make(chan error, 1)
 	go func() {
-		first <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", filepath.Join(t.TempDir(), "a.db")})
+		first <- run(ctx, log, level, []string{"-listen", "127.0.0.1:0", "-db", filepath.Join(t.TempDir(), "a.db")}, io.Discard)
 	}()
 	addr := listenAddr(t, logs)
 
 	log2, level2 := newTestLogger(io.Discard)
-	err := run(context.Background(), log2, level2, []string{"-listen", addr, "-db", filepath.Join(t.TempDir(), "b.db")})
+	err := run(context.Background(), log2, level2, []string{"-listen", addr, "-db", filepath.Join(t.TempDir(), "b.db")}, io.Discard)
 	if err == nil {
 		t.Fatal("expected an error for a taken address")
 	}
