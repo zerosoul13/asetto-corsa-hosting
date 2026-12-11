@@ -1,0 +1,273 @@
+// Package configapply writes a new match config for the supervised server
+// and, when the server is up, restarts it so the config takes effect: Stop,
+// wait for the process to exit, save, Start, wait for Running. One change
+// runs at a time, and the files are written only once the old process has
+// exited, so the running server never sees a half-applied config.
+package configapply
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+)
+
+// ErrBusy is returned while another Apply or Restore is in progress.
+var ErrBusy = errors.New("another config change is in progress")
+
+// Supervisor is the part of lifecycle.Supervisor a restart needs.
+type Supervisor interface {
+	Status() lifecycle.Snapshot
+	Start(context.Context) (lifecycle.Outcome, error)
+	Stop(context.Context) (lifecycle.Outcome, error)
+}
+
+// Phase is where the last config change got to.
+type Phase uint8
+
+const (
+	// Idle: no change since hostd started.
+	Idle Phase = iota
+	// Restarting: the server is being stopped and started with the new files.
+	Restarting
+	// Saved: the server was not running, so the files were only written.
+	Saved
+	// Restarted: the server reached Running with the new files.
+	Restarted
+	// RestartFailed: the new files are written but the server did not reach
+	// Running. The previous files are the .bak copies; Restore puts them back.
+	RestartFailed
+	// NotApplied: nothing was written.
+	NotApplied
+)
+
+func (p Phase) String() string {
+	return [...]string{"Idle", "Restarting", "Saved", "Restarted", "RestartFailed", "NotApplied"}[p]
+}
+
+// Report is the outcome of the last Apply or Restore.
+type Report struct {
+	Phase   Phase
+	Restore bool            // the change put back the previous config
+	State   lifecycle.State // the server state when Saved: Stopped, Stopping or Failed
+	Detail  string          // why, for RestartFailed and NotApplied
+	At      time.Time
+}
+
+// Options configure an Applier. Dir holds server_cfg.ini and entry_list.ini.
+// Skin names the SKIN for an entry_list slot that changes model. StopWait
+// bounds the wait for the old process to exit, StartWait the wait for the new
+// one to reach Running.
+type Options struct {
+	Dir       string
+	Skin      func(model string) string
+	StopWait  time.Duration
+	StartWait time.Duration
+	Log       *slog.Logger
+}
+
+// Default waits, used when Options leaves them zero.
+const (
+	DefaultStopWait  = 30 * time.Second
+	DefaultStartWait = 90 * time.Second
+)
+
+type Applier struct {
+	ctx  context.Context // ends background restarts; hostd's lifetime
+	sup  Supervisor
+	opts Options
+	wg   sync.WaitGroup
+
+	mu     sync.Mutex
+	busy   bool
+	report Report
+}
+
+// New returns an Applier for the config in opts.Dir. A restart still running
+// when ctx ends gives up without starting the server; Wait waits for it.
+func New(ctx context.Context, sup Supervisor, opts Options) *Applier {
+	if opts.StopWait <= 0 {
+		opts.StopWait = DefaultStopWait
+	}
+	if opts.StartWait <= 0 {
+		opts.StartWait = DefaultStartWait
+	}
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	if opts.Skin == nil {
+		opts.Skin = func(string) string { return "" }
+	}
+	return &Applier{ctx: ctx, sup: sup, opts: opts}
+}
+
+// Current reads the match from the files on disk.
+func (a *Applier) Current() (servercfg.Match, error) {
+	server, err := servercfg.Load(a.opts.Dir)
+	if err != nil {
+		return servercfg.Match{}, err
+	}
+	return server.Config().Match, nil
+}
+
+// Report returns the outcome of the last change.
+func (a *Applier) Report() Report {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.report
+}
+
+// Busy reports whether a change is in progress. Lifecycle commands sent
+// meanwhile would race the restart.
+func (a *Applier) Busy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.busy
+}
+
+// Wait returns once no restart is running in the background.
+func (a *Applier) Wait() { a.wg.Wait() }
+
+// Apply checks m against the files on disk. With problems it writes nothing
+// and returns them. Otherwise it saves, and when the server is Starting or
+// Running it first stops it and afterwards starts it again; that restart
+// runs in the background and Report follows it.
+func (a *Applier) Apply(_ context.Context, m servercfg.Match) ([]string, error) {
+	if !a.acquire() {
+		return nil, ErrBusy
+	}
+	server, err := servercfg.Load(a.opts.Dir)
+	if err != nil {
+		a.release(Report{})
+		return nil, err
+	}
+	server.SetMatch(m, a.opts.Skin)
+	if problems := server.Validate(); len(problems) > 0 {
+		a.release(Report{})
+		return problems, nil
+	}
+	return nil, a.commit(server, false)
+}
+
+// Restore puts back the files the last save replaced, the same way Apply
+// writes new ones.
+func (a *Applier) Restore(_ context.Context) error {
+	if !a.acquire() {
+		return ErrBusy
+	}
+	server, err := servercfg.LoadBackup(a.opts.Dir)
+	if err != nil {
+		a.release(Report{})
+		return err
+	}
+	return a.commit(server, true)
+}
+
+func (a *Applier) acquire() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.busy {
+		return false
+	}
+	a.busy = true
+	return true
+}
+
+// release ends a change. A zero Report keeps the previous one: a change
+// that was refused before it touched anything has no outcome to show.
+func (a *Applier) release(r Report) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.busy = false
+	if r.Phase != Idle {
+		r.At = time.Now()
+		a.report = r
+	}
+}
+
+// commit saves server. A restart outlives the request that asked for it, so
+// it runs under the Applier's context.
+func (a *Applier) commit(server *servercfg.Server, restore bool) error {
+	state := a.sup.Status().State
+	if state != lifecycle.Running && state != lifecycle.Starting {
+		if err := server.Save(a.opts.Dir); err != nil {
+			a.release(Report{Phase: NotApplied, Restore: restore, Detail: err.Error()})
+			return err
+		}
+		a.opts.Log.Info("config saved", "restore", restore, "state", state.String())
+		a.release(Report{Phase: Saved, Restore: restore, State: state})
+		return nil
+	}
+	a.mu.Lock()
+	a.report = Report{Phase: Restarting, Restore: restore, At: time.Now()}
+	a.mu.Unlock()
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.release(a.restart(a.ctx, server, restore))
+	}()
+	return nil
+}
+
+// restart runs Stop, save, Start, giving up when ctx ends.
+func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore bool) Report {
+	log := a.opts.Log.With("restore", restore)
+	log.Info("config restart: stopping the server")
+	notApplied := func(detail string) Report {
+		log.Warn("config not applied", "detail", detail)
+		return Report{Phase: NotApplied, Restore: restore, Detail: detail}
+	}
+	if _, err := a.sup.Stop(ctx); err != nil {
+		return notApplied("Could not stop the server: " + err.Error() + ". Nothing was changed.")
+	}
+	if state, ok := a.waitFor(ctx, a.opts.StopWait, lifecycle.Stopped, lifecycle.Failed); !ok {
+		return notApplied(fmt.Sprintf("The server did not stop within %v (it is %v). Nothing was changed.", a.opts.StopWait, state))
+	}
+	if err := server.Save(a.opts.Dir); err != nil {
+		return notApplied("Could not save the config: " + err.Error() + ". The server is stopped; start it to use the old config.")
+	}
+	if ctx.Err() != nil {
+		return notApplied("hostd is shutting down; the config is saved but the server was not started.")
+	}
+	log.Info("config saved; starting the server")
+	if _, err := a.sup.Start(ctx); err != nil {
+		return Report{Phase: RestartFailed, Restore: restore, Detail: "Could not start the server: " + err.Error() + "."}
+	}
+	state, ok := a.waitFor(ctx, a.opts.StartWait, lifecycle.Running, lifecycle.Failed, lifecycle.Stopped)
+	if ok && state == lifecycle.Running {
+		log.Info("config restart: server running")
+		return Report{Phase: Restarted, Restore: restore}
+	}
+	detail := fmt.Sprintf("It did not reach Running within %v (it is %v).", a.opts.StartWait, state)
+	if ok {
+		detail = fmt.Sprintf("It is %v.", state)
+	}
+	log.Warn("config restart failed", "detail", detail)
+	return Report{Phase: RestartFailed, Restore: restore, Detail: detail}
+}
+
+// waitFor polls until the server is in one of want or limit passes.
+func (a *Applier) waitFor(ctx context.Context, limit time.Duration, want ...lifecycle.State) (lifecycle.State, bool) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		state := a.sup.Status().State
+		for _, w := range want {
+			if state == w {
+				return state, true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return state, false
+		case <-tick.C:
+		}
+	}
+}
