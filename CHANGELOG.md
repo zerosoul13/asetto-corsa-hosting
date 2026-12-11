@@ -57,6 +57,23 @@
   - Icon-and-text semantic states with accessible recovery actions.
   - Near-white and cool-gray surfaces, crisp borders, minimal elevation, restrained motion, and reduced-motion support.
   - A small accessible component library with strict design tokens.
+- Added the first Go component: the host lifecycle service for one Assetto Corsa server process (PR #2), including:
+  - A lifecycle state machine (Stopped, Starting, Running, Stopping, Failed) defined as one transition table, with a single supervisor goroutine that serializes commands and process events.
+  - Idempotent commands: a repeated Start or Stop does nothing, and events from an earlier process attempt are ignored.
+  - No automatic restart: an unexpected exit shows Failed with exit details and waits for an explicit Retry.
+  - Running only once the server reports ready, using a configurable log-line probe (`-ready-log`) and a timeout that kills a server that never becomes ready (`-ready-timeout`, default 60s).
+  - An `os/exec` process adapter that stops the server gracefully, then kills it after a grace period. On Windows it kills at once, because Windows has no graceful stop signal for a console process.
+  - The `hostd` binary with a local-only admin screen for Start, Stop, Retry, status, a failure banner, separate Reachability (Unknown until a probe exists), and recent transitions.
+  - Local-only protections: loopback-only listening, Host-header checks against DNS rebinding, same-origin and CSRF checks on every command, and a strict Content Security Policy.
+  - Structured logs for accepted commands and state transitions, with nothing logged for routine status reads.
+  - Tests for the transition table, the supervisor, a real child process, and the HTTP handler. The UI was also checked in a headless browser and with axe accessibility checks.
+
+### Known limitations
+
+- The Windows stop path and the recommended AssettoServer ready line (`Starting update loop with an update rate of`) are not yet verified on a real Windows host.
+- hostd starts in Stopped and does not detect a server left running by an earlier hostd. Stopping hostd also stops the server.
+- The admin screen has no login; local-only access is the whole access model.
+- Reachability checks, start/stop metrics, and persistent transition history are not implemented yet.
 
 ### Changed
 
