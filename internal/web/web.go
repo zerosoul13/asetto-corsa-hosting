@@ -191,6 +191,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Token         string
 		Listen        string
 		TailnetHost   string
+		Protected     bool
 		SteadyRefresh time.Duration
 		ActiveRefresh time.Duration
 		Content       ContentView
@@ -205,6 +206,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Token:         h.token,
 		Listen:        r.Host,
 		TailnetHost:   h.opts.TailnetHost,
+		Protected:     h.opts.AdminPassword != "",
 		SteadyRefresh: SteadyRefresh,
 		ActiveRefresh: ActiveRefresh,
 		Content:       h.contentView(),

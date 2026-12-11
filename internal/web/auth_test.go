@@ -72,7 +72,7 @@ func TestLoopbackNeedsNoCredentialEvenWithPassword(t *testing.T) {
 	}
 }
 
-func TestRefusalDoesNotEchoCredentialAndIsLogged(t *testing.T) {
+func TestRefusalDoesNotEchoCredential(t *testing.T) {
 	e := authEnv(t)
 	res := e.tailnetGet("/", "admin", "wrong-"+testPassword(), true)
 	if res.code != http.StatusUnauthorized || strings.Contains(res.body, "wrong-") || len(res.body) > 64 {
@@ -114,5 +114,13 @@ func TestTailnetPostWithCredentialStillNeedsOwnPage(t *testing.T) {
 	req.Header.Set("Origin", "http://"+authTailnetHost+":8080")
 	if res := e.do(req); res.code != http.StatusUnauthorized {
 		t.Errorf("valid page post without credential: code %d, want 401", res.code)
+	}
+}
+
+func TestTailnetBannerSaysPasswordWhenOneIsSet(t *testing.T) {
+	e := authEnv(t)
+	body := e.tailnetGet("/", "admin", testPassword(), true).body
+	if strings.Contains(body, "It has no login") || !strings.Contains(body, "admin password") {
+		t.Fatalf("banner should mention the admin password, not 'no login'")
 	}
 }
