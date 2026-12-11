@@ -100,6 +100,7 @@
     const currentInvite = document.querySelector("[data-invite-link]");
     const currentTailnetInvite = document.querySelector("[data-tailnet-invite-link]");
     const changed = card.dataset.state !== view.state || card.dataset.since !== view.since ||
+      card.dataset.apply !== (view.apply?.key || "") ||
       reach.dataset.checked !== (view.reachability.checkedAt || "") ||
       (currentInvite?.textContent || "") !== (view.invite || "") ||
       (currentTailnetInvite?.textContent || "") !== (view.tailnetInvite || "");

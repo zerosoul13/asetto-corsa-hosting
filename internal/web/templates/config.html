@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>Match setup · {{.Name}} · hostd</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect width="8" height="8"/><rect x="8" y="8" width="8" height="8"/></svg>
+      <span class="brand-name">hostd</span>
+      <span class="brand-sub">Assetto Corsa</span>
+    </div>
+    <div class="topbar-end">
+      <span class="badge">{{if .TailnetHost}}Tailnet access{{else}}Local only{{end}}<span class="badge-addr">{{.Listen}}</span></span>
+      <a class="btn btn-ghost" href="/">Back to server</a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <section class="card" aria-labelledby="config-title">
+    <p class="eyebrow">{{.Name}} · {{.State}}</p>
+    <h1 id="config-title">Match setup</h1>
+    {{if .Off}}
+    <p class="content-message config-off" role="status">{{.Off}}</p>
+    {{else}}
+    <p class="notice notice-bad config-warning">Applying restarts the server if it is running. Everyone connected is disconnected and must rejoin.</p>
+    {{if .Busy}}<p class="notice notice-bad" role="status">A match config change is in progress. Wait for it to finish.</p>{{end}}
+    {{if .Problems}}
+    <div class="notice notice-bad config-problems" role="alert">
+      <p>Nothing was saved. Fix these and apply again:</p>
+      <ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul>
+    </div>
+    {{end}}
+
+    <form method="post" action="/config/apply" class="config-form">
+      <input type="hidden" name="csrf" value="{{.Token}}">
+
+      <fieldset>
+        <legend>Server name</legend>
+        <label class="field">Shown in the server list
+          <input type="text" name="name" value="{{.Form.Name}}" maxlength="64" required>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Track</legend>
+        <p class="fine">Only installed tracks are listed. Items marked Do not share are ripped from other games: you can host with them, but never send them to friends.</p>
+        <div class="choices" role="radiogroup" aria-label="Track and layout">
+          {{range .Inventory.Tracks}}{{$track := .}}
+          <div class="choice-group">
+            <p class="choice-title">{{with .Name}}{{.}}{{else}}{{$track.ID}}{{end}} <span class="chip origin-badge tone-{{originTone .Origin}}">{{.Origin}}</span></p>
+            {{range .Layouts}}{{$key := trackKey $track.ID .ID}}
+            <label class="choice"><input type="radio" name="track" value="{{$key}}"{{if eq $key $.Form.Track}} checked{{end}} required>
+              <span>{{with .Name}}{{.}}{{else}}{{$key}}{{end}}</span>{{if .Pitboxes}}<span class="fine">{{.Pitboxes}} pit boxes</span>{{end}}</label>
+            {{end}}
+          </div>
+          {{else}}
+          <p class="empty">No tracks found in the content folder.</p>
+          {{end}}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Cars</legend>
+        <p class="fine">Entry slots are filled with the chosen cars in turn.</p>
+        <div class="choices">
+          {{range .Inventory.Cars}}
+          <label class="choice"><input type="checkbox" name="car" value="{{.ID}}"{{if index $.Form.Cars .ID}} checked{{end}}>
+            <span>{{with .Name}}{{.}}{{else}}{{.ID}}{{end}}</span><span class="num fine">{{.ID}}</span><span class="chip origin-badge tone-{{originTone .Origin}}">{{.Origin}}</span></label>
+          {{else}}
+          <p class="empty">No cars found in the content folder.</p>
+          {{end}}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Players</legend>
+        <label class="field">Max players (at most the layout's pit boxes, or 64 when unknown)
+          <input type="number" name="max_clients" value="{{.Form.MaxClients}}" min="1" required>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sessions</legend>
+        <p class="fine">A length of 0 skips that session.</p>
+        <div class="session">
+          <label class="field">Practice minutes <input type="number" name="practice_minutes" value="{{.Form.PracticeMinutes}}" min="0" max="240" required></label>
+          <label class="choice"><input type="checkbox" name="practice_open"{{if .Form.PracticeOpen}} checked{{end}}> Players can join during practice</label>
+        </div>
+        <div class="session">
+          <label class="field">Qualify minutes <input type="number" name="qualify_minutes" value="{{.Form.QualifyMinutes}}" min="0" max="240" required></label>
+          <label class="choice"><input type="checkbox" name="qualify_open"{{if .Form.QualifyOpen}} checked{{end}}> Players can join during qualify</label>
+        </div>
+        <div class="session">
+          <label class="field">Race length <input type="number" name="race_length" value="{{.Form.RaceLength}}" min="0" max="240" required></label>
+          <label class="choice"><input type="radio" name="race_mode" value="laps"{{if eq .Form.RaceMode "laps"}} checked{{end}}> laps</label>
+          <label class="choice"><input type="radio" name="race_mode" value="minutes"{{if eq .Form.RaceMode "minutes"}} checked{{end}}> minutes</label>
+          <label class="field">Wait before the race starts (seconds) <input type="number" name="race_wait" value="{{.Form.RaceWait}}" min="0" max="300" required></label>
+        </div>
+      </fieldset>
+
+      <div class="actions">
+        <button class="btn btn-primary" type="submit"{{if .Busy}} disabled{{end}}><span class="btn-label">Save and apply</span></button>
+        <a class="btn btn-ghost" href="/">Cancel</a>
+      </div>
+    </form>
+    {{end}}
+  </section>
+</main>
+</body>
+</html>

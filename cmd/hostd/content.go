@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"slices"
 	"sync"
 	"time"
@@ -107,4 +109,23 @@ func scanContentDir(dir string) contentScanResult {
 	}
 	inv, errs := content.Scan(os.DirFS(dir))
 	return contentScanResult{Inventory: inv, Errors: errs}
+}
+
+// firstSkin names the skin a new entry_list slot gets for model: the first
+// folder under content/cars/<model>/skins, or "" when there is none.
+func firstSkin(contentDir, model string) string {
+	if contentDir == "" {
+		return ""
+	}
+	dir := path.Join("cars", model, "skins")
+	if !fs.ValidPath(dir) {
+		return ""
+	}
+	entries, _ := fs.ReadDir(os.DirFS(contentDir), dir) // a car without skins gets ""
+	for _, e := range entries {
+		if e.IsDir() {
+			return e.Name()
+		}
+	}
+	return ""
 }

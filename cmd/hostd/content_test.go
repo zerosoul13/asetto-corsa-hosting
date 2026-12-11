@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -44,5 +45,22 @@ func TestScanContentDirMissingReportsError(t *testing.T) {
 	result := scanContentDir(dir)
 	if result.Err == "" || len(result.Errors) != 1 {
 		t.Fatalf("scan result = %+v, want a reported error for missing content directory", result)
+	}
+}
+
+func TestFirstSkin(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"cars/bmw/skins/b_red", "cars/bmw/skins/a_blue", "cars/bare"} {
+		if err := os.MkdirAll(filepath.Join(dir, p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for model, want := range map[string]string{"bmw": "a_blue", "bare": "", "missing": "", "../bmw": ""} {
+		if got := firstSkin(dir, model); got != want {
+			t.Errorf("firstSkin(%q) = %q, want %q", model, got, want)
+		}
+	}
+	if got := firstSkin("", "bmw"); got != "" {
+		t.Errorf("without a content dir: %q", got)
 	}
 }

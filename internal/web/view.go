@@ -23,23 +23,25 @@ const (
 // view is the screen's model of one snapshot. The page template renders it,
 // /api/status serves it, and the page script applies it, so all three agree.
 type view struct {
-	State         string    `json:"state"`
-	Invite        string    `json:"invite,omitempty"`
-	TailnetInvite string    `json:"tailnetInvite,omitempty"`
-	Tone          string    `json:"tone"` // idle, busy, ok or bad
-	Transitional  bool      `json:"transitional"`
-	Gen           uint64    `json:"gen"`
-	Since         time.Time `json:"since"`
-	Cause         string    `json:"cause"`
-	CauseLabel    string    `json:"causeLabel"`
-	ObservedAt    time.Time `json:"observedAt"`
-	LastExit      *exitView `json:"lastExit"`
-	LastError     *string   `json:"lastError"`
-	Failure       string    `json:"failure"` // one line, set only when Failed
-	Actions       actions   `json:"actions"`
-	Reachability  reachView `json:"reachability"`
-	History       []change  `json:"history"`
-	PollSeconds   int       `json:"pollSeconds"`
+	State         string     `json:"state"`
+	Invite        string     `json:"invite,omitempty"`
+	TailnetInvite string     `json:"tailnetInvite,omitempty"`
+	Tone          string     `json:"tone"` // idle, busy, ok or bad
+	Transitional  bool       `json:"transitional"`
+	Gen           uint64     `json:"gen"`
+	Since         time.Time  `json:"since"`
+	Cause         string     `json:"cause"`
+	CauseLabel    string     `json:"causeLabel"`
+	ObservedAt    time.Time  `json:"observedAt"`
+	LastExit      *exitView  `json:"lastExit"`
+	LastError     *string    `json:"lastError"`
+	Failure       string     `json:"failure"` // one line, set only when Failed
+	Actions       actions    `json:"actions"`
+	Reachability  reachView  `json:"reachability"`
+	History       []change   `json:"history"`
+	PollSeconds   int        `json:"pollSeconds"`
+	Applying      bool       `json:"applying"` // a config change is restarting the server
+	Apply         *applyView `json:"apply"`    // the last config change, if any
 }
 
 type exitView struct {
@@ -258,22 +260,29 @@ type notice struct {
 var notices = map[string]notice{
 	// Applied notices state only that the command was accepted: the process may
 	// have moved on by the time the page renders, and the card shows progress.
-	"start-applied":    {"Start accepted.", "info"},
-	"retry-applied":    {"Retry accepted.", "info"},
-	"stop-applied":     {"Stop accepted.", "info"},
-	"stopped":          {"Server stopped.", "ok"},
-	"already-starting": {"Already starting.", "info"},
-	"already-running":  {"Already running.", "info"},
-	"already-stopping": {"Already stopping.", "info"},
-	"already-stopped":  {"Already stopped.", "info"},
-	"retry-required":   {"Server failed. Use Retry.", "bad"},
-	"stopping":         {"Server is stopping. Start it again once it has stopped.", "bad"},
-	"not-failed":       {"Retry is only available after a failure.", "bad"},
-	"nothing-to-do":    {"Nothing to do in the current state.", "info"},
-	"unavailable":      {"The supervisor is not running. Restart hostd.", "bad"},
-	"reach-checked":    {"Reachability checked.", "info"},
-	"reach-unfinished": {"The reachability check did not finish. Try again.", "bad"},
-	"reach-off":        {"Reachability checks are off. The Reachability card says why.", "bad"},
+	"start-applied":     {"Start accepted.", "info"},
+	"retry-applied":     {"Retry accepted.", "info"},
+	"stop-applied":      {"Stop accepted.", "info"},
+	"stopped":           {"Server stopped.", "ok"},
+	"already-starting":  {"Already starting.", "info"},
+	"already-running":   {"Already running.", "info"},
+	"already-stopping":  {"Already stopping.", "info"},
+	"already-stopped":   {"Already stopped.", "info"},
+	"retry-required":    {"Server failed. Use Retry.", "bad"},
+	"stopping":          {"Server is stopping. Start it again once it has stopped.", "bad"},
+	"not-failed":        {"Retry is only available after a failure.", "bad"},
+	"nothing-to-do":     {"Nothing to do in the current state.", "info"},
+	"unavailable":       {"The supervisor is not running. Restart hostd.", "bad"},
+	"reach-checked":     {"Reachability checked.", "info"},
+	"reach-unfinished":  {"The reachability check did not finish. Try again.", "bad"},
+	"reach-off":         {"Reachability checks are off. The Reachability card says why.", "bad"},
+	"config-saved":      {"Match config saved.", "ok"},
+	"config-restarting": {"Match config accepted. Restarting the server.", "info"},
+	"config-restored":   {"Previous match config restored.", "ok"},
+	"config-restoring":  {"Restoring the previous match config. Restarting the server.", "info"},
+	"config-busy":       {"A match config change is in progress. Wait for it to finish.", "bad"},
+	"config-off":        {"Match setup is off. Start hostd with -server-cfg.", "bad"},
+	"restore-failed":    {"Could not restore the previous config. The hostd log says why.", "bad"},
 }
 
 var rejections = []struct {
