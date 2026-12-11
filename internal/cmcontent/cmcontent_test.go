@@ -41,10 +41,7 @@ func find(t *testing.T, items []Item, kind Kind, id string) Item {
 }
 
 func TestPlanDecidesEachItem(t *testing.T) {
-	cfg := servercfg.Config{
-		Cars:  []string{"ks_mazda_miata", "rss_formula_hybrid", "tc_gt86", "fm7_ripped_car", "not_installed", "plain_http"},
-		Track: "csp/3749/../shuto_revival_project_beta",
-	}
+	cfg := config([]string{"ks_mazda_miata", "rss_formula_hybrid", "tc_gt86", "fm7_ripped_car", "not_installed", "plain_http"}, "csp/3749/../shuto_revival_project_beta", "")
 	links := Links{
 		Cars: map[string]string{
 			"ks_mazda_miata":     "https://example.com/miata.zip",
@@ -92,7 +89,7 @@ func TestPlanDecidesEachItem(t *testing.T) {
 }
 
 func TestPlanRefusesDoNotShareTrack(t *testing.T) {
-	items := Plan(servercfg.Config{Track: "gt_dragontrail"}, inventory, Links{Tracks: map[string]string{"gt_dragontrail": "https://example.com/t.zip"}})
+	items := Plan(config(nil, "gt_dragontrail", ""), inventory, Links{Tracks: map[string]string{"gt_dragontrail": "https://example.com/t.zip"}})
 	if got := find(t, items, Track, "gt_dragontrail"); got.Status != Refused || !strings.Contains(got.Reason, "Do not share") {
 		t.Fatalf("track = %+v, want refused as Do not share", got)
 	}
@@ -103,7 +100,7 @@ func TestPlanRefusesDoNotShareTrack(t *testing.T) {
 
 func TestPlanRejectsMalformedLinks(t *testing.T) {
 	for _, link := range []string{"ftp://example.com/x", "https://", "https://user:pw@example.com/x", "example.com/x", "javascript:alert(1)"} {
-		items := Plan(servercfg.Config{Cars: []string{"tc_gt86"}}, inventory, Links{Cars: map[string]string{"tc_gt86": link}})
+		items := Plan(config([]string{"tc_gt86"}, "", ""), inventory, Links{Cars: map[string]string{"tc_gt86": link}})
 		if got := items[0]; got.Status != Refused {
 			t.Errorf("link %q = %+v, want refused", link, got)
 		}
@@ -111,7 +108,7 @@ func TestPlanRejectsMalformedLinks(t *testing.T) {
 }
 
 func TestEncodeMatchesGolden(t *testing.T) {
-	cfg := servercfg.Config{Cars: []string{"ks_mazda_miata", "tc_gt86", "rss_formula_hybrid"}, Track: "shuto_revival_project_beta", TrackLayout: "heiwajima_pa_n"}
+	cfg := config([]string{"ks_mazda_miata", "tc_gt86", "rss_formula_hybrid"}, "shuto_revival_project_beta", "heiwajima_pa_n")
 	links := Links{
 		Cars: map[string]string{
 			"tc_gt86":            "https://example.com/tc_gt86.7z",
@@ -136,7 +133,7 @@ func TestEncodeMatchesGolden(t *testing.T) {
 }
 
 func TestEncodeWithNothingOfferedIsEmptyObject(t *testing.T) {
-	if got := string(Encode(Plan(servercfg.Config{Cars: []string{"tc_gt86"}, Track: "magione"}, inventory, Links{}))); got != "{}\n" {
+	if got := string(Encode(Plan(config([]string{"tc_gt86"}, "magione", ""), inventory, Links{}))); got != "{}\n" {
 		t.Fatalf("Encode() = %q, want {}", got)
 	}
 }
@@ -262,4 +259,12 @@ func TestServerDetailsWarning(t *testing.T) {
 			}
 		})
 	}
+}
+
+// config sets fields by assignment so the test does not depend on where
+// servercfg.Config declares them.
+func config(cars []string, track, layout string) servercfg.Config {
+	var c servercfg.Config
+	c.Cars, c.Track, c.TrackLayout = cars, track, layout
+	return c
 }
