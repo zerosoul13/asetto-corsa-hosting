@@ -46,6 +46,7 @@ type config struct {
 	process.Config
 	listen       string
 	allowTailnet bool
+	autoStart    bool
 	tailnetHost  string
 	serverCfg    string // server_cfg.ini, for the game ports; empty turns reachability off
 	tailscale    string // tailscale CLI; empty searches the usual places
@@ -66,6 +67,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "address of the admin screen (loopback by default)")
 	fs.BoolVar(&c.allowTailnet, "allow-tailnet", false, "allow binding to a Tailscale IP; the screen has no login and anyone on your tailnet can control the server")
+	fs.BoolVar(&c.autoStart, "auto-start", false, "start the game server when hostd starts")
 	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
 	// AssettoServer logs this line once its TCP and UDP listeners are up, when
 	// it starts the main update loop (v0.0.54):
@@ -142,6 +144,13 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
+	if cfg.autoStart {
+		log.Info("auto-start requested")
+	}
+	if err := autoStartServer(ctx, cfg.autoStart, sup); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("auto-start game server: %w", err)
+	}
+
 	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost}
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
@@ -184,6 +193,14 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 		log.Warn("http shutdown", "error", err)
 	}
 	return stopServer(shutdownCtx, log, sup)
+}
+
+func autoStartServer(ctx context.Context, enabled bool, sup *lifecycle.Supervisor) error {
+	if !enabled {
+		return nil
+	}
+	_, err := sup.Start(ctx)
+	return err
 }
 
 // stopServer stops the game server before hostd exits. Nothing adopts an
