@@ -6,13 +6,14 @@
 // listens on loopback, answers only requests addressed to a loopback host
 // (DNS rebinding), and accepts a command only from its own page: same-origin
 // fetch metadata or Origin, plus a per-process form token (CSRF). Operators
-// may explicitly allow one Tailscale IP, which grants the tailnet access to
-// these unauthenticated controls.
+// may explicitly allow one Tailscale IP; requests that arrive there must carry
+// the operator's admin password (Options.AdminPassword) over HTTP Basic auth.
 package web
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
@@ -87,10 +88,15 @@ type Options struct {
 	Reachability    Reachability
 	ReachabilityOff string
 	TailnetHost     string // exact Tailscale IP allowed by the Host-header guard
-	Invite          func() (url string, ok bool)
-	Content         func() ContentView
-	Setup           Setup                // nil: no match form
-	Downloads       func() DownloadsView // nil hides the downloads list
+	// AdminPassword, when set, is required (HTTP Basic, any username) from every
+	// request that did not arrive on a loopback Host. Basic auth is cleartext,
+	// which is acceptable only because the one non-loopback listener
+	// ValidateListenAddr allows is the WireGuard-encrypted Tailscale address.
+	AdminPassword string
+	Invite        func() (url string, ok bool)
+	Content       func() ContentView
+	Setup         Setup                // nil: no match form
+	Downloads     func() DownloadsView // nil hides the downloads list
 }
 
 //go:embed templates static
@@ -110,6 +116,7 @@ type handler struct {
 	opts  Options
 	token string
 	mux   *http.ServeMux
+	pass  [sha256.Size]byte // digest of opts.AdminPassword; compared in constant time
 }
 
 // NewHandler returns the admin screen. Its form token is random per call, so
@@ -118,7 +125,7 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	h := &handler{sup: sup, opts: opts, token: rand.Text(), mux: http.NewServeMux()}
+	h := &handler{sup: sup, opts: opts, token: rand.Text(), mux: http.NewServeMux(), pass: sha256.Sum256([]byte(opts.AdminPassword))}
 	static, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(err) // the embedded tree is fixed at build time
@@ -146,7 +153,28 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, http.StatusMisdirectedRequest, "host is not loopback")
 		return
 	}
+	if !loopbackHost(r.Host) && !h.authorized(r) {
+		h.opts.Log.Warn("web request unauthorized", "method", r.Method, "path", r.URL.Path, "remote", r.RemoteAddr)
+		w.Header().Set("WWW-Authenticate", `Basic realm="hostd", charset="UTF-8"`)
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	h.mux.ServeHTTP(w, r)
+}
+
+// authorized reports whether a request that did not arrive on loopback may
+// proceed: always when no password is configured, otherwise only with the
+// right one. Digests keep the comparison constant-time and equal-length.
+func (h *handler) authorized(r *http.Request) bool {
+	if h.opts.AdminPassword == "" {
+		return true
+	}
+	_, pass, ok := r.BasicAuth()
+	if !ok {
+		return false
+	}
+	got := sha256.Sum256([]byte(pass))
+	return subtle.ConstantTimeCompare(got[:], h.pass[:]) == 1
 }
 
 func (h *handler) reject(w http.ResponseWriter, r *http.Request, code int, why string) {

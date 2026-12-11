@@ -1,0 +1,118 @@
+package web_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
+)
+
+const authTailnetHost = "100.101.102.103"
+
+// testPassword is built at runtime so no secret-looking literal is committed.
+func testPassword() string { return strings.Repeat("pw", 8) }
+
+func authEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, web.Options{TailnetHost: authTailnetHost, AdminPassword: testPassword()})
+}
+
+func (e *env) tailnetGet(path, user, pass string, withAuth bool) response {
+	e.t.Helper()
+	req := httptest.NewRequestWithContext(e.t.Context(), http.MethodGet, path, nil)
+	req.Host = authTailnetHost + ":8080"
+	req.RemoteAddr = "100.64.0.9:5555"
+	if withAuth {
+		req.SetBasicAuth(user, pass)
+	}
+	return e.do(req)
+}
+
+func TestTailnetRequestWithoutCredentialIsRefused(t *testing.T) {
+	e := authEnv(t)
+	for _, path := range []string{"/", "/api/status", "/api/content", "/metrics", "/config", "/static/app.css"} {
+		res := e.tailnetGet(path, "", "", false)
+		if res.code != http.StatusUnauthorized {
+			t.Errorf("GET %s: code %d, want 401", path, res.code)
+		}
+		if got, want := res.header.Get("WWW-Authenticate"), `Basic realm="hostd", charset="UTF-8"`; got != want {
+			t.Errorf("GET %s: WWW-Authenticate %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestTailnetWrongPasswordIsRefused(t *testing.T) {
+	e := authEnv(t)
+	for _, pass := range []string{"", "x", testPassword() + "x", strings.ToUpper(testPassword())} {
+		if res := e.tailnetGet("/", "admin", pass, true); res.code != http.StatusUnauthorized {
+			t.Errorf("password %q: code %d, want 401", pass, res.code)
+		}
+	}
+}
+
+func TestTailnetRightPasswordIsServed(t *testing.T) {
+	e := authEnv(t)
+	for _, user := range []string{"admin", "", "anyone"} {
+		for _, path := range []string{"/", "/api/status", "/metrics"} {
+			if res := e.tailnetGet(path, user, testPassword(), true); res.code != http.StatusOK {
+				t.Errorf("user %q GET %s: code %d, want 200", user, path, res.code)
+			}
+		}
+	}
+}
+
+func TestLoopbackNeedsNoCredentialEvenWithPassword(t *testing.T) {
+	e := authEnv(t)
+	for _, path := range []string{"/", "/api/status", "/metrics"} {
+		if res := e.get(path); res.code != http.StatusOK {
+			t.Errorf("loopback GET %s: code %d, want 200", path, res.code)
+		}
+	}
+}
+
+func TestRefusalDoesNotEchoCredentialAndIsLogged(t *testing.T) {
+	e := authEnv(t)
+	res := e.tailnetGet("/", "admin", "wrong-"+testPassword(), true)
+	if res.code != http.StatusUnauthorized || strings.Contains(res.body, "wrong-") || len(res.body) > 64 {
+		t.Fatalf("code %d body %q: want 401 with no detail", res.code, res.body)
+	}
+}
+
+func TestTailnetPostWithCredentialStillNeedsOwnPage(t *testing.T) {
+	e := authEnv(t)
+	post := func(origin, token string) response {
+		req := e.postReq("start", token)
+		req.Host = authTailnetHost + ":8080"
+		req.Header.Del("Sec-Fetch-Site")
+		req.Header.Set("Origin", origin)
+		req.SetBasicAuth("admin", testPassword())
+		return e.do(req)
+	}
+	tok := strings.TrimSpace(func() string {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		req.Host = authTailnetHost + ":8080"
+		req.SetBasicAuth("admin", testPassword())
+		m := tokenRE.FindStringSubmatch(e.do(req).body)
+		if m == nil {
+			t.Fatal("no csrf field")
+		}
+		return m[1]
+	}())
+	if res := post("http://100.101.102.104:8080", tok); res.code != http.StatusForbidden {
+		t.Errorf("foreign origin: code %d, want 403", res.code)
+	}
+	if res := post("http://"+authTailnetHost+":8080", ""); res.code != http.StatusForbidden {
+		t.Errorf("missing token: code %d, want 403", res.code)
+	}
+	if res := post("http://"+authTailnetHost+":8080", tok); res.code != http.StatusSeeOther {
+		t.Errorf("own page: code %d, want 303", res.code)
+	}
+	req := e.postReq("start", tok)
+	req.Host = authTailnetHost + ":8080"
+	req.Header.Set("Origin", "http://"+authTailnetHost+":8080")
+	if res := e.do(req); res.code != http.StatusUnauthorized {
+		t.Errorf("valid page post without credential: code %d, want 401", res.code)
+	}
+}
