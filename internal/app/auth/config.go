@@ -6,9 +6,21 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/approval"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/secureurl"
 )
+
+// AgentChannel is the live state of enrolled servers that the servers API
+// reads. It is deliberately narrow so a test can fake it; *agents.Service
+// implements it.
+type AgentChannel interface {
+	// View reports a server's last state, or agents.Unknown when it is not
+	// reporting.
+	View(id string) agents.View
+	// Connected reports whether the server holds a live channel right now.
+	Connected(id string) bool
+}
 
 // Config is appd's OIDC client configuration. Any standards-compliant
 // provider works; nothing here is specific to one.
@@ -32,6 +44,10 @@ type Config struct {
 	PlatformAdmins map[string]struct{}
 	// Events receives committed approval decisions.
 	Events approval.Events
+	// Servers is the live state of enrolled servers, read by the tenant
+	// servers API. Nil means no channel is wired (every server reads as
+	// Unknown and disconnected).
+	Servers AgentChannel
 }
 
 // Validate checks the configuration without touching the network. URLs must

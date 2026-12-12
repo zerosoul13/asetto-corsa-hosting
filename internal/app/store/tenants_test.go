@@ -71,6 +71,35 @@ func TestTenantReadsAreScopedToMembership(t *testing.T) {
 	}
 }
 
+// TenantExists answers regardless of membership: it is what admin enrollment
+// uses to tell an unknown tenant (404) from a caller who may not see it.
+func TestTenantExistsIgnoresMembership(t *testing.T) {
+	ctx := context.Background()
+	s := migrated(t)
+	alice := newUser(t, s, "alice")
+	if err := s.EnsurePersonalTenant(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListTenants(ctx, alice.ID)
+	aliceTenant := list[0].Tenant.ID
+	if ok, err := s.TenantExists(ctx, aliceTenant); err != nil || !ok {
+		t.Fatalf("existing tenant = %v, %v; want true", ok, err)
+	}
+	if ok, err := s.TenantExists(ctx, 99999); err != nil || ok {
+		t.Fatalf("unknown tenant = %v, %v; want false", ok, err)
+	}
+}
+
+func TestTenantExistsFailsWhenTheDatabaseIsClosed(t *testing.T) {
+	s := migrated(t)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TenantExists(context.Background(), 1); err == nil {
+		t.Fatal("TenantExists on a closed database succeeded")
+	}
+}
+
 func TestEnsurePersonalTenantRefusesAMissingUser(t *testing.T) {
 	ctx := context.Background()
 	s := migrated(t)
