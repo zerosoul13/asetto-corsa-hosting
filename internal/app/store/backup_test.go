@@ -35,8 +35,8 @@ func TestBackupProducesAMigratableCopyWithTheSameRows(t *testing.T) {
 	if err := b.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate backup: %v", err)
 	}
-	if got := count(t, b, `SELECT COUNT(*) FROM schema_migrations`); got != 3 {
-		t.Fatalf("recorded migrations = %d, want 3", got)
+	if got := count(t, b, `SELECT COUNT(*) FROM schema_migrations`); got != 4 {
+		t.Fatalf("recorded migrations = %d, want 4", got)
 	}
 	var kept string
 	if err := b.db.QueryRowContext(ctx, `SELECT value FROM app_meta WHERE key = 'schema_created_at'`).Scan(&kept); err != nil {

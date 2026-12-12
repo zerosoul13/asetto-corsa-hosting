@@ -82,9 +82,16 @@ func (s *Service) completeSignIn(w http.ResponseWriter, r *http.Request) (store.
 	if err != nil {
 		return store.User{}, &signInError{http.StatusBadGateway, "token", err}
 	}
+	return s.resolveSignInUser(ctx, claims)
+}
+
+func (s *Service) resolveSignInUser(ctx context.Context, claims idClaims) (store.User, *signInError) {
 	user, err := s.store.ResolveUser(ctx, s.cfg.Issuer, claims.Subject, claims.Email, claims.displayName(), s.now())
 	if err != nil {
 		return store.User{}, &signInError{http.StatusInternalServerError, "user", err}
+	}
+	if err = s.ensurePersonal(ctx, user); err != nil {
+		return store.User{}, &signInError{http.StatusInternalServerError, "tenant", err}
 	}
 	return user, nil
 }

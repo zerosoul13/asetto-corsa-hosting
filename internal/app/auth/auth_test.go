@@ -467,6 +467,68 @@ func TestBearerAndBrowserResolveTheSameUser(t *testing.T) {
 	}
 }
 
+func TestPersonalTenantsAreCreatedAndScopedToTheAuthenticatedUser(t *testing.T) {
+	e := newEnv(t)
+	a := e.browser()
+	if rec := a.signIn(); rec.Code != http.StatusOK {
+		t.Fatalf("sign-in = %d", rec.Code)
+	}
+
+	request := func(token string, cookie *http.Cookie, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(e.t.Context(), http.MethodGet, path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		return rec
+	}
+	var tenants []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+		Role string `json:"role"`
+	}
+	rec := request("", a.session(), "/api/tenants")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("A's tenant list = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &tenants); err != nil {
+		t.Fatal(err)
+	}
+	if len(tenants) != 1 || tenants[0].ID == 0 || tenants[0].Name == "" ||
+		tenants[0].Kind != "personal" || tenants[0].Role != "owner" {
+		t.Fatalf("A's tenants = %+v, want one personal tenant with owner role", tenants)
+	}
+	tenantID := tenants[0].ID
+
+	e.idp.Subject = "another-user"
+	token := e.idp.AccessToken()
+	rec = request(token, nil, "/api/tenants")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("B's tenant list = %d: %s", rec.Code, rec.Body.String())
+	}
+	tenants = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &tenants); err != nil {
+		t.Fatal(err)
+	}
+	if len(tenants) != 1 || tenants[0].ID == tenantID {
+		t.Fatalf("B's tenants = %+v, want only B's own tenant", tenants)
+	}
+
+	rec = request(token, nil, fmt.Sprintf("/api/tenants/%d", tenantID))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("B reading A's tenant = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), tenants[0].Name) || strings.Contains(rec.Body.String(), "personal") {
+		t.Fatalf("A's tenant details leaked to B: %s", rec.Body.String())
+	}
+}
+
 func TestBearerWithOtherSchemeIsRefused(t *testing.T) {
 	e := newEnv(t)
 	code, _ := e.getMe(map[string]string{"Authorization": "Basic " + e.idp.AccessToken()}, nil)
