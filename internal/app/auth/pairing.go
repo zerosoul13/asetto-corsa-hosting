@@ -48,15 +48,89 @@ type claimedServer struct {
 
 const invalidCodeMessage = "invalid or expired code"
 
+// Errors LookupPair and ClaimPair return besides agents.ErrInvalidCode,
+// agents.ErrPairDelivery, store.ErrNotFound and tenant.ErrForbidden.
+var (
+	// ErrPairingOff means appd runs without a pairing channel.
+	ErrPairingOff = errors.New("pairing is not enabled")
+	// ErrPairRateLimited means the user used up their attempts for the minute.
+	ErrPairRateLimited = errors.New("too many pairing attempts")
+	// ErrInvalidServerName means the name is not 1 to 64 characters.
+	ErrInvalidServerName = errors.New("name must contain 1 to 64 characters")
+)
+
+// LookupPair reports what the server waiting behind code said about itself,
+// without spending the code. It is the one place the lookup is authorized and
+// rate limited, for the API and the portal alike: the user must be the tenant's
+// owner or a platform admin, and has a budget of attempts per minute.
+func (s *Service) LookupPair(ctx context.Context, user store.User, tenantID int64, code string) (agents.PendingPair, error) {
+	if err := s.guardPairing(ctx, user, tenantID); err != nil {
+		return agents.PendingPair{}, err
+	}
+	info, found := s.cfg.Pairing.LookupPair(code)
+	if !found {
+		return agents.PendingPair{}, agents.ErrInvalidCode
+	}
+	return info, nil
+}
+
+// ClaimPair binds the server waiting behind code to tenantID under name and
+// returns the new agent id, under the same authorization and rate limit as
+// LookupPair. name is trimmed and must be 1 to 64 characters.
+func (s *Service) ClaimPair(ctx context.Context, user store.User, tenantID int64, code, name string) (string, error) {
+	if err := s.guardPairing(ctx, user, tenantID); err != nil {
+		return "", err
+	}
+	name, valid := validServerName(name)
+	if !valid {
+		return "", ErrInvalidServerName
+	}
+	id, err := s.cfg.Pairing.ClaimPair(ctx, code, tenantID, name)
+	if err == nil {
+		s.log.Info("server paired", "agent", id, "tenant", tenantID)
+	}
+	return id, err
+}
+
+// guardPairing runs what both calls need, in order: pairing exists, the caller
+// is within their attempt budget, and the caller may act on the tenant.
+func (s *Service) guardPairing(ctx context.Context, user store.User, tenantID int64) error {
+	if s.cfg.Pairing == nil {
+		return ErrPairingOff
+	}
+	if !s.pairLimiter.allow("user:"+strconv.FormatInt(user.ID, 10), s.now()) {
+		return ErrPairRateLimited
+	}
+	return s.authorizeClaim(ctx, user, tenantID)
+}
+
+// authorizeClaim lets a platform admin act on any existing tenant and anyone
+// else only as the tenant's owner. A stranger gets store.ErrNotFound and a
+// member without the role tenant.ErrForbidden, like every other tenant route.
+func (s *Service) authorizeClaim(ctx context.Context, user store.User, tenantID int64) error {
+	if s.IsPlatformAdmin(ctx, user) {
+		exists, err := s.store.TenantExists(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return store.ErrNotFound
+		}
+		return nil
+	}
+	_, err := s.tenants.Authorize(ctx, user, tenantID, tenant.Owner)
+	return err
+}
+
 // handleLookupPair shows the confirm screen's facts for a code.
 func (s *Service) handleLookupPair(w http.ResponseWriter, r *http.Request) {
-	_, form, ok := s.pairingRequest(w, r, false)
+	tenantID, form, user, ok := s.pairingRequest(w, r)
 	if !ok {
 		return
 	}
-	info, found := s.cfg.Pairing.LookupPair(form.Code)
-	if !found {
-		writeError(w, http.StatusNotFound, invalidCodeMessage)
+	info, err := s.LookupPair(r.Context(), user, tenantID, form.Code)
+	if err != nil {
+		s.writePairError(w, r, tenantID, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, pendingServer{
@@ -67,70 +141,57 @@ func (s *Service) handleLookupPair(w http.ResponseWriter, r *http.Request) {
 // handleClaimPair binds a waiting server to the tenant: a tenant's owner may
 // claim into it, and a platform admin into any tenant.
 func (s *Service) handleClaimPair(w http.ResponseWriter, r *http.Request) {
-	tenantID, form, ok := s.pairingRequest(w, r, true)
+	tenantID, form, user, ok := s.pairingRequest(w, r)
 	if !ok {
 		return
 	}
+	id, err := s.ClaimPair(r.Context(), user, tenantID, form.Code, form.Name)
+	if err != nil {
+		s.writePairError(w, r, tenantID, err)
+		return
+	}
 	name, _ := validServerName(form.Name)
-	id, err := s.cfg.Pairing.ClaimPair(r.Context(), form.Code, tenantID, name)
+	writeJSON(w, http.StatusCreated, claimedServer{ID: id, Name: name})
+}
+
+// pairingRequest reads the tenant id and the JSON body, answering 404 and 400
+// itself; a bad body is refused only after the caller passes the guard. Authorization and the attempt budget are LookupPair's and
+// ClaimPair's, so the portal cannot get around them.
+func (s *Service) pairingRequest(w http.ResponseWriter, r *http.Request) (int64, claimForm, store.User, bool) {
+	var form claimForm
+	tenantID, ok := hostingTenantID(w, r)
+	if !ok {
+		return 0, form, store.User{}, false
+	}
+	user, _ := UserFrom(r.Context())
+	if err := decodeStrict(r, &form); err != nil {
+		// Refuse a stranger with 404 before admitting the body was bad, so a
+		// malformed request does not reveal that the tenant exists.
+		if gerr := s.guardPairing(r.Context(), user, tenantID); gerr != nil {
+			s.writePairError(w, r, tenantID, gerr)
+			return 0, form, store.User{}, false
+		}
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return 0, form, store.User{}, false
+	}
+	return tenantID, form, user, true
+}
+
+// writePairError answers what LookupPair or ClaimPair refused.
+func (s *Service) writePairError(w http.ResponseWriter, r *http.Request, tenantID int64, err error) {
 	switch {
+	case errors.Is(err, ErrPairingOff):
+		http.NotFound(w, r)
+	case errors.Is(err, ErrPairRateLimited):
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
+		writeError(w, http.StatusTooManyRequests, "too many attempts; wait a minute")
+	case errors.Is(err, ErrInvalidServerName):
+		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, agents.ErrInvalidCode):
 		writeError(w, http.StatusNotFound, invalidCodeMessage)
 	case errors.Is(err, agents.ErrPairDelivery):
 		writeError(w, http.StatusBadGateway, "the server did not receive its credential; ask it for a new code")
-	case err != nil:
-		s.log.Warn("claim pairing code", "tenant", tenantID, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
 	default:
-		s.log.Info("server paired", "agent", id, "tenant", tenantID)
-		writeJSON(w, http.StatusCreated, claimedServer{ID: id, Name: name})
-	}
-}
-
-// pairingRequest runs everything the two calls share, in order: the route
-// exists, the caller is within their attempt budget, the caller may act on the
-// tenant, and the body is well formed (with a valid name when naming is set).
-// It answers the failure itself.
-func (s *Service) pairingRequest(w http.ResponseWriter, r *http.Request, naming bool) (int64, claimForm, bool) {
-	var form claimForm
-	tenantID, ok := hostingTenantID(w, r)
-	if !ok {
-		return 0, form, false
-	}
-	user, _ := UserFrom(r.Context())
-	if s.cfg.Pairing == nil {
-		http.NotFound(w, r)
-		return 0, form, false
-	}
-	if !s.pairLimiter.allow("user:"+strconv.FormatInt(user.ID, 10), s.now()) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
-		writeError(w, http.StatusTooManyRequests, "too many attempts; wait a minute")
-		return 0, form, false
-	}
-	if !s.mayClaim(w, r, user, tenantID) {
-		return 0, form, false
-	}
-	if err := decodeStrict(r, &form); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return 0, form, false
-	}
-	if _, valid := validServerName(form.Name); naming && !valid {
-		writeError(w, http.StatusBadRequest, "name must contain 1 to 64 characters")
-		return 0, form, false
-	}
-	return tenantID, form, true
-}
-
-// mayClaim lets a platform admin act on any existing tenant and anyone else
-// only as the tenant's owner. A stranger gets 404 and a member without the
-// role 403, like every other tenant route; it answers the refusal itself.
-func (s *Service) mayClaim(w http.ResponseWriter, r *http.Request, user store.User, tenantID int64) bool {
-	if s.IsPlatformAdmin(r.Context(), user) {
-		return s.tenantExists(w, r, tenantID)
-	}
-	if _, err := s.tenants.Authorize(r.Context(), user, tenantID, tenant.Owner); err != nil {
 		s.writeTenantAuthorization(w, r, err)
-		return false
 	}
-	return true
 }

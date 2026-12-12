@@ -154,7 +154,7 @@ curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim \
 ```
 
 - The hostname is the server's own word and is only a hint; the source address and time are what `appd` saw. Pairing is trust on first use: whoever holds the code and claims it gets the server's connection, so confirm the source address before claiming. Behind a trusted proxy the source address is the one the proxy appended to `X-Forwarded-For`.
-- The portal screen for this is a later change ([issue #132](https://github.com/zerosoul13/asetto-corsa-hosting/issues/132)); `appd agent mint` and the enroll endpoint above keep working for automation.
+- In the portal, a tenant owner (or a platform admin) opens Servers, then *Add server*, types the code, checks the hostname, source address and dial time on the confirm screen, names the server and presses *Claim*. It uses the same checks and the same 20 attempts a minute per user as the API, and a wrong or expired code gives the same generic error. Members who are not owners do not see the button. `appd agent mint` and the enroll endpoint above keep working for automation.
 
 ### Sign-in: local accounts or OIDC
 

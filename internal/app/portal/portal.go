@@ -37,6 +37,11 @@ type Service interface {
 	IsPlatformAdmin(ctx context.Context, user store.User) bool
 	AnyPlatformAdmin(ctx context.Context) (bool, error)
 	DecideHostingRequest(ctx context.Context, user store.User, id int64, state string) (store.HostingRequest, error)
+	// LookupPair and ClaimPair are the pairing-code claim the API also uses.
+	// They authorize the caller, count the attempt and answer a bad code
+	// generically, so the portal adds none of that itself.
+	LookupPair(ctx context.Context, user store.User, tenantID int64, code string) (agents.PendingPair, error)
+	ClaimPair(ctx context.Context, user store.User, tenantID int64, code, name string) (string, error)
 }
 
 // Store is the persistence the portal needs; *store.Store implements it.
@@ -147,6 +152,9 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/servers", p.page("servers", tenant.Member))
 	mux.Handle("GET /portal/team", p.teamPage())
 	mux.Handle("GET /portal/settings", p.page("settings", tenant.Admin))
+	mux.Handle("GET /portal/servers/add", p.protected(p.addServerPage))
+	mux.Handle("POST /portal/servers/add", p.protected(p.lookupServer))
+	mux.Handle("POST /portal/servers/claim", p.protected(p.claimServer))
 	mux.Handle("GET /portal/servers/status", p.protected(p.serversStatus))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
 	mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
@@ -262,7 +270,7 @@ var (
 		"overview": parse("overview"), "servers": parse("servers"),
 		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
 		"requests": parse("requests"), "forbidden": parse("forbidden"),
-		"bootstrap": parse("bootstrap"),
+		"bootstrap": parse("bootstrap"), "add-server": parse("add_server"),
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))
