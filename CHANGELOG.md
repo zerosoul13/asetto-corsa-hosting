@@ -4,6 +4,7 @@
 
 ### Added
 
+- Extended the TLA+ lifecycle model with agent-channel commands, reconnects and stale heartbeats, checking that the server is never shown Running unless observed ready and that no command is applied twice; CI also checks that a seeded replay-after-reconnect bug is caught.
 - Added the initial platform proof-of-concept design, including:
   - Windows for the immediate proof of concept and Linux VMs as the scalable hosting target.
   - Go across the host agent and cloud control plane.
