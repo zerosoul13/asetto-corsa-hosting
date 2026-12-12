@@ -86,12 +86,24 @@ func asPlatformAdmin(events *fakeEvents) configure {
 // user a plain member of their tenant instead of its owner.
 func newEnv(t *testing.T, member bool, edits ...configure) *env {
 	t.Helper()
-	return newEnvWith(t, member, "", nil, edits...)
+	return newEnvFull(t, member, "", nil, nil, edits...)
 }
 
 // newEnvWith is newEnv with an explicit public URL for absolute links, such as
 // team invitations, and a logger so a test can read what the portal logs.
 func newEnvWith(t *testing.T, member bool, base string, log *slog.Logger, edits ...configure) *env {
+	t.Helper()
+	return newEnvFull(t, member, base, log, nil, edits...)
+}
+
+// newEnvServers is newEnv plus portal options, such as a fake agent channel.
+func newEnvServers(t *testing.T, member bool, opts ...portal.Option) *env {
+	t.Helper()
+	return newEnvFull(t, member, "", nil, opts)
+}
+
+// newEnvFull builds every variant above.
+func newEnvFull(t *testing.T, member bool, base string, log *slog.Logger, opts []portal.Option, edits ...configure) *env {
 	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
@@ -124,7 +136,7 @@ func newEnvWith(t *testing.T, member bool, base string, log *slog.Logger, edits 
 	}
 	mux := http.NewServeMux()
 	svc.Register(mux)
-	portal.NewWithPublicURL(svc, st, log, base).Register(mux)
+	portal.NewWithPublicURL(svc, st, log, base, opts...).Register(mux)
 	e := &env{t: t, idp: idp, db: db, handler: mux}
 	e.signIn()
 	return e
@@ -228,7 +240,7 @@ func TestRootRedirectsToThePortal(t *testing.T) {
 func TestEveryPortalResponseCarriesSecurityHeaders(t *testing.T) {
 	e := newEnv(t, true)
 	cases := map[string]*httptest.ResponseRecorder{}
-	for _, p := range append(pages, "/portal/fragments/hosting-access", "/portal/nope", "/portal/?tenant=999", "/portal/static/portal.css", "/portal/static/htmx.min.js") {
+	for _, p := range append(pages, "/portal/fragments/hosting-access", "/portal/servers/status", "/portal/nope", "/portal/?tenant=999", "/portal/static/portal.css", "/portal/static/htmx.min.js") {
 		cases[p] = e.getRec(p, nil)
 	}
 	cases["anonymous"] = e.serve(http.MethodGet, "/portal/", nil, "")
@@ -454,6 +466,17 @@ func TestCrossOriginWritesAreRefused(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin POST = %d, want 403", rec.Code)
 	}
+	// The servers page's command POST is cookie-authenticated too, so it gets
+	// the same Origin check rather than a second implementation of it.
+	servers := newServersEnv(t, false)
+	servers.addServer("srv-1", "vm-1", 1)
+	bad := servers.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, map[string]string{"Origin": "https://evil.example"})
+	if bad.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin command = %d, want 403", bad.Code)
+	}
+	if calls := servers.channel.calls(); len(calls) != 0 {
+		t.Fatalf("a cross-origin command reached the agent: %v", calls)
+	}
 }
 
 func TestTenantSelectionIsScopedToMemberships(t *testing.T) {
@@ -478,8 +501,11 @@ func TestUnknownPortalPathIs404(t *testing.T) {
 func TestPlaceholderPagesSayWhatIsMissing(t *testing.T) {
 	e := newEnv(t, false)
 	_, servers := e.get("/portal/servers", nil)
-	if !strings.Contains(servers, "Coming with issue #50") {
-		t.Errorf("Servers page is not honest about its state: %s", servers)
+	if !strings.Contains(servers, "No server yet. A platform admin enrolls one (issue #61).") {
+		t.Errorf("Servers page does not state its empty state: %s", servers)
+	}
+	if strings.Contains(servers, "Coming with issue #50") {
+		t.Error("the Servers page still shows the old placeholder")
 	}
 	_, team := e.get("/portal/team", nil)
 	if strings.Contains(team, "Coming with issue #40") || strings.Contains(team, "placeholder") {

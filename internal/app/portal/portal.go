@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
@@ -43,6 +44,21 @@ type Store interface {
 	CreateHostingRequest(ctx context.Context, tenantID, requestedBy int64, purpose, region string) (store.HostingRequest, error)
 	ListHostingRequestViews(ctx context.Context, state string) ([]store.HostingRequestView, error)
 	HostingRequestViewByID(ctx context.Context, id int64) (store.HostingRequestView, error)
+	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
+	AgentByID(ctx context.Context, id string) (store.Agent, error)
+}
+
+// ServerChannel is the live agent state the Servers page reads and the
+// commands it sends. It is deliberately narrow so a test can fake it;
+// *agents.Service implements it.
+type ServerChannel interface {
+	// View reports a server's last observed state, or agents.Unknown when it
+	// is not reporting.
+	View(id string) agents.View
+	// Connected reports whether the server holds a live channel right now.
+	Connected(id string) bool
+	// Send runs an action on the server's hostd and waits for its answer.
+	Send(ctx context.Context, id, action string) (agents.Result, error)
 }
 
 //go:embed templates static
@@ -58,25 +74,36 @@ type Portal struct {
 	service   Service
 	store     Store
 	tenants   *tenant.Service
+	servers   ServerChannel
 	log       *slog.Logger
 	static    http.Handler
 	publicURL string
 }
 
+// Option configures the optional parts of a Portal.
+type Option func(*Portal)
+
+// WithServers wires the live agent channel: the Servers page reads each
+// server's observed state and sends Start and Stop through it. Without it,
+// every server reads as Unknown and disconnected and commands are refused.
+func WithServers(ch ServerChannel) Option {
+	return func(p *Portal) { p.servers = ch }
+}
+
 // New returns a Portal that authenticates with service and reads st. Without a
 // known external address, absolute links such as team invitations are relative.
-func New(service Service, st Store, log *slog.Logger) *Portal {
-	return NewWithPublicURL(service, st, log, "")
+func New(service Service, st Store, log *slog.Logger, opts ...Option) *Portal {
+	return NewWithPublicURL(service, st, log, "", opts...)
 }
 
 // NewWithPublicURL returns a Portal whose absolute links are built from base,
 // appd's external address such as https://appd.example.
-func NewWithPublicURL(service Service, st Store, log *slog.Logger, base string) *Portal {
+func NewWithPublicURL(service Service, st Store, log *slog.Logger, base string, opts ...Option) *Portal {
 	sub, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(err) // the embedded tree is fixed at build time
 	}
-	return &Portal{
+	p := &Portal{
 		service:   service,
 		store:     st,
 		tenants:   tenant.New(st),
@@ -84,6 +111,10 @@ func NewWithPublicURL(service Service, st Store, log *slog.Logger, base string) 
 		static:    noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
 		publicURL: strings.TrimRight(base, "/"),
 	}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // noListing answers 404 for a directory instead of listing it.
@@ -107,6 +138,8 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/servers", p.page("servers", tenant.Member))
 	mux.Handle("GET /portal/team", p.teamPage())
 	mux.Handle("GET /portal/settings", p.page("settings", tenant.Admin))
+	mux.Handle("GET /portal/servers/status", p.protected(p.serversStatus))
+	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
 	mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/hosting-requests", p.protected(p.requestHosting))
@@ -217,6 +250,7 @@ var (
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))
+	serversFragment      = template.Must(template.New("servers.html").Funcs(funcs).ParseFS(assets, "templates/servers.html"))
 	// requestsTemplate renders the request table, or one row of it, alone.
 	requestsTemplate = template.Must(template.New("requests.html").Funcs(funcs).ParseFS(assets, "templates/requests.html"))
 )
