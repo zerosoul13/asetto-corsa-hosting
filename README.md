@@ -69,6 +69,21 @@ An interactive map of the codebase is published at <https://zerosoul13.github.io
 
 The published page is the export at [docs/floorplan/index.html](docs/floorplan/index.html), a single self-contained file that also opens in any browser. It is generated with the floorplan tooling; ask for a floorplan refresh after code changes to regenerate it.
 
+## Shipyard
+
+The project also has a shipyard: a retro arcade view of the same codebase drawn as a spaceship being built <https://zerosoul13.github.io/asetto-corsa-hosting/shipyard/>. Open [docs/shipyard/index.html](docs/shipyard/index.html) directly if you would rather not use the published copy.
+
+Each section of the ship is a real part of the codebase, taken from the same architecture map. Its colour says how critical the part is, worked out from how many other parts depend on it, how big it is, and how thin its tests are: red breaks the platform, then orange, yellow and green. Open GitHub issues are mapped to the parts they touch, so a damaged section loses chunks, smokes, and gets a technician welding on it until the work is closed. Clear the open issues and the ship launches.
+
+Rebuild it after issues change or after a floorplan refresh:
+
+```bash
+node tools/shipyard/build.mjs --snapshot   # only after a floorplan refresh: re-derive the parts list
+node tools/shipyard/build.mjs              # re-read the issues and rewrite the published page
+```
+
+`tools/shipyard/parts.json` is the checked-in parts list, so the page can be rebuilt from a fresh clone without the generated `floorplan/` folder.
+
 ## Project status details
 
 ### Admin screen over Tailscale

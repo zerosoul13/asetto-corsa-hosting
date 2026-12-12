@@ -1,0 +1,63 @@
+# Keeps the shipyard dashboard's issue snapshot fresh.
+#
+# The page is a static file with the issues baked in, so without this job it only moves when
+# somebody runs tools/shipyard/build.mjs by hand. This job re-runs it daily and opens a pull
+# request when the numbers moved.
+#
+# Why a pull request and not a direct push: the `main` ruleset requires a pull request, linear
+# history and the full quality gate set, and a bot push would fail it. Opening a PR also keeps the
+# snapshot reviewable, which matters because it embeds a date and a list of issue titles.
+name: shipyard
+
+on:
+  schedule:
+    - cron: '17 5 * * *' # daily, before the working day
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: shipyard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: refresh-snapshot
+    # Needs the GitHub API and a working `gh`, neither of which the private ac-ci runner has.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Refresh the snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/shipyard/build.mjs
+      - name: Open a pull request when it changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- docs/shipyard/index.html; then
+            echo "Nothing moved; the snapshot is current."
+            exit 0
+          fi
+          branch="shipyard/snapshot-$(date -u +%Y%m%d)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "$branch"
+          git add docs/shipyard/index.html
+          git commit -m 'chore(shipyard): refresh the issue snapshot'
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" \
+              --title 'chore(shipyard): refresh the issue snapshot' \
+              --body 'Automated refresh of the shipyard dashboard snapshot, from the scheduled job. It only rewrites the baked-in issue data inside docs/shipyard/index.html; the drawing code is untouched.'
+          fi
