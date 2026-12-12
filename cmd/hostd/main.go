@@ -217,14 +217,6 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		return fmt.Errorf("auto-start game server: %w", err)
 	}
 
-	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword}
-	opts.Invite = func() (string, bool) {
-		invite, ok := invites.Get()
-		return invite.URL, ok
-	}
-	if contentState != nil {
-		opts.Content = contentState.Snapshot
-	}
 	var applier *configapply.Applier
 	if cfg.serverCfg != "" {
 		applier = configapply.New(ctx, sup, configapply.Options{
@@ -234,11 +226,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 			StartWait: cfg.ReadyTimeout + 10*time.Second,
 			Log:       log,
 		})
-		opts.Setup = applier
 	}
-	if offered != nil {
-		opts.Downloads = offered.Snapshot
-	}
+	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)
@@ -279,6 +268,28 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		applier.Wait() // a restart in flight gives up when ctx ends; it must not start the server after the Stop below
 	}
 	return stopServer(shutdownCtx, log, sup)
+}
+
+// adminScreenOptions wires the admin screen to the parts of hostd this run
+// enabled. Each nil part leaves its screen section off.
+func adminScreenOptions(cfg *config, log *slog.Logger, invites *inviteHolder, contentState *contentHolder, applier *configapply.Applier, offered *downloads) web.Options {
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword}
+	opts.Invite = func() (string, bool) {
+		invite, ok := invites.Get()
+		return invite.URL, ok
+	}
+	if contentState != nil {
+		opts.Content = contentState.Snapshot
+	}
+	// Assign only a non-nil applier: a nil *Applier in the interface would not
+	// compare equal to nil, and the screen would offer match setup.
+	if applier != nil {
+		opts.Setup = applier
+	}
+	if offered != nil {
+		opts.Downloads = offered.Snapshot
+	}
+	return opts
 }
 
 func isTailnetListen(addr string) bool {
