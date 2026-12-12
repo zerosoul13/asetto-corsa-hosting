@@ -182,7 +182,10 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		return err
 	}
 
-	routes, err := authRoutes(cfg, db, log)
+	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
+	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
+
+	routes, err := authRoutes(cfg, db, agentSvc, log)
 	if err != nil {
 		return err
 	}
@@ -190,8 +193,6 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 	if err != nil {
 		return err
 	}
-	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
-	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
 	srv := &http.Server{
 		Handler:           newHandler(db, agentSvc.Handler(), routes...),
 		ReadHeaderTimeout: 5 * time.Second,
