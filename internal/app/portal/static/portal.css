@@ -205,3 +205,25 @@ h1 { font-size: 20px; letter-spacing: -.01em; }
 .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
 .btn-ghost { min-height: 28px; padding: 0 10px; color: var(--text-2); font-size: 13px; font-weight: 500; background: transparent; }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+
+/* Tables */
+
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table caption { text-align: left; color: var(--muted); padding-bottom: 8px; }
+.table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.table th { color: var(--text-2); font-weight: 600; white-space: nowrap; }
+.table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row-notice { color: var(--bad); font-size: 13px; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.filter {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 12px;
+  text-decoration: none;
+}
+.filter:hover { background: var(--surface-2); color: var(--text); }
+.filter[aria-current="true"] { border-color: var(--primary); color: var(--text); font-weight: 600; }
