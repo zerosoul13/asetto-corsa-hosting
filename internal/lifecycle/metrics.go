@@ -1,5 +1,7 @@
 package lifecycle
 
+import "maps"
+
 var metricBucketBounds = [...]float64{1, 2, 5, 10, 30, 60, 120}
 
 // StateTransition identifies one observed state change.
@@ -32,16 +34,19 @@ func updateMetrics(prev Metrics, snap *Snapshot, change Change) Metrics {
 		TimeToReady:  prev.TimeToReady,
 		StopDuration: prev.StopDuration,
 	}
-	for transition, count := range prev.Transitions {
-		next.Transitions[transition] = count
-	}
+	maps.Copy(next.Transitions, prev.Transitions)
 	next.Transitions[StateTransition{From: change.From, To: change.To}]++
 
-	duration := change.At.Sub(snap.Since).Seconds()
-	if snap.State == Starting && change.To == Running && snap.Gen == change.Gen {
-		next.TimeToReady = observe(next.TimeToReady, duration)
+	// Durations count only within one generation: a change from a later
+	// attempt says nothing about how long this one took.
+	if snap.Gen != change.Gen {
+		return next
 	}
-	if snap.State == Stopping && change.To == Stopped && snap.Gen == change.Gen {
+	duration := change.At.Sub(snap.Since).Seconds()
+	switch (StateTransition{From: snap.State, To: change.To}) {
+	case StateTransition{From: Starting, To: Running}:
+		next.TimeToReady = observe(next.TimeToReady, duration)
+	case StateTransition{From: Stopping, To: Stopped}:
 		next.StopDuration = observe(next.StopDuration, duration)
 	}
 	return next

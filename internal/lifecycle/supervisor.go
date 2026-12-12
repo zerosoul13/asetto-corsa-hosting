@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -80,7 +81,7 @@ func New(adapter Adapter, log *slog.Logger, now func() time.Time) *Supervisor {
 func (s *Supervisor) Status() Snapshot {
 	snap := *s.status.Load()
 	snap.History = slices.Clone(snap.History)
-	snap.Metrics.Transitions = cloneTransitions(snap.Metrics.Transitions)
+	snap.Metrics.Transitions = maps.Clone(snap.Metrics.Transitions)
 	return snap
 }
 
@@ -222,15 +223,4 @@ func (s *Supervisor) record(prev, next Machine, e Event, out Outcome) {
 		s.log.Info("lifecycle transition", attrs...)
 	}
 	s.status.Store(&snap)
-}
-
-func cloneTransitions(src map[StateTransition]uint64) map[StateTransition]uint64 {
-	if src == nil {
-		return nil
-	}
-	dst := make(map[StateTransition]uint64, len(src))
-	for transition, count := range src {
-		dst[transition] = count
-	}
-	return dst
 }
