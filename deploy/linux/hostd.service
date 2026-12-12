@@ -13,6 +13,12 @@
 # To reach it over Tailscale instead, create a password file (install -m 600 /dev/null
 # /etc/hostd-admin-password, then write 12+ characters into it, owned by acserver) and
 # change the ExecStart tail to: -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-admin-password
+#
+# StateDirectory=hostd gives hostd /var/lib/hostd (owned by acserver, mode 0700) and
+# sets $STATE_DIRECTORY to it. Pairing by code (hostd -agent URL, no credential file)
+# saves its agent-credential there. ProtectSystem=strict keeps the rest of the disk
+# read-only; systemd makes a StateDirectory writable on its own, so ReadWritePaths is
+# unchanged and hostd runs as the same User.
 [Unit]
 Description=hostd - Assetto Corsa server lifecycle
 Wants=network-online.target
@@ -28,6 +34,8 @@ KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure
 RestartSec=5
+StateDirectory=hostd
+StateDirectoryMode=0700
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/opt/assettoserver

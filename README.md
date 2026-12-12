@@ -37,6 +37,64 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | Sign-in | Either built-in username and password accounts, for a small install that needs no separate provider, or OpenID Connect sign-in tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in both ways; `hostd -client login` from a terminal needs OIDC. |
 | Backups | Online backup and safe restore of the `appd` database. |
 
+## Get started
+
+Four steps take you from nothing to a signed-in portal with a connected game server. You need a Linux host for `appd` and a Linux server for `hostd` (they can be the same machine), and a binary of each from a [release](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
+
+### 1. Run appd
+
+`appd` is the platform server. The smallest setup signs people in with built-in accounts and needs no other service:
+
+```sh
+appd -local-accounts -public-url https://appd.example.com \
+  -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem
+```
+
+- **HTTPS is required.** Browser sign-in uses `__Host-`/`Secure` cookies, so give `appd` one of: its own certificate (above), or a TLS proxy such as Caddy or nginx with `-trusted-proxy 127.0.0.1/32`.
+- **Tailnet only?** `tailscale cert` issues a real certificate for the machine's `.ts.net` name. See [Give appd HTTPS](deploy/linux/README.md#2-give-appd-https).
+- **Run it as a service** with `deploy/linux/install-appd.sh`: [Deploy appd](deploy/linux/README.md#deploy-appd).
+
+### 2. Redeem the bootstrap token
+
+With no platform admin yet, `appd` prints a one-time token at startup:
+
+```
+Bootstrap token (shown once, valid for 24h0m0s): <token>
+Redeem it at: https://appd.example.com/portal/bootstrap
+```
+
+Open that address, paste the token, choose a username and a password of 12 or more characters. You are now the first platform admin and signed in. The page then answers 404. Details: [Platform admins](#platform-admins).
+
+### 3. Add users
+
+On the `appd` host:
+
+```sh
+appd user add -db /var/lib/appd/appd.db -username alice   # prints a password once
+```
+
+Hand the password over; `appd user reset-password` issues a new one. Anyone you add gets a personal workspace and can create or join a team. More in [Local accounts](#local-accounts).
+
+### 4. Connect a game server
+
+On the Linux server that runs the game, install `hostd` and point it at `appd`, with no credential to copy:
+
+```sh
+sudo deploy/linux/install.sh --cfg my-server-cfg --agent-url https://appd.example.com
+journalctl -u hostd -f    # shows: Pair this server: enter code ABCD-EFGH in the portal
+```
+
+In the portal, an owner opens **Servers**, then **Add server**, types the code, checks the hostname and source address, names the server and presses **Claim**. The server appears on the Servers page, where owners start and stop it. The code lasts 10 minutes and works once. Details: [Pair a server with a code](#pair-a-server-with-a-code).
+
+- On a tailnet, `--agent-url` can be `http://<machine>.<tailnet>.ts.net:8090` when `appd` listens on its tailnet address (`-listen <tailnet-ip>:8090`; the default is loopback only). Plain `http://` is accepted only for loopback and tailnet hosts, and covers servers only: browsers still need HTTPS.
+- Without the installer, run `hostd -agent <url>` yourself; it saves the credential in `$STATE_DIRECTORY` (`/var/lib/hostd` under the shipped unit).
+
+### Advanced
+
+- **OpenID Connect** instead of built-in accounts, and `hostd -client login`: [Sign-in with OIDC](#sign-in-with-oidc).
+- **A credential instead of a code**, for automation: [Agent channel](#agent-channel) (`appd agent mint`) and [Enroll a server for a tenant](#enroll-a-server-for-a-tenant) (the enroll endpoint, with `install.sh --agent-credential-file`).
+- **Which transports `appd` accepts** for the agent channel (TLS, trusted proxy, tailnet): [Agent channel](#agent-channel).
+
 ## What's next
 
 Progress is tracked in GitHub milestones. Each milestone ends in something a person can use.
@@ -90,6 +148,8 @@ hostd ... -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-ad
 
 ### Agent channel
 
+This is the reference for the channel and for credential-based enrollment. To connect a server the short way, see [Get started](#get-started).
+
 `hostd` never listens for `appd`; it dials out. A platform admin mints one credential per VM, `hostd` presents it, and `appd` takes the VM's identity from the credential, never from anything `hostd` sends.
 
 ```sh
@@ -126,7 +186,7 @@ curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
 - `POST /api/admin/tenants/{id}/servers` takes a JSON body of exactly `name` (1 to 64 characters after trimming; unknown fields are rejected) and mints a credential bound to tenant `{id}`. The tenant must exist (404 otherwise). The response is the only time the credential is shown; `appd` stores just its SHA-256, returns `Cache-Control: no-store`, and never logs the secret. Deploy it to the server, e.g. `printf '%s\n' '<credential>' | sudo tee /etc/hostd-agent-credential && sudo chmod 600 /etc/hostd-agent-credential`.
 - `DELETE /api/admin/servers/{agentID}` revokes a credential (204; 404 for an unknown id). The agents service drops a revoked server's channel at once. Both admin endpoints are platform-admins only; a signed-in non-admin gets 403.
 - Tenant members read their own servers with `GET /api/tenants/{id}/servers`; anyone who is not a member gets 404. Each entry has `id`, `name`, `connected`, `state` (`Unknown` when the server is not reporting), `last_seen` when known, and staged enrollment `checks`: `connected` (pass when a channel is open), `ready` (pass when `Running`, otherwise `retry` with the reason), and `reachable` (reported as `retry`, "not reported over the channel yet", until hostd reports it). A revoked server leaves the list.
-- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL must be `https://` (plain `http://` only for `127.` or `localhost`; `install.sh` does not yet accept tailnet hosts, so add `-agent http://<tailnet-host>:<port>` to `hostd` by hand for that case). Re-running without the flags leaves an existing drop-in alone.
+- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL follows the same rule as `hostd -agent`: `https://`, or plain `http://` only for a loopback host, a tailnet IP or a `.ts.net` name. `--agent-url` alone pairs by code instead (see below). Re-running without the flags leaves an existing drop-in alone.
 
 #### Pair a server with a code
 
