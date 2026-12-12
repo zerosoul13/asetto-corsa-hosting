@@ -1,0 +1,55 @@
+{{define "content"}}
+<h1 id="page-title">Requests</h1>
+<section class="card" aria-labelledby="requests-title">
+  <div class="card-head">
+    <h2 id="requests-title" class="card-title">Hosting requests</h2>
+    <div class="filters" role="group" aria-label="Filter by state">
+      {{range .Requests.Filters}}<a class="filter" href="/portal/admin/requests?state={{.Value}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>
+      {{end}}
+    </div>
+  </div>
+  {{if .Requests.Notice}}<p class="notice notice-bad" role="alert">{{.Requests.Notice}}</p>{{end}}
+  {{template "requests-table" .Requests}}
+</section>
+{{end}}
+
+{{define "requests-table"}}
+<table class="table" id="requests-table">
+  <caption>Hosting requests: {{.Label}}</caption>
+  <thead>
+    <tr>
+      <th scope="col">Workspace</th>
+      <th scope="col">Requested by</th>
+      <th scope="col">Purpose</th>
+      <th scope="col">Region</th>
+      <th scope="col">State</th>
+      <th scope="col">Created</th>
+      <th scope="col"><span class="sr-only">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Requests}}{{template "request-row" .}}{{end}}
+    {{if not .Requests}}<tr><td colspan="7" class="placeholder">No {{.Label}} requests.</td></tr>{{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{define "request-row"}}<tr id="request-{{id .ID}}">
+  <td>{{.TenantName}}</td>
+  <td>{{.RequestedByName}}</td>
+  <td>{{.Purpose}}</td>
+  <td>{{.Region}}</td>
+  <td><span class="state state-{{.Tone}}"><span class="state-label">{{.StateLabel}}</span></span></td>
+  <td><time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Format "2006-01-02 15:04 MST"}}</time></td>
+  <td class="actions">
+    {{if .Notice}}<span class="row-notice" role="alert">{{.Notice}}</span>{{end}}
+    {{if eq .State "pending"}}
+    <form class="inline" method="post" action="/portal/admin/requests/{{id .ID}}/approve" hx-post="/portal/admin/requests/{{id .ID}}/approve" hx-target="#request-{{id .ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button class="btn btn-primary" type="submit" aria-label="Approve request from {{.TenantName}}">Approve</button>
+    </form>
+    <form class="inline" method="post" action="/portal/admin/requests/{{id .ID}}/deny" hx-post="/portal/admin/requests/{{id .ID}}/deny" hx-target="#request-{{id .ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button class="btn btn-ghost" type="submit" aria-label="Deny request from {{.TenantName}}">Deny</button>
+    </form>
+    {{end}}
+  </td>
+</tr>{{end}}

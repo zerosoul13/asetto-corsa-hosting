@@ -56,9 +56,35 @@ type env struct {
 	cookie  *http.Cookie
 }
 
+// fakeEvents records the approval events the portal's decision path emits.
+type fakeEvents struct {
+	requests []store.HostingRequest
+	err      error
+}
+
+func (f *fakeEvents) HostingApproved(_ context.Context, request store.HostingRequest) error {
+	f.requests = append(f.requests, request)
+	return f.err
+}
+
+// configure edits the auth config before the service is built, so a test can
+// make the signed-in user a platform admin or attach a fake consumer.
+type configure func(*auth.Config, *authtest.Provider)
+
+// asPlatformAdmin makes the signed-in identity a platform admin and attaches
+// events as the approval consumer.
+func asPlatformAdmin(events *fakeEvents) configure {
+	return func(c *auth.Config, p *authtest.Provider) {
+		c.PlatformAdmins = map[string]struct{}{p.Issuer + "|" + p.Subject: {}}
+		if events != nil {
+			c.Events = events
+		}
+	}
+}
+
 // newEnv serves the portal behind real sign-in. member makes the signed-in
 // user a plain member of their tenant instead of its owner.
-func newEnv(t *testing.T, member bool) *env {
+func newEnv(t *testing.T, member bool, edits ...configure) *env {
 	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
@@ -72,10 +98,14 @@ func newEnv(t *testing.T, member bool) *env {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	svc, err := auth.New(auth.Config{
+	cfg := auth.Config{
 		Issuer: idp.Issuer, ClientID: authtest.WebClientID, ClientSecret: idp.ClientSecret,
 		Audience: authtest.AccessAudience, PublicURL: publicURL,
-	}, db, log)
+	}
+	for _, edit := range edits {
+		edit(&cfg, idp)
+	}
+	svc, err := auth.New(cfg, db, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,5 +541,250 @@ func TestTenantLinksCarryTheTenant(t *testing.T) {
 		if !strings.Contains(body, `href="`+p+`?tenant=`+strconv.Itoa(1)+`"`) {
 			t.Errorf("navigation lacks a link to %s for tenant 1", p)
 		}
+	}
+}
+
+// requestHosting posts the overview form and returns the id of the pending
+// request it created.
+func (e *env) requestHosting(purpose string) int64 {
+	e.t.Helper()
+	rec := e.post("/portal/hosting-requests", url.Values{"purpose": {purpose}, "region": {"us-east"}}, nil)
+	if rec.Code != http.StatusSeeOther {
+		e.t.Fatalf("request hosting = %d %q", rec.Code, rec.Body.String())
+	}
+	requests, err := e.db.ListTenantHostingRequests(e.t.Context(), 1)
+	if err != nil || len(requests) == 0 || requests[0].State != store.StatePending {
+		e.t.Fatalf("tenant requests = %+v, %v", requests, err)
+	}
+	return requests[0].ID
+}
+
+func (e *env) decide(id int64, action string, hdr map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.post("/portal/admin/requests/"+strconv.FormatInt(id, 10)+"/"+action, url.Values{}, hdr)
+}
+
+func TestPlatformAdminSeesRequestsNavAndPage(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	code, overview := e.get("/portal/", nil)
+	if code != http.StatusOK || !strings.Contains(overview, `href="/portal/admin/requests"`) {
+		t.Fatalf("admin overview = %d, no Requests link: %q", code, overview)
+	}
+
+	e.requestHosting("Friday club racing")
+	rec := e.getRec("/portal/admin/requests", nil)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin requests = %d %q", rec.Code, body)
+	}
+	for _, want := range []string{
+		"<title>Requests", `aria-current="page">Requests</a>`,
+		"Hosting requests", "Friday club racing", "Personal", "Test Driver", "us-east",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("requests page lacks %q", want)
+		}
+	}
+}
+
+func TestNonAdminHasNoRequestsNavAndIsRefused(t *testing.T) {
+	for name, member := range map[string]bool{"member": true, "owner": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, member)
+			_, body := e.get("/portal/", nil)
+			if strings.Contains(body, "/portal/admin/requests") {
+				t.Errorf("non-admin overview links to Requests")
+			}
+			rec := e.getRec("/portal/admin/requests", nil)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Forbidden") {
+				t.Fatalf("non-admin page = %d, want the 403 page", rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), `<html lang="en"`) {
+				t.Errorf("403 is not the portal page: %q", rec.Body.String())
+			}
+		})
+	}
+
+	e := newEnv(t, false)
+	id := e.requestHosting("A club server")
+	for _, action := range []string{"approve", "deny"} {
+		if rec := e.decide(id, action, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("non-admin %s = %d, want 403", action, rec.Code)
+		}
+		if rec := e.decide(id, action, map[string]string{"HX-Request": "true"}); rec.Code != http.StatusForbidden {
+			t.Errorf("non-admin htmx %s = %d, want 403", action, rec.Code)
+		}
+	}
+	requests, err := e.db.ListTenantHostingRequests(t.Context(), 1)
+	if err != nil || len(requests) != 1 || requests[0].State != store.StatePending {
+		t.Fatalf("a refused non-admin changed the request: %+v, %v", requests, err)
+	}
+}
+
+func TestApproveEmitsOneEventAndShowsApproved(t *testing.T) {
+	events := &fakeEvents{}
+	e := newEnv(t, false, asPlatformAdmin(events))
+	id := e.requestHosting("Friday club racing")
+
+	rec := e.decide(id, "approve", map[string]string{"HX-Request": "true"})
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "<html") {
+		t.Fatalf("htmx approve = %d %q", rec.Code, body)
+	}
+	if !strings.Contains(body, "state-label\">Approved") || !strings.Contains(body, `id="request-`+strconv.FormatInt(id, 10)+`"`) {
+		t.Fatalf("row does not show the approval: %q", body)
+	}
+	if len(events.requests) != 1 || events.requests[0].ID != id || events.requests[0].State != store.StateApproved {
+		t.Fatalf("approval events = %+v, want exactly one for request %d", events.requests, id)
+	}
+
+	// A second decision is refused, names the state, and emits nothing more.
+	again := e.decide(id, "deny", map[string]string{"HX-Request": "true"})
+	if again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "Already decided: approved") {
+		t.Fatalf("second decision row = %d %q", again.Code, again.Body.String())
+	}
+	plain := e.decide(id, "approve", nil)
+	if plain.Code != http.StatusConflict || !strings.Contains(plain.Body.String(), "Already decided: approved") {
+		t.Fatalf("second decision page = %d %q", plain.Code, plain.Body.String())
+	}
+	if !strings.Contains(plain.Body.String(), `<html lang="en"`) {
+		t.Errorf("the 409 is not the portal page")
+	}
+	if len(events.requests) != 1 {
+		t.Fatalf("events after repeated decisions = %d, want 1", len(events.requests))
+	}
+
+	code, overview := e.get("/portal/", nil)
+	if code != http.StatusOK || !strings.Contains(overview, "Approved") || !strings.Contains(overview, "Decided") {
+		t.Fatalf("overview after approval = %d: %q", code, overview)
+	}
+}
+
+func TestDenyEmitsNoEvent(t *testing.T) {
+	events := &fakeEvents{}
+	e := newEnv(t, false, asPlatformAdmin(events))
+	id := e.requestHosting("A club server")
+
+	rec := e.decide(id, "deny", map[string]string{"HX-Request": "true"})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "state-label\">Denied") {
+		t.Fatalf("deny = %d %q", rec.Code, rec.Body.String())
+	}
+	if len(events.requests) != 0 {
+		t.Fatalf("deny emitted %+v", events.requests)
+	}
+	code, body := e.get("/portal/?tenant=1", nil)
+	if code != http.StatusOK || !strings.Contains(body, "Denied") || !strings.Contains(body, "You can submit a new one") {
+		t.Fatalf("overview after denial = %d: %q", code, body)
+	}
+	if !strings.Contains(body, `name="purpose"`) {
+		t.Error("a denied tenant is not offered the form again")
+	}
+}
+
+func TestRequestsFilterShowsOneState(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	id := e.requestHosting("Friday club racing")
+	if rec := e.decide(id, "approve", nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/portal/admin/requests" {
+		t.Fatalf("page approve = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	code, approved := e.get("/portal/admin/requests?state=approved", nil)
+	if code != http.StatusOK || !strings.Contains(approved, "Friday club racing") || !strings.Contains(approved, "Hosting requests: Approved") {
+		t.Fatalf("approved filter = %d: %q", code, approved)
+	}
+	if !strings.Contains(approved, `href="/portal/admin/requests?state=approved" aria-current="true"`) {
+		t.Errorf("the approved filter is not marked current")
+	}
+	code, pending := e.get("/portal/admin/requests", nil)
+	if code != http.StatusOK || strings.Contains(pending, "Friday club racing") || !strings.Contains(pending, "No Pending requests") {
+		t.Fatalf("default pending list = %d: %q", code, pending)
+	}
+	if code, body := e.get("/portal/admin/requests?state=denied", nil); code != http.StatusOK || !strings.Contains(body, "No Denied requests") {
+		t.Errorf("denied filter = %d: %q", code, body)
+	}
+	if code, _ := e.get("/portal/admin/requests?state=bogus", nil); code != http.StatusNotFound {
+		t.Errorf("bogus state = %d, want 404", code)
+	}
+}
+
+func TestRequestDecisionOnUnknownOrInvalidTargets(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	for _, target := range []string{
+		"/portal/admin/requests/99999/approve",
+		"/portal/admin/requests/0/deny",
+		"/portal/admin/requests/abc/approve",
+		"/portal/admin/requests/1/publish",
+	} {
+		rec := e.post(target, url.Values{}, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("POST %s = %d, want 404", target, rec.Code)
+		}
+	}
+}
+
+func TestRequestsFragmentsCarrySecurityHeadersAndAreAccessible(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	id := e.requestHosting("Friday club racing")
+
+	page := e.getRec("/portal/admin/requests", nil)
+	row := e.decide(id, "approve", map[string]string{"HX-Request": "true"})
+	for name, rec := range map[string]*httptest.ResponseRecorder{"page": page, "row": row} {
+		h := rec.Header()
+		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+			t.Errorf("%s: CSP %q lacks script-src 'self'", name, csp)
+		}
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: headers = %v", name, h)
+		}
+		if regexp.MustCompile(`(?i)\son[a-z]+\s*=`).MatchString(rec.Body.String()) || strings.Contains(rec.Body.String(), " style=") {
+			t.Errorf("%s: inline handler or style", name)
+		}
+		for _, m := range regexp.MustCompile(`<script\b([^>]*)>([^<]*)</script>`).FindAllStringSubmatch(rec.Body.String(), -1) {
+			if !strings.Contains(m[1], `src="/portal/static/`) || strings.TrimSpace(m[2]) != "" {
+				t.Errorf("%s: script that is not an embedded file: %s", name, m[0])
+			}
+		}
+	}
+
+	body := page.Body.String()
+	if !strings.Contains(body, "<caption>Hosting requests: Pending</caption>") {
+		t.Errorf("the table has no caption: %q", body)
+	}
+	if n := strings.Count(body, `<th scope="col">`); n != 7 {
+		t.Errorf("%d scoped column headers, want 7", n)
+	}
+	for _, want := range []string{
+		`aria-label="Approve request from Personal"`,
+		`aria-label="Deny request from Personal"`,
+		`action="/portal/admin/requests/` + strconv.FormatInt(id, 10) + `/approve"`,
+		`method="post"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("requests page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `hx-get`) {
+		t.Error("decision controls must not be htmx GETs")
+	}
+}
+
+func TestCrossOriginDecisionIsRefused(t *testing.T) {
+	events := &fakeEvents{}
+	e := newEnv(t, false, asPlatformAdmin(events))
+	id := e.requestHosting("A club server")
+	rec := e.decide(id, "approve", map[string]string{"Origin": "https://evil.example"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin approve = %d, want 403", rec.Code)
+	}
+	if len(events.requests) != 0 {
+		t.Fatalf("a cross-origin write emitted %+v", events.requests)
+	}
+}
+
+func TestAnonymousRequestsPageSendsToLogin(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	rec := e.serve(http.MethodGet, "/portal/admin/requests", nil, "")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("anonymous = %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
