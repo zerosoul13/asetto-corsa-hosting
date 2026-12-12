@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -205,5 +208,115 @@ func TestApplyWithoutApplierReturnsClearError(t *testing.T) {
 	})
 	if got.OK || !strings.Contains(got.Error, "-server-cfg") {
 		t.Fatalf("apply result = %+v; want a clear missing -server-cfg error", got)
+	}
+}
+
+// plainDialRig serves a listener that counts accepted connections and lets a
+// test decide what a name resolves to.
+func plainDialRig(t *testing.T, resolved map[string][]netip.Addr) (c *Client, port string, accepted *atomic.Int32) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	accepted = new(atomic.Int32)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	_, port, _ = net.SplitHostPort(ln.Addr().String())
+	c = &Client{resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+		if a, ok := resolved[host]; ok {
+			return a, nil
+		}
+		return nil, errors.New("no such host")
+	}}
+	return c, port, accepted
+}
+
+func TestPlainHTTPDialRefusesNonTailnetAddresses(t *testing.T) {
+	lo := netip.MustParseAddr("127.0.0.1")
+	for name, tc := range map[string]struct {
+		host  string
+		addrs []netip.Addr
+	}{
+		"ts.net name resolving to a public address":   {"box.tail1.ts.net", []netip.Addr{netip.MustParseAddr("203.0.113.9")}},
+		"ts.net name resolving to a LAN address":      {"box.tail1.ts.net", []netip.Addr{netip.MustParseAddr("192.168.1.5")}},
+		"one tailnet and one public answer":           {"box.tail1.ts.net", []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("203.0.113.9")}},
+		"edge just below the tailnet range":           {"box.tail1.ts.net", []netip.Addr{netip.MustParseAddr("100.63.255.255")}},
+		"no addresses":                                {"box.tail1.ts.net", nil},
+		"literal public address":                      {"203.0.113.9", nil},
+		"loopback mixed with a public answer refused": {"box.tail1.ts.net", []netip.Addr{lo, netip.MustParseAddr("203.0.113.9")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, port, accepted := plainDialRig(t, map[string][]netip.Addr{tc.host: tc.addrs})
+			conn, err := c.dialPlain(t.Context(), "tcp", net.JoinHostPort(tc.host, port))
+			if err == nil {
+				_ = conn.Close()
+				t.Fatal("dial succeeded, want refusal")
+			}
+			time.Sleep(20 * time.Millisecond)
+			if n := accepted.Load(); n != 0 {
+				t.Fatalf("%d connection(s) reached the listener, want none", n)
+			}
+		})
+	}
+}
+
+func TestPlainHTTPDialAllowsLoopbackAndTailnet(t *testing.T) {
+	c, port, accepted := plainDialRig(t, map[string][]netip.Addr{
+		"box.tail1.ts.net": {netip.MustParseAddr("127.0.0.1")}, // stands in for a tailnet answer we cannot dial in a test
+		"localhost":        {netip.MustParseAddr("::1"), netip.MustParseAddr("127.0.0.1")},
+	})
+	for _, host := range []string{"127.0.0.1", "box.tail1.ts.net", "localhost"} {
+		conn, err := c.dialPlain(t.Context(), "tcp", net.JoinHostPort(host, port))
+		if err != nil {
+			t.Fatalf("%s: %v", host, err)
+		}
+		_ = conn.Close()
+	}
+	eventually := time.After(2 * time.Second)
+	for accepted.Load() < 3 {
+		select {
+		case <-eventually:
+			t.Fatalf("listener saw %d connections, want 3", accepted.Load())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	for _, ip := range []string{"100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "::ffff:100.64.0.1", "::1"} {
+		if !plainAllowed(netip.MustParseAddr(ip)) {
+			t.Errorf("plainAllowed(%s) = false, want true", ip)
+		}
+	}
+	for _, ip := range []string{"100.128.0.0", "10.0.0.1", "203.0.113.9"} {
+		if plainAllowed(netip.MustParseAddr(ip)) {
+			t.Errorf("plainAllowed(%s) = true, want false", ip)
+		}
+	}
+}
+
+func TestDefaultTransportGuardsOnlyPlainHTTP(t *testing.T) {
+	for url, guarded := range map[string]bool{"http://box.tail1.ts.net": true, "https://appd.example.com": false} {
+		c := &Client{URL: url}
+		c.setDefaults()
+		tr := c.HTTPClient.Transport.(*http.Transport)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+		t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+		if guarded {
+			if p, _ := tr.Proxy(req); p != nil {
+				t.Errorf("%s: proxy %v used for plain http; the guard would check the proxy, not the target", url, p)
+			}
+		}
+		if got := c.guardPlain; got != guarded {
+			t.Errorf("%s: guardPlain = %v, want %v", url, got, guarded)
+		}
 	}
 }
