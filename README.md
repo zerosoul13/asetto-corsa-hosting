@@ -164,6 +164,26 @@ With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Serve
 - Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
 - Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, and everything reachable by keyboard.
 
+### Teams
+
+A team is a tenant of kind `team`; creating one makes the caller its only owner. Roles are ordered owner, admin, member, and are always read from the database for the signed-in user: no request body can grant a role or name another actor. A non-member asking about a team gets 404, never a hint that it exists; a member without the role gets 403.
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /api/teams` `{name}` | any signed-in user | Creates a team (1 to 64 characters after trimming); the caller becomes owner. |
+| `PATCH /api/teams/{id}` `{name}` | owner or admin | Renames the team. |
+| `DELETE /api/teams/{id}` | owner only | Deletes the team, its memberships and its pending invites. |
+| `GET /api/teams/{id}/members` | any member | Lists user id, name and stored role. |
+| `POST /api/teams/{id}/invites` | owner or admin | Returns a one-time invite token and its expiry. |
+| `POST /api/invites/accept` `{token}` | any signed-in user | Joins the team as a member. |
+| `PATCH /api/teams/{id}/members/{userID}` `{role}` | owner only | Sets a member's role to `admin` or `member`. |
+| `DELETE /api/teams/{id}/members/{userID}` | owner or admin | Removes a member; anyone may remove themselves except the owner. |
+| `POST /api/teams/{id}/transfer` `{user_id}` | owner only | Hands ownership to an existing member; the old owner becomes admin. |
+
+- An invite token is 32 random bytes, base64url encoded, valid for 7 days, and usable once. appd stores only its SHA-256 hash; the token appears in the response once and is never logged. An expired, used or unknown token all answer 404, and joining a team you already belong to answers 409 without spending the invite.
+- Exactly one owner per team. The owner cannot leave without transferring ownership first (409), and nobody can demote or remove the owner by another route.
+- Personal tenants are not teams: this API can never delete or rename one, and never issues an invite into one.
+
 ### Design documents
 
 Relevant design documents:
