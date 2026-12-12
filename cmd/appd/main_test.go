@@ -133,7 +133,7 @@ func getHealth(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
 }
 
 func TestHealthzReportsOKWhenDatabaseAnswers(t *testing.T) {
-	rec := getHealth(t, newHandler(openMigrated(t)))
+	rec := getHealth(t, newHandler(openMigrated(t), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -145,7 +145,7 @@ func TestHealthzReportsUnavailableWhenDatabaseIsClosed(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	rec := getHealth(t, newHandler(s))
+	rec := getHealth(t, newHandler(s, nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}
@@ -168,7 +168,7 @@ func assertStatusBody(t *testing.T, rec *httptest.ResponseRecorder, want string)
 
 func TestHealthzRejectsOtherMethods(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newHandler(openMigrated(t)).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/healthz", nil))
+	newHandler(openMigrated(t), nil).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/healthz", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want 405", rec.Code)
 	}

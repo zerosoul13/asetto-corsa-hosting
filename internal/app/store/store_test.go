@@ -37,8 +37,8 @@ func TestMigrateAppliesOnceAndIsIdempotentAcrossReopen(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if got := count(t, s, `SELECT COUNT(*) FROM schema_migrations`); got != 1 {
-		t.Fatalf("recorded migrations = %d, want 1", got)
+	if got := count(t, s, `SELECT COUNT(*) FROM schema_migrations`); got != 2 {
+		t.Fatalf("recorded migrations = %d, want 2", got)
 	}
 	if got := count(t, s, `SELECT COUNT(*) FROM app_meta WHERE key = 'schema_created_at'`); got != 1 {
 		t.Fatalf("schema_created_at rows = %d, want 1", got)
@@ -59,8 +59,8 @@ func TestMigrateAppliesOnceAndIsIdempotentAcrossReopen(t *testing.T) {
 	if err := again.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate after reopen: %v", err)
 	}
-	if got := count(t, again, `SELECT COUNT(*) FROM schema_migrations`); got != 1 {
-		t.Fatalf("recorded migrations after reopen = %d, want 1", got)
+	if got := count(t, again, `SELECT COUNT(*) FROM schema_migrations`); got != 2 {
+		t.Fatalf("recorded migrations after reopen = %d, want 2", got)
 	}
 	var kept string
 	if err := again.db.QueryRowContext(ctx, `SELECT value FROM app_meta WHERE key = 'schema_created_at'`).Scan(&kept); err != nil {

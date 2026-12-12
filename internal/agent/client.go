@@ -1,0 +1,296 @@
+package agent
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+)
+
+// Controller is what the agent drives: the lifecycle supervisor, so a command
+// from appd is serialized with local ones.
+type Controller interface {
+	Start(ctx context.Context) (lifecycle.Outcome, error)
+	Stop(ctx context.Context) (lifecycle.Outcome, error)
+	Status() lifecycle.Snapshot
+}
+
+const (
+	defaultHeartbeat  = 15 * time.Second
+	defaultStatusPoll = time.Second
+	defaultMinBackoff = time.Second
+	defaultMaxBackoff = time.Minute
+	commandTimeout    = 30 * time.Second
+	writeTimeout      = 10 * time.Second
+	commandQueue      = 8
+	// silenceFactor heartbeats without any frame from appd mean the
+	// connection is dead, even if the socket has not noticed.
+	silenceFactor = 3
+)
+
+// Client is hostd's side of the channel: it dials appd, reports status and
+// heartbeats, runs commands, and redials with backoff when the connection
+// drops. Only URL, Credential and Controller are required.
+type Client struct {
+	URL        string // appd base URL; https, or http only for a loopback host
+	Credential string // this VM's credential; never logged
+	Controller Controller
+	Log        *slog.Logger
+	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
+
+	Heartbeat  time.Duration
+	StatusPoll time.Duration
+	MinBackoff time.Duration
+	MaxBackoff time.Duration
+	// StableAfter is how long a connection must last before backoff starts
+	// over. A server that accepts and then drops keeps backing off, which is
+	// what stops two hostds sharing one credential from evicting each other
+	// at the fastest retry rate. Default: twice MaxBackoff.
+	StableAfter time.Duration
+
+	rnd func(n int64) int64 // test hook; default math/rand/v2
+}
+
+// ValidateURL accepts https URLs, and http only for a loopback host, so a
+// credential never crosses a network in clear text.
+func ValidateURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("agent URL is not a valid URL")
+	}
+	if u.Host == "" || u.User != nil {
+		return fmt.Errorf("agent URL %q must be an absolute URL without credentials", u.Redacted())
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" {
+			return nil
+		}
+		return fmt.Errorf("agent URL %q: http is only allowed for a loopback host; use https", u.Redacted())
+	}
+	return fmt.Errorf("agent URL %q must be https", u.Redacted())
+}
+
+// Backoff returns how long to wait before attempt number attempt (from 0):
+// lo doubling up to hi, with the upper half randomized so a fleet that lost
+// appd together does not return together. rnd(n) returns a value in [0, n).
+func Backoff(attempt int, lo, hi time.Duration, rnd func(int64) int64) time.Duration {
+	d := hi
+	if attempt < 30 {
+		d = min(lo<<attempt, hi)
+	}
+	return d/2 + time.Duration(rnd(int64(d/2)+1))
+}
+
+// Run keeps the channel up until ctx ends. It returns ctx's error, or at once
+// if the configuration is unusable.
+func (c *Client) Run(ctx context.Context) error {
+	if err := ValidateURL(c.URL); err != nil {
+		return err
+	}
+	if c.Credential == "" || c.Controller == nil {
+		return errors.New("agent: credential and controller are required")
+	}
+	c.setDefaults()
+	for attempt := 0; ; attempt++ {
+		connected, lived, err := c.session(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if connected && lived >= c.StableAfter {
+			attempt = 0
+		}
+		wait := Backoff(attempt, c.MinBackoff, c.MaxBackoff, c.rnd)
+		c.Log.Warn("agent channel down", "error", err, "retry_in", wait.String())
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c *Client) setDefaults() {
+	set := func(d *time.Duration, v time.Duration) {
+		if *d <= 0 {
+			*d = v
+		}
+	}
+	set(&c.Heartbeat, defaultHeartbeat)
+	set(&c.StatusPoll, defaultStatusPoll)
+	set(&c.MinBackoff, defaultMinBackoff)
+	set(&c.MaxBackoff, defaultMaxBackoff)
+	set(&c.StableAfter, 2*c.MaxBackoff)
+	if c.Log == nil {
+		c.Log = slog.New(slog.DiscardHandler)
+	}
+	if c.HTTPClient == nil {
+		c.HTTPClient = &http.Client{Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 15 * time.Second,
+			// An empty map turns HTTP/2 off: the upgrade needs HTTP/1.1.
+			TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
+		}}
+	}
+	if c.rnd == nil {
+		c.rnd = rand.Int64N
+	}
+}
+
+// session runs one connection. connected reports whether appd accepted it,
+// and lived how long the connection lasted.
+func (c *Client) session(ctx context.Context) (connected bool, lived time.Duration, err error) {
+	rwc, err := c.dial(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	began := time.Now()
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		_ = rwc.Close()
+		wg.Wait()
+		lived = time.Since(began)
+	}()
+	go func() { <-ctx.Done(); _ = rwc.Close() }()
+
+	c.Log.Info("agent channel up", "url", c.URL)
+	codec := NewCodec(rwc, timeoutWriter{w: rwc, c: rwc, d: writeTimeout})
+	silence := time.AfterFunc(silenceFactor*c.Heartbeat, func() { _ = rwc.Close() })
+	defer silence.Stop()
+
+	commands := make(chan Frame, commandQueue)
+	readErr := make(chan error, 1)
+	wg.Go(func() {
+		defer close(commands)
+		for {
+			f, err := codec.Read()
+			if err != nil {
+				readErr <- err
+				return
+			}
+			silence.Reset(silenceFactor * c.Heartbeat)
+			if f.Type != TypeCommand {
+				continue
+			}
+			select {
+			case commands <- f:
+			default:
+				_ = codec.Write(Frame{Type: TypeResult, ID: f.ID, Error: "agent busy"})
+			}
+		}
+	})
+	wg.Go(func() {
+		for f := range commands {
+			_ = codec.Write(c.execute(ctx, f))
+		}
+	})
+
+	reported := c.Controller.Status().State
+	if err := codec.Write(Frame{Type: TypeStatus, State: reported.String()}); err != nil {
+		return true, 0, err
+	}
+	beat, poll := time.NewTicker(c.Heartbeat), time.NewTicker(c.StatusPoll)
+	defer beat.Stop()
+	defer poll.Stop()
+	for {
+		var werr error
+		select {
+		case err := <-readErr:
+			return true, 0, err
+		case <-ctx.Done():
+			return true, 0, ctx.Err()
+		case <-beat.C:
+			werr = codec.Write(Frame{Type: TypeHeartbeat})
+		case <-poll.C:
+			if now := c.Controller.Status().State; now != reported {
+				reported = now
+				werr = codec.Write(Frame{Type: TypeStatus, State: now.String()})
+			}
+		}
+		if werr != nil {
+			return true, 0, werr
+		}
+	}
+}
+
+func (c *Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+Path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", Protocol)
+	req.Header.Set("Authorization", "Bearer "+c.Credential)
+	// A redirect would resend the credential to wherever it points, possibly
+	// over plain http. Surface it as a refusal instead.
+	hc := *c.HTTPClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	rwc, ok := resp.Body.(io.ReadWriteCloser)
+	if resp.StatusCode != http.StatusSwitchingProtocols || !ok {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("appd refused the agent channel: %s", resp.Status)
+	}
+	return rwc, nil
+}
+
+// execute runs one command through the supervisor and describes the outcome.
+func (c *Client) execute(ctx context.Context, f Frame) Frame {
+	res := Frame{Type: TypeResult, ID: f.ID}
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	var out lifecycle.Outcome
+	var err error
+	switch f.Action {
+	case ActionStart:
+		out, err = c.Controller.Start(ctx)
+	case ActionStop:
+		out, err = c.Controller.Stop(ctx)
+	default:
+		res.Error = "unsupported action"
+		return res
+	}
+	switch {
+	case err != nil:
+		res.Error = err.Error()
+	case out.Kind == lifecycle.Rejected:
+		res.Outcome, res.Error = out.Kind.String(), out.Reason.Error()
+	default:
+		res.OK, res.Outcome = true, out.Kind.String()
+	}
+	return res
+}
+
+// timeoutWriter bounds a write on a stream that has no deadlines: if the write
+// is still blocked after d, the stream is closed, which unblocks it.
+type timeoutWriter struct {
+	w io.Writer
+	c io.Closer
+	d time.Duration
+}
+
+func (t timeoutWriter) Write(p []byte) (int, error) {
+	timer := time.AfterFunc(t.d, func() { _ = t.c.Close() })
+	defer timer.Stop()
+	return t.w.Write(p)
+}
