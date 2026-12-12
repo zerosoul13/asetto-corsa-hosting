@@ -222,6 +222,71 @@ func upgrade(t *testing.T, url, bearer string) (int, io.Reader) {
 	return status, rw
 }
 
+// createTenant makes a real tenant through the exported store API and returns
+// its id, so an agent can be bound to it under the foreign key.
+func createTenant(t *testing.T, st *store.Store) int64 {
+	t.Helper()
+	u, err := st.ResolveUser(context.Background(), "https://idp.test", "owner", "", "Owner", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.EnsurePersonalTenant(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.ListTenants(context.Background(), u.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("tenants = %+v, %v", list, err)
+	}
+	return list[0].Tenant.ID
+}
+
+// A credential minted through the shared generator authenticates, and the two
+// halves it returns (id, hash) are consistent with the credential string, so
+// the API can store the hash and hand out the credential.
+func TestGenerateCredentialAuthenticates(t *testing.T) {
+	id, hash, credential, err := agents.GenerateCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(credential, id+".") {
+		t.Fatalf("credential %q does not start with %q.", credential, id)
+	}
+	st := openStore(t)
+	if err = st.CreateAgent(context.Background(),
+		store.Agent{ID: id, Name: "vm", SecretHash: hash, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	svc := agents.New(st, agents.Options{AllowInsecure: true})
+	t.Cleanup(svc.Close)
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+	if got := statusOf(upgrade(t, srv.URL, credential)); got != http.StatusSwitchingProtocols {
+		t.Fatalf("generated credential: status = %d, want 101", got)
+	}
+}
+
+// A credential minted for a tenant stores that tenant and authenticates the
+// same way; the tenant binding does not change who the identity is.
+func TestMintForTenantAuthenticates(t *testing.T) {
+	st := openStore(t)
+	tenantID := createTenant(t, st)
+	id, credential, err := agents.MintForTenant(context.Background(), st, tenantID, "vm", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.AgentByID(context.Background(), id)
+	if err != nil || a.TenantID != tenantID {
+		t.Fatalf("agent = %+v, %v; want tenant %d", a, err, tenantID)
+	}
+	svc := agents.New(st, agents.Options{AllowInsecure: true})
+	t.Cleanup(svc.Close)
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+	if got := statusOf(upgrade(t, srv.URL, credential)); got != http.StatusSwitchingProtocols {
+		t.Fatalf("tenant credential: status = %d, want 101", got)
+	}
+}
+
 func TestBadCredentialsAreRefused(t *testing.T) {
 	r := newRig(t, agents.Options{})
 	id, secret, _ := strings.Cut(r.cred, ".")
