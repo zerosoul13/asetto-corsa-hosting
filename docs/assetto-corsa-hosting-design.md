@@ -146,7 +146,7 @@ B lost because presentation-only filtering permits cross-tenant access through d
 - The tenant panel must not display stale host state as current. Define heartbeat freshness and an Unknown/Offline presentation before implementing cloud status (#48).
 - A TLA+ model checks its specified state space and properties; it does not by itself prove the Go implementation correct. CI must pair model checking with implementation integration tests and mutation testing.
 - Operational logs and Prometheus metrics must not be conflated with driving-performance data. Export and AI-review features need explicit tenant ownership, privacy, and retention boundaries (#84, #86).
-- A persistent self-hosted CI runner can retain state beyond its workspace. Its maintenance, rebuild, and registration-token handling must be designed; cleanup alone is not a security boundary (#71).
+- A persistent self-hosted CI runner can retain state beyond its workspace, so cleanup alone is not a security boundary. Its maintenance and rebuild routine is in the [runner maintenance routine](private-github-runner.md#maintenance-routine) (#71).
 
 ## Tracked work
 
