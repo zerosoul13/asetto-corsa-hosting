@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -119,18 +120,18 @@ func (s *session) send(ctx context.Context, action string) (Result, error) {
 		s.mu.Unlock()
 	}
 	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action}); err != nil {
-		forget()
-		return Result{}, err
+		forget() // a frame cut short never decodes on hostd, so nothing ran
+		return Result{}, fmt.Errorf("%w: %w", ErrNotConnected, err)
 	}
 	select {
 	case f := <-ch:
 		return Result{OK: f.OK, Outcome: f.Outcome, Error: f.Error}, nil
 	case <-ctx.Done():
 		forget()
-		return Result{}, ctx.Err()
+		return Result{}, fmt.Errorf("%w: %w", ErrOutcomeUnknown, ctx.Err())
 	case <-s.done:
 		forget()
-		return Result{}, ErrNotConnected
+		return Result{}, ErrOutcomeUnknown
 	}
 }
 
