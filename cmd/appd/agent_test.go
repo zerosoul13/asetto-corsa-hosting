@@ -111,3 +111,31 @@ func TestHandlerMountsTheAgentEndpoint(t *testing.T) {
 		t.Fatalf("status = %d, want 403", rec.Code)
 	}
 }
+
+func TestParseConfigTrustedProxy(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "appd.db")
+	c, err := parseConfig([]string{"-db", db, "-trusted-proxy", "10.0.0.0/24,fd00::/64", "-trusted-proxy", " 127.0.0.1/32 "}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range c.trustedProxies {
+		got = append(got, p.String())
+	}
+	if want := "10.0.0.0/24 fd00::/64 127.0.0.1/32"; strings.Join(got, " ") != want {
+		t.Fatalf("trustedProxies = %v, want %s", got, want)
+	}
+	for name, v := range map[string]string{
+		"bare address":    "10.0.0.1",
+		"garbage":         "nope",
+		"empty":           "",
+		"empty element":   "10.0.0.0/24,",
+		"trust everyone":  "0.0.0.0/0",
+		"trust everyone6": "::/0",
+		"bad mask":        "10.0.0.0/33",
+	} {
+		if _, err := parseConfig([]string{"-db", db, "-trusted-proxy", v}, io.Discard); err == nil {
+			t.Errorf("%s: %q accepted", name, v)
+		}
+	}
+}

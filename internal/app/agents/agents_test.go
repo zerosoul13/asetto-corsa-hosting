@@ -197,12 +197,21 @@ func TestMintStoresOnlyAHashAndShowsTheSecretOnce(t *testing.T) {
 // dial asks for the channel and returns the status and the open stream.
 func dial(t *testing.T, url, bearer string) (int, io.ReadWriteCloser) {
 	t.Helper()
+	return dialWith(t, url, bearer, nil)
+}
+
+// dialWith is dial with extra request headers.
+func dialWith(t *testing.T, url, bearer string, headers map[string]string) (int, io.ReadWriteCloser) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+agent.Path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", agent.Protocol)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

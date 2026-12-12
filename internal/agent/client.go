@@ -17,6 +17,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/tailnet"
 )
 
 // Controller is what the agent drives: the lifecycle supervisor, so a command
@@ -67,10 +68,16 @@ type Client struct {
 	StableAfter time.Duration
 
 	rnd func(n int64) int64 // test hook; default math/rand/v2
+
+	// resolve is a test hook for the name lookup behind plain-http dials;
+	// default: the system resolver.
+	resolve    func(ctx context.Context, host string) ([]netip.Addr, error)
+	guardPlain bool // the default transport checks the real remote address
 }
 
-// ValidateURL accepts https URLs, and http only for a loopback host, so a
-// credential never crosses a network in clear text.
+// ValidateURL accepts https URLs, and http only for a loopback host or a
+// tailnet host (a Tailscale IP or a .ts.net name, whose traffic WireGuard
+// already encrypts), so a credential never crosses a network in clear text.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -83,10 +90,10 @@ func ValidateURL(raw string) error {
 	case "https":
 		return nil
 	case "http":
-		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" {
+		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" || tailnet.IsHost(u.Hostname()) {
 			return nil
 		}
-		return fmt.Errorf("agent URL %q: http is only allowed for a loopback host; use https", u.Redacted())
+		return fmt.Errorf("agent URL %q: http is only allowed for a loopback or tailnet host; use https", u.Redacted())
 	}
 	return fmt.Errorf("agent URL %q must be https", u.Redacted())
 }
@@ -145,9 +152,23 @@ func (c *Client) setDefaults() {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
 	if c.HTTPClient == nil {
+		dial := (&net.Dialer{Timeout: dialTimeout}).DialContext
+		if u, err := url.Parse(c.URL); err == nil && u.Scheme == "http" {
+			// Plain http is allowed by name (loopback, tailnet IP, .ts.net),
+			// but a name can resolve anywhere. Check the address actually
+			// dialled, and never route the credential through a proxy, which
+			// would make the dialled address the proxy's.
+			c.guardPlain = true
+			dial = c.dialPlain
+		}
 		c.HTTPClient = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			Proxy: func(r *http.Request) (*url.URL, error) {
+				if r.URL.Scheme == "http" {
+					return nil, nil
+				}
+				return http.ProxyFromEnvironment(r)
+			},
+			DialContext:           dial,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 15 * time.Second,
 			// An empty map turns HTTP/2 off: the upgrade needs HTTP/1.1.
@@ -235,6 +256,54 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 			return true, 0, werr
 		}
 	}
+}
+
+const dialTimeout = 10 * time.Second
+
+// plainAllowed reports whether an address may carry the credential without
+// TLS: this host, or a tailnet peer (WireGuard encrypts it).
+func plainAllowed(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || tailnet.Contains(ip)
+}
+
+// dialPlain resolves addr itself and refuses unless every address it names is
+// loopback or tailnet, so no byte is sent to a name that MagicDNS-less
+// resolution or a DNS hijack pointed at the internet.
+func (c *Client) dialPlain(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	var ips []netip.Addr
+	if ip, perr := netip.ParseAddr(host); perr == nil {
+		ips = []netip.Addr{ip}
+	} else if c.resolve != nil {
+		ips, err = c.resolve(ctx, host)
+	} else {
+		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("agent: %q resolved to no address", host)
+	}
+	for _, ip := range ips {
+		if !plainAllowed(ip) {
+			return nil, fmt.Errorf("agent: refusing plain http to %q: it resolves to %s, which is neither loopback nor a tailnet address", host, ip.Unmap())
+		}
+	}
+	d := net.Dialer{Timeout: dialTimeout}
+	var lastErr error
+	for _, ip := range ips {
+		conn, derr := d.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		if derr == nil {
+			return conn, nil
+		}
+		lastErr = derr
+	}
+	return nil, lastErr
 }
 
 func (c *Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {

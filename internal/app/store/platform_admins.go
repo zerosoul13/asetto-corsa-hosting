@@ -174,16 +174,8 @@ func (s *Store) ConsumeBootstrapToken(ctx context.Context, tokenHash []byte, use
 		return ErrNotFound
 	}
 	secs := now.Unix()
-	var spent []byte
-	err = tx.QueryRowContext(ctx, `
-		UPDATE bootstrap_tokens SET used_at = ?
-		WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
-		RETURNING token_hash`, secs, tokenHash, secs).Scan(&spent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("consume bootstrap token: %w", err)
+	if err = spendBootstrapToken(ctx, tx, tokenHash, secs); err != nil {
+		return err
 	}
 	if _, err = tx.ExecContext(ctx, `
 		INSERT INTO platform_admins (user_id, granted_at, granted_by) VALUES (?, ?, ?)
@@ -192,6 +184,23 @@ func (s *Store) ConsumeBootstrapToken(ctx context.Context, tokenHash []byte, use
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit bootstrap redemption: %w", err)
+	}
+	return nil
+}
+
+// spendBootstrapToken marks a live token used. A token that is used or
+// expired by now, perhaps by a concurrent redemption, is ErrNotFound.
+func spendBootstrapToken(ctx context.Context, tx *sql.Tx, tokenHash []byte, secs int64) error {
+	var spent []byte
+	err := tx.QueryRowContext(ctx, `
+		UPDATE bootstrap_tokens SET used_at = ?
+		WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
+		RETURNING token_hash`, secs, tokenHash, secs).Scan(&spent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("consume bootstrap token: %w", err)
 	}
 	return nil
 }

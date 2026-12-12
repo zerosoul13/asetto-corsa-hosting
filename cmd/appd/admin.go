@@ -45,6 +45,13 @@ type adminArgs struct {
 	userID int64
 }
 
+// adminUserHelp is each subcommand's -user help; list takes no -user.
+var adminUserHelp = map[string]string{
+	"grant":  "the user id to make a platform admin (required)",
+	"revoke": "the user id to remove from the platform admins (required)",
+	"list":   "",
+}
+
 func parseAdminArgs(args []string) (adminArgs, error) {
 	if len(args) == 0 {
 		return adminArgs{}, errors.New("admin: want a subcommand: grant, revoke or list")
@@ -53,16 +60,13 @@ func parseAdminArgs(args []string) (adminArgs, error) {
 	fs := flag.NewFlagSet("appd admin "+a.cmd, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&a.db, "db", "", "path of the SQLite database file (required)")
-	var rawUser string
-	switch a.cmd {
-	case "grant":
-		fs.StringVar(&rawUser, "user", "", "the user id to make a platform admin (required)")
-	case "revoke":
-		fs.StringVar(&rawUser, "user", "", "the user id to remove from the platform admins (required)")
-	case "list":
-		// list takes no -user.
-	default:
+	help, known := adminUserHelp[a.cmd]
+	if !known {
 		return adminArgs{}, fmt.Errorf("admin: unknown subcommand %q (want grant, revoke or list)", a.cmd)
+	}
+	var rawUser string
+	if help != "" {
+		fs.StringVar(&rawUser, "user", "", help)
 	}
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return adminArgs{}, err
@@ -73,12 +77,18 @@ func parseAdminArgs(args []string) (adminArgs, error) {
 	if err := requireFlags(fs, "db", "user"); err != nil {
 		return a, err
 	}
-	id, err := strconv.ParseInt(rawUser, 10, 64)
-	if err != nil || id <= 0 {
-		return a, fmt.Errorf("-user must be a positive integer, got %q", rawUser)
-	}
+	id, err := parseUserID(rawUser)
 	a.userID = id
-	return a, nil
+	return a, err
+}
+
+// parseUserID reads a -user value, which must be a positive integer.
+func parseUserID(raw string) (int64, error) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("-user must be a positive integer, got %q", raw)
+	}
+	return id, nil
 }
 
 func adminAction(ctx context.Context, log *slog.Logger, st *store.Store, now func() time.Time, cmd string, userID int64, stdout io.Writer) error {

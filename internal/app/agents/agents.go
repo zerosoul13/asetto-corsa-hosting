@@ -2,11 +2,12 @@
 // per-VM credentials, accepts the connections hostd opens, tracks each VM's
 // last reported state, and sends commands down. appd never connects out.
 //
-// TLS: the credential is a bearer secret, so the endpoint refuses connections
-// that did not arrive over TLS unless Options.AllowInsecure is set for local
-// development. appd terminates TLS itself with -tls-cert and -tls-key; a
-// proxy that terminates TLS is not supported yet, because the endpoint cannot
-// tell a proxied connection from a plain one.
+// Transport: the credential is a bearer secret, so the endpoint accepts a
+// connection only when it is protected. That means TLS terminated by appd
+// (-tls-cert and -tls-key), a proxy listed in Options.TrustedProxies that
+// sends X-Forwarded-Proto: https, or plain HTTP whose local and remote
+// addresses are both tailnet addresses (WireGuard encrypts it).
+// Options.AllowInsecure accepts anything, for local development.
 package agents
 
 import (
@@ -19,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/tailnet"
 )
 
 // Unknown is the state shown for a VM that is not reporting.
@@ -66,6 +69,10 @@ type Options struct {
 	// AllowInsecure accepts connections that did not arrive over TLS. For
 	// local development and tests only.
 	AllowInsecure bool
+	// TrustedProxies are the peers allowed to terminate TLS for appd. A plain
+	// request is accepted when its direct peer (never X-Forwarded-For) is in
+	// one of these prefixes and it carries X-Forwarded-Proto: https.
+	TrustedProxies []netip.Prefix
 	// Heartbeat is how often hostd is expected to report. A VM silent for
 	// StaleAfter is Unknown and its connection is closed.
 	Heartbeat  time.Duration
@@ -118,6 +125,65 @@ func New(st Store, o Options) *Service {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Service{st: st, opt: o, sessions: map[string]*session{}}
+}
+
+// Transports names the ways the agent channel accepts a connection, for the
+// startup log. Plain HTTP between two tailnet addresses is always among them.
+func (s *Service) Transports() []string {
+	t := []string{"tls", "tailnet"}
+	if len(s.opt.TrustedProxies) > 0 {
+		t = append(t, "trusted-proxy")
+	}
+	if s.opt.AllowInsecure {
+		t = append(t, "insecure-http")
+	}
+	return t
+}
+
+// transportAllowed reports whether the credential may cross this connection.
+// It accepts, in turn: TLS terminated by appd, a trusted proxy that says it
+// terminated TLS, a connection whose both ends are tailnet addresses (which
+// WireGuard encrypts), and -agent-insecure-http.
+func (s *Service) transportAllowed(r *http.Request) bool {
+	if r.TLS != nil || s.opt.AllowInsecure {
+		return true
+	}
+	remote, ok := peerAddr(r.RemoteAddr)
+	if !ok {
+		return false
+	}
+	if s.viaTrustedProxy(r, remote) {
+		return true
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || local == nil {
+		return false
+	}
+	la, ok := peerAddr(local.String())
+	return ok && tailnet.Contains(la) && tailnet.Contains(remote)
+}
+
+// viaTrustedProxy trusts X-Forwarded-Proto only from a configured peer. The
+// peer is the TCP remote address, so X-Forwarded-For cannot influence it.
+func (s *Service) viaTrustedProxy(r *http.Request, remote netip.Addr) bool {
+	if !strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		return false
+	}
+	for _, p := range s.opt.TrustedProxies {
+		if p.Contains(remote) {
+			return true
+		}
+	}
+	return false
+}
+
+// peerAddr parses "host:port" into an address, IPv4-mapped IPv6 unmapped.
+func peerAddr(hostport string) (netip.Addr, bool) {
+	ap, err := netip.ParseAddrPort(hostport)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ap.Addr().Unmap().WithZone(""), true
 }
 
 // Handler serves the agent endpoint at agent.Path.
@@ -209,7 +275,7 @@ func (s *Service) command(ctx context.Context, id, action string, match *serverc
 }
 
 func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil && !s.opt.AllowInsecure {
+	if !s.transportAllowed(r) {
 		http.Error(w, "TLS required", http.StatusForbidden)
 		return
 	}
