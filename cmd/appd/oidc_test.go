@@ -91,7 +91,7 @@ func TestParseConfigOIDCValidation(t *testing.T) {
 }
 
 func TestAuthRoutesOffWithoutIssuer(t *testing.T) {
-	routes, err := authRoutes(config{}, nil, nil)
+	routes, err := authRoutes(config{}, nil, nil, nil)
 	if err != nil || routes != nil {
 		t.Fatalf("routes = %v, err = %v", routes, err)
 	}
@@ -115,7 +115,7 @@ func TestServerWithOIDCServesLoginAndGuardsTheAPI(t *testing.T) {
 		publicURL: "https://appd.example", audience: authtest.AccessAudience,
 	}}
 	log, _ := newTestLogger(io.Discard)
-	routes, err := authRoutes(cfg, openMigrated(t), log)
+	routes, err := authRoutes(cfg, openMigrated(t), nil, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestServerWithOIDCServesLoginAndGuardsTheAPI(t *testing.T) {
 }
 
 func TestAuthRoutesRejectsBadConfig(t *testing.T) {
-	_, err := authRoutes(config{oidc: oidcSettings{issuer: "http://idp.example"}}, nil, nil)
+	_, err := authRoutes(config{oidc: oidcSettings{issuer: "http://idp.example"}}, nil, nil, nil)
 	if err == nil {
 		t.Fatal("expected an error")
 	}

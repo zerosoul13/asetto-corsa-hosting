@@ -142,6 +142,21 @@ func (s *Store) TenantRole(ctx context.Context, userID, tenantID int64) (string,
 	return role, nil
 }
 
+// TenantExists reports whether a tenant with this id exists, regardless of
+// membership.
+func (s *Store) TenantExists(ctx context.Context, tenantID int64) (bool, error) {
+	var exists int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM tenants WHERE id = ?`, tenantID).Scan(&exists)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, fmt.Errorf("check tenant: %w", err)
+	}
+}
+
 type rowScanner interface {
 	Scan(...any) error
 }

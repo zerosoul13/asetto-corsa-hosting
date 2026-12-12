@@ -20,6 +20,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 )
@@ -46,6 +47,7 @@ const (
 // Store is the persistence Service needs; *store.Store implements it.
 type Store interface {
 	tenant.Store
+	agents.Store
 	ResolveUser(ctx context.Context, issuer, subject, email, name string, now time.Time) (store.User, error)
 	CreateSession(ctx context.Context, tokenHash []byte, userID int64, now, expires time.Time) error
 	SessionUser(ctx context.Context, tokenHash []byte, now time.Time) (store.User, error)
@@ -54,6 +56,8 @@ type Store interface {
 	ListTenantHostingRequests(ctx context.Context, tenantID int64) ([]store.HostingRequest, error)
 	ListHostingRequests(ctx context.Context, state string) ([]store.HostingRequest, error)
 	DecideHostingRequest(ctx context.Context, id, decidedBy int64, state string, now time.Time) (store.HostingRequest, error)
+	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
+	TenantExists(ctx context.Context, tenantID int64) (bool, error)
 }
 
 // Service is appd's sign-in and API authentication.
@@ -131,6 +135,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
 	s.api.Handle("POST /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleCreateHostingRequest))
 	s.api.Handle("GET /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleTenantHostingRequests))
+	s.api.Handle("POST /api/admin/tenants/{id}/servers", http.HandlerFunc(s.handleEnrollServer))
+	s.api.Handle("DELETE /api/admin/servers/{agentID}", http.HandlerFunc(s.handleRevokeServer))
+	s.api.Handle("GET /api/tenants/{id}/servers", http.HandlerFunc(s.handleTenantServers))
 	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
