@@ -14,25 +14,37 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 )
 
-// validateAgentFlags checks -agent and loads its credential. The credential
-// comes only from a file, like the admin password, so it never shows up in ps
-// or a unit file.
+// validateAgentFlags checks -agent and loads its credential. An explicit
+// credential comes only from a file, like the admin password, so it never
+// shows up in ps or a unit file. Without one, hostd uses the credential it
+// stored the last time it paired, or pairs now.
 func (c *config) validateAgentFlags() error {
 	if c.agentURL == "" {
-		if c.agentCredentialFile != "" {
-			return errors.New("-agent-credential-file needs -agent")
-		}
-		return nil
+		return c.noAgentChecks()
 	}
 	if err := agent.ValidateURL(c.agentURL); err != nil {
 		return fmt.Errorf("-agent: %w", err)
 	}
 	if c.agentCredentialFile == "" {
-		return errors.New("-agent-credential-file is required with -agent")
+		return c.loadPairingState()
+	}
+	if c.agentStateDir != "" {
+		return errors.New("-agent-state-dir is for pairing and cannot be combined with -agent-credential-file")
 	}
 	cred, err := readAgentCredential(c.agentCredentialFile)
 	c.agentCredential = cred
 	return err
+}
+
+// noAgentChecks refuses the agent flags that mean nothing without -agent.
+func (c *config) noAgentChecks() error {
+	if c.agentCredentialFile != "" {
+		return errors.New("-agent-credential-file needs -agent")
+	}
+	if c.agentStateDir != "" {
+		return errors.New("-agent-state-dir needs -agent")
+	}
+	return nil
 }
 
 // readAgentCredential returns the credential in path with one trailing
@@ -56,22 +68,41 @@ func readAgentCredential(path string) (string, error) {
 	}
 	cred := strings.TrimSpace(string(b))
 	if cred == "" {
-		return "", fmt.Errorf("-agent-credential-file %s is empty", path)
+		return "", fmt.Errorf("-agent-credential-file %s is empty: %w", path, errEmptyCredential)
 	}
 	return cred, nil
 }
 
-// startAgent dials appd in the background when -agent is set and returns the
-// function that stops it and waits.
+// errEmptyCredential marks a credential file with nothing in it.
+var errEmptyCredential = errors.New("no credential in the file")
+
+// startAgent dials appd in the background when -agent is set, pairing first
+// when hostd has no credential yet, and returns the function that stops it and
+// waits.
 func startAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, log *slog.Logger) (stop func()) {
 	if cfg.agentURL == "" {
 		return func() {}
 	}
-	ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Applier: applier, Log: log}
 	agentCtx, end := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { _ = ag.Run(agentCtx); close(done) }()
+	go func() { defer close(done); runAgent(agentCtx, cfg, sup, applier, log) }()
 	return func() { end(); <-done }
+}
+
+// runAgent pairs if needed, then keeps the agent channel up until ctx ends.
+func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, log *slog.Logger) {
+	credential := cfg.agentCredential
+	if cfg.agentPairing {
+		var err error
+		if credential, err = pairAndStore(ctx, cfg, log); err != nil {
+			if ctx.Err() == nil {
+				log.Error("pairing failed", "error", err)
+			}
+			return
+		}
+	}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Log: log}
+	_ = ag.Run(ctx)
 }
 
 var _ agent.Controller = (*lifecycle.Supervisor)(nil)
