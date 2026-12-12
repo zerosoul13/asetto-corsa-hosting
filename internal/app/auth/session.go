@@ -60,7 +60,20 @@ func sessionCookieFor(value string, maxAge int) *http.Cookie {
 // Browsers always send Origin on a cross-origin or POST request; a missing or
 // different one is refused.
 func (s *Service) sameOrigin(r *http.Request) bool {
-	return r.Header.Get("Origin") == s.origin
+	got, ok := canonicalOrigin(r.Header.Get("Origin"))
+	return ok && got == s.origin
+}
+
+// dropHeldSession ends the session the browser presented, if any, once a new
+// one replaces it, so signing in again leaves no stale session behind.
+func (s *Service) dropHeldSession(r *http.Request) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	if err = s.store.DeleteSession(r.Context(), sessionHash(c.Value)); err != nil {
+		s.log.Warn("could not end the replaced session", "error", err)
+	}
 }
 
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +115,8 @@ func (s *Service) Require(next http.Handler) http.Handler {
 
 func (s *Service) requestUser(r *http.Request) (store.User, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
-		token, ok := strings.CutPrefix(h, "Bearer ")
-		if !ok || token == "" {
+		scheme, token, ok := strings.Cut(h, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
 			return store.User{}, errUnauthorized
 		}
 		return s.bearerUser(r.Context(), token)
@@ -139,15 +152,52 @@ func (s *Service) bearerUser(ctx context.Context, raw string) (store.User, error
 		s.log.Debug("bearer token refused", "error", err)
 		return store.User{}, errUnauthorized
 	}
+	var all map[string]json.RawMessage
+	if err = tok.Claims(&all); err != nil || isIDToken(all) {
+		s.log.Debug("bearer token refused: it is an ID token or unreadable")
+		return store.User{}, errUnauthorized
+	}
 	var c idClaims
 	if err = tok.Claims(&c); err != nil {
 		return store.User{}, errUnauthorized
 	}
-	u, err := s.store.ResolveUser(ctx, s.cfg.Issuer, tok.Subject, c.Email, c.displayName(), s.now())
+	return s.userFor(ctx, tok.Subject, c)
+}
+
+// isIDToken reports whether the claims include any that only an ID token
+// carries. go-oidc verifies a token as an ID token and does not tell the two
+// kinds apart, so an ID token, which is meant for appd's own sign-in and not
+// for calling APIs, must be refused here.
+func isIDToken(claims map[string]json.RawMessage) bool {
+	for _, k := range []string{"nonce", "at_hash", "auth_time"} {
+		if _, ok := claims[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// userFor resolves the bearer's user, writing to the database at most once per
+// lastSeenInterval for each subject.
+func (s *Service) userFor(ctx context.Context, subject string, c idClaims) (store.User, error) {
+	now := s.now()
+	s.seenMu.Lock()
+	if e, ok := s.seen[subject]; ok && now.Sub(e.at) < lastSeenInterval {
+		s.seenMu.Unlock()
+		return e.user, nil
+	}
+	s.seenMu.Unlock()
+	u, err := s.store.ResolveUser(ctx, s.cfg.Issuer, subject, c.Email, c.displayName(), now)
 	if err != nil {
 		s.log.Warn("resolve user for bearer token", "error", err)
 		return store.User{}, errUnauthorized
 	}
+	s.seenMu.Lock()
+	if len(s.seen) >= maxSeenUsers {
+		clear(s.seen)
+	}
+	s.seen[subject] = seenUser{user: u, at: now}
+	s.seenMu.Unlock()
 	return u, nil
 }
 

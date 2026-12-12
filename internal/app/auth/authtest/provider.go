@@ -36,7 +36,8 @@ type TokenSpec struct {
 	Issuer, Audience, Subject, Nonce, Email, Name string
 	Expires                                       time.Time
 	Key                                           *rsa.PrivateKey
-	Alg                                           string // RS256 (default), "none" or "HS256"
+	Alg                                           string         // RS256 (default), "none" or "HS256"
+	Extra                                         map[string]any // more claims, such as at_hash or auth_time
 }
 
 type grant struct {
@@ -53,11 +54,17 @@ type Provider struct {
 	Subject, Email, Name string
 	// ModifyID, when set, edits the ID token spec before signing.
 	ModifyID func(*TokenSpec)
+	// DiscoveryDelay slows the discovery document, to test slow providers.
+	DiscoveryDelay time.Duration
+	// FailDevicePolls makes the next n device-code polls drop the connection.
+	FailDevicePolls int
 	// OmitIDToken leaves the id_token out of code-exchange responses.
 	OmitIDToken bool
 
-	key  *rsa.PrivateKey
-	down atomic.Bool
+	key           *rsa.PrivateKey
+	down          atomic.Bool
+	jwksFetches   atomic.Int32
+	discoveryHits atomic.Int32
 
 	mu      sync.Mutex
 	codes   map[string]grant
@@ -94,6 +101,12 @@ func New() *Provider {
 
 // Close stops the provider.
 func (p *Provider) Close() { p.Server.Close() }
+
+// JWKSFetches counts requests for the key set.
+func (p *Provider) JWKSFetches() int { return int(p.jwksFetches.Load()) }
+
+// DiscoveryHits counts requests for the discovery document.
+func (p *Provider) DiscoveryHits() int { return int(p.discoveryHits.Load()) }
 
 // SetDown makes every endpoint answer 503 (true) or work again (false).
 func (p *Provider) SetDown(down bool) { p.down.Store(down) }
@@ -146,6 +159,9 @@ func (p *Provider) Sign(spec TokenSpec) string {
 		"iss": spec.Issuer, "aud": spec.Audience, "sub": spec.Subject,
 		"iat": time.Now().Add(-time.Minute).Unix(), "exp": spec.Expires.Unix(),
 	}
+	for k, v := range spec.Extra {
+		claims[k] = v
+	}
 	for k, v := range map[string]string{"nonce": spec.Nonce, "email": spec.Email, "name": spec.Name} {
 		if v != "" {
 			claims[k] = v
@@ -193,6 +209,8 @@ func (p *Provider) Authorize(authURL string) (string, error) {
 }
 
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
+	p.discoveryHits.Add(1)
+	time.Sleep(p.DiscoveryDelay)
 	writeJSON(w, map[string]any{
 		"issuer":                                p.Issuer,
 		"authorization_endpoint":                p.Issuer + "/authorize",
@@ -207,6 +225,7 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
+	p.jwksFetches.Add(1)
 	pub := p.key.PublicKey
 	writeJSON(w, map[string]any{"keys": []map[string]string{{
 		"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "k1",
@@ -300,6 +319,14 @@ func (p *Provider) device(w http.ResponseWriter, r *http.Request) {
 func (p *Provider) pollDevice(w http.ResponseWriter, r *http.Request) {
 	code := r.PostForm.Get("device_code")
 	p.mu.Lock()
+	if p.FailDevicePolls > 0 {
+		p.FailDevicePolls--
+		p.mu.Unlock()
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = conn.Close() // a dropped connection, not an OAuth answer
+		}
+		return
+	}
 	polled, ok := p.devices[code]
 	if ok {
 		p.devices[code] = true

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -25,17 +26,19 @@ type signInError struct {
 }
 
 func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.allow(clientKey(r), s.now()) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
+		s.log.Debug("sign-in rate limited", "client", clientKey(r))
+		renderPage(w, http.StatusTooManyRequests, retryPage)
+		return
+	}
 	d, err := s.provider(r.Context())
 	if err != nil {
 		s.retry(w, &signInError{http.StatusServiceUnavailable, "discovery", err})
 		return
 	}
 	p := pending{state: randomToken(), nonce: randomToken(), verifier: oauth2.GenerateVerifier()}
-	handle, ok := s.logins.add(p, s.now())
-	if !ok {
-		s.retry(w, &signInError{http.StatusServiceUnavailable, "login", errors.New("too many sign-ins in progress")})
-		return
-	}
+	handle := s.logins.add(p, s.now())
 	http.SetCookie(w, &http.Cookie{
 		Name: loginCookie, Value: handle, Path: "/auth/callback", MaxAge: int(loginTTL.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
@@ -55,6 +58,7 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 		s.retry(w, &signInError{http.StatusInternalServerError, "session", err})
 		return
 	}
+	s.dropHeldSession(r)
 	renderPage(w, http.StatusOK, signedInPage(user.Name))
 }
 

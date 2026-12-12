@@ -32,7 +32,7 @@ func (o *oidcSettings) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.clientID, "oidc-client-id", "", "OIDC client ID registered for appd")
 	fs.StringVar(&o.secretFile, "oidc-client-secret-file", "", "file holding the OIDC client secret; must be mode 0600")
 	fs.StringVar(&o.publicURL, "public-url", "", "appd's external https base URL; the redirect URI is <public-url>/auth/callback")
-	fs.StringVar(&o.audience, "oidc-audience", "", "audience API access tokens must carry (default: the client ID)")
+	fs.StringVar(&o.audience, "oidc-audience", "", "audience API access tokens must carry; required with -oidc-issuer and different from -oidc-client-id")
 }
 
 func (o oidcSettings) enabled() bool { return o.issuer != "" }
@@ -50,7 +50,7 @@ func (o *oidcSettings) validate() error {
 	if !o.enabled() {
 		return o.requireNothing()
 	}
-	if err := requireFlags(o.fs, "oidc-client-id", "oidc-client-secret-file", "public-url"); err != nil {
+	if err := requireFlags(o.fs, "oidc-client-id", "oidc-client-secret-file", "public-url", "oidc-audience"); err != nil {
 		return err
 	}
 	secret, err := readSecretFile(o.secretFile)

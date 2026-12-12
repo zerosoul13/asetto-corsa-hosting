@@ -27,7 +27,7 @@ func oidcArgs(t *testing.T, extra ...string) []string {
 		"-db", filepath.Join(t.TempDir(), "appd.db"),
 		"-oidc-issuer", "https://idp.example", "-oidc-client-id", "appd",
 		"-oidc-client-secret-file", secretFile(t, "s3cret-value\n"),
-		"-public-url", "https://appd.example",
+		"-public-url", "https://appd.example", "-oidc-audience", "appd-api",
 	}
 	return append(args, extra...)
 }
@@ -42,7 +42,7 @@ func TestParseConfigOIDCOffByDefault(t *testing.T) {
 	}
 }
 
-func TestParseConfigOIDCReadsSecretAndDefaultsAudience(t *testing.T) {
+func TestParseConfigOIDCReadsSecret(t *testing.T) {
 	c, err := parseConfig(oidcArgs(t), io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -54,9 +54,8 @@ func TestParseConfigOIDCReadsSecretAndDefaultsAudience(t *testing.T) {
 	if ac.Issuer != "https://idp.example" || ac.ClientID != "appd" || ac.PublicURL != "https://appd.example" {
 		t.Errorf("auth config = %+v", ac)
 	}
-	c, err = parseConfig(oidcArgs(t, "-oidc-audience", "appd-api"), io.Discard)
-	if err != nil || c.oidc.authConfig().Audience != "appd-api" {
-		t.Fatalf("audience = %q, %v", c.oidc.authConfig().Audience, err)
+	if ac.Audience != "appd-api" {
+		t.Errorf("audience = %q", ac.Audience)
 	}
 }
 
@@ -74,6 +73,8 @@ func TestParseConfigOIDCValidation(t *testing.T) {
 		{"missing client id", []string{"-db", db, "-oidc-issuer", "https://i.example", "-oidc-client-secret-file", secretFile(t, "x"), "-public-url", "https://a.example"}, "-oidc-client-id"},
 		{"missing secret file", []string{"-db", db, "-oidc-issuer", "https://i.example", "-oidc-client-id", "c", "-public-url", "https://a.example"}, "-oidc-client-secret-file"},
 		{"missing public url", []string{"-db", db, "-oidc-issuer", "https://i.example", "-oidc-client-id", "c", "-oidc-client-secret-file", secretFile(t, "x")}, "-public-url"},
+		{"missing audience", []string{"-db", db, "-oidc-issuer", "https://i.example", "-oidc-client-id", "c", "-oidc-client-secret-file", secretFile(t, "x"), "-public-url", "https://a.example"}, "-oidc-audience"},
+		{"audience is the client id", oidcArgs(t, "-oidc-audience", "appd"), "audience must differ"},
 		{"http issuer", oidcArgs(t, "-oidc-issuer", "http://idp.example"), "https"},
 		{"http public url", oidcArgs(t, "-public-url", "http://appd.example"), "https"},
 		{"secret file missing", oidcArgs(t, "-oidc-client-secret-file", filepath.Join(t.TempDir(), "nope")), "-oidc-client-secret-file"},

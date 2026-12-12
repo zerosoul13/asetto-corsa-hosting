@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"io"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,16 +79,24 @@ func newEnv(t *testing.T) *env {
 
 // browser keeps cookies between requests, as a real one would.
 type browser struct {
+	ip      string
 	e       *env
 	cookies map[string]*http.Cookie
 	last    []*http.Cookie
 }
 
-func (e *env) browser() *browser { return &browser{e: e, cookies: map[string]*http.Cookie{}} }
+var nextIP atomic.Int32
+
+// browser returns a client with its own address and cookie jar.
+func (e *env) browser() *browser {
+	n := nextIP.Add(1)
+	return &browser{e: e, ip: fmt.Sprintf("10.%d.%d.%d", n>>16&255, n>>8&255, n&255), cookies: map[string]*http.Cookie{}}
+}
 
 func (b *browser) do(method, target string, hdr map[string]string) *httptest.ResponseRecorder {
 	b.e.t.Helper()
 	req := httptest.NewRequestWithContext(b.e.t.Context(), method, target, nil)
+	req.RemoteAddr = b.ip + ":4000"
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -545,27 +554,6 @@ func TestCookieAuthenticatedWritesNeedSameOrigin(t *testing.T) {
 	}
 }
 
-func TestLoginStatesAreBounded(t *testing.T) {
-	e := newEnv(t)
-	for range maxPendingLogins + 10 {
-		e.browser().do(http.MethodGet, "/login", nil)
-	}
-	e.svc.logins.mu.Lock()
-	n := len(e.svc.logins.entries)
-	e.svc.logins.mu.Unlock()
-	if n > maxPendingLogins {
-		t.Fatalf("pending logins = %d, cap %d", n, maxPendingLogins)
-	}
-	e.clock.advance(loginTTL + time.Second)
-	e.browser().do(http.MethodGet, "/login", nil)
-	e.svc.logins.mu.Lock()
-	n = len(e.svc.logins.entries)
-	e.svc.logins.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("expired logins not pruned: %d", n)
-	}
-}
-
 func TestStoreFailureShowsRetryPage(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
@@ -575,7 +563,7 @@ func TestStoreFailureShowsRetryPage(t *testing.T) {
 }
 
 func TestConfigValidate(t *testing.T) {
-	ok := Config{Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s", PublicURL: "https://appd.example"}
+	ok := Config{Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s", Audience: "appd-api", PublicURL: "https://appd.example"}
 	loopback := ok
 	loopback.Issuer, loopback.PublicURL = "http://127.0.0.1:9000", "http://localhost:8090"
 	mut := func(f func(*Config)) Config { c := ok; f(&c); return c }
@@ -588,6 +576,8 @@ func TestConfigValidate(t *testing.T) {
 		{"loopback http allowed", loopback, false},
 		{"http issuer", mut(func(c *Config) { c.Issuer = "http://idp.example" }), true},
 		{"http public url", mut(func(c *Config) { c.PublicURL = "http://appd.example" }), true},
+		{"no audience", mut(func(c *Config) { c.Audience = "" }), true},
+		{"audience is the client id", mut(func(c *Config) { c.Audience = "c" }), true},
 		{"no client id", mut(func(c *Config) { c.ClientID = "" }), true},
 		{"no secret", mut(func(c *Config) { c.ClientSecret = "" }), true},
 		{"no public url", mut(func(c *Config) { c.PublicURL = "" }), true},
@@ -605,16 +595,8 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-func TestNewDefaultsAudienceToClientID(t *testing.T) {
-	cfg := Config{Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s", PublicURL: "https://appd.example"}
-	svc, err := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if svc.cfg.Audience != "c" {
-		t.Fatalf("audience = %q", svc.cfg.Audience)
-	}
-	if _, err = New(Config{}, nil, nil); err == nil {
+func TestNewRefusesAnInvalidConfig(t *testing.T) {
+	if _, err := New(Config{}, nil, nil); err == nil {
 		t.Fatal("empty config accepted")
 	}
 }
