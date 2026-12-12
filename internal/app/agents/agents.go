@@ -25,6 +25,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // Unknown is the state shown for a VM that is not reporting.
@@ -42,6 +43,8 @@ var (
 	ErrNotConnected = errors.New("agents: vm is not connected")
 	// ErrBadAction means the action is not one the protocol carries.
 	ErrBadAction = errors.New("agents: unknown action")
+	// ErrBadMatch means the match is outside the bounds the channel carries.
+	ErrBadMatch = errors.New("agents: match outside channel bounds")
 	// ErrBusy means too many commands are already waiting on that VM.
 	ErrBusy = errors.New("agents: too many commands in flight")
 	// ErrRevoked means the VM's credential was revoked or removed; appd
@@ -80,9 +83,10 @@ type View struct {
 
 // Result is hostd's answer to a command.
 type Result struct {
-	OK      bool
-	Outcome string
-	Error   string
+	OK       bool
+	Outcome  string
+	Error    string
+	Problems []string
 }
 
 // Service accepts agent connections.
@@ -163,6 +167,19 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	if action != agent.ActionStart && action != agent.ActionStop {
 		return Result{}, ErrBadAction
 	}
+	return s.command(ctx, id, action, nil)
+}
+
+// Apply sends a match to the VM's hostd to validate and apply through its
+// config application path.
+func (s *Service) Apply(ctx context.Context, id string, match servercfg.Match) (Result, error) {
+	if err := agent.ValidateMatch(match); err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrBadMatch, err)
+	}
+	return s.command(ctx, id, agent.ActionApply, &match)
+}
+
+func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match) (Result, error) {
 	s.mu.Lock()
 	sess := s.sessions[id]
 	s.mu.Unlock()
@@ -186,7 +203,7 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	case err != nil:
 		return Result{}, fmt.Errorf("agents: check credential before command: %w", err)
 	}
-	return sess.send(ctx, action)
+	return sess.send(ctx, action, match)
 }
 
 func (s *Service) connect(w http.ResponseWriter, r *http.Request) {

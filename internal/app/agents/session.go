@@ -9,6 +9,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // deadlineWriter bounds every write so a peer that stops reading cannot hold
@@ -104,7 +105,7 @@ func (s *session) deliver(f agent.Frame) {
 	}
 }
 
-func (s *session) send(ctx context.Context, action string) (Result, error) {
+func (s *session) send(ctx context.Context, action string, match *servercfg.Match) (Result, error) {
 	id, ch := newCommandID(), make(chan agent.Frame, 1)
 	s.mu.Lock()
 	if len(s.pending) >= maxPending {
@@ -118,13 +119,13 @@ func (s *session) send(ctx context.Context, action string) (Result, error) {
 		delete(s.pending, id)
 		s.mu.Unlock()
 	}
-	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action}); err != nil {
+	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match}); err != nil {
 		forget()
 		return Result{}, err
 	}
 	select {
 	case f := <-ch:
-		return Result{OK: f.OK, Outcome: f.Outcome, Error: f.Error}, nil
+		return Result{OK: f.OK, Outcome: f.Outcome, Error: f.Error, Problems: f.Problems}, nil
 	case <-ctx.Done():
 		forget()
 		return Result{}, ctx.Err()

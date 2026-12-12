@@ -40,28 +40,28 @@ type Config struct {
 // Match is the part of the config the host screen edits. A nil session is
 // absent from server_cfg.ini, so the server skips it.
 type Match struct {
-	Name        string
-	Track       string
-	TrackLayout string
-	Cars        []string
-	MaxClients  int
-	Practice    *TimedSession
-	Qualify     *TimedSession
-	Race        *RaceSession
+	Name        string        `json:"name"`
+	Track       string        `json:"track"`
+	TrackLayout string        `json:"trackLayout"`
+	Cars        []string      `json:"cars"`
+	MaxClients  int           `json:"maxClients"`
+	Practice    *TimedSession `json:"practice"`
+	Qualify     *TimedSession `json:"qualify"`
+	Race        *RaceSession  `json:"race"`
 }
 
 type TimedSession struct {
-	Name    string
-	Minutes int
-	Open    bool
+	Name    string `json:"name"`
+	Minutes int    `json:"minutes"`
+	Open    bool   `json:"open"`
 }
 
 type RaceSession struct {
-	Name        string
-	Laps        int
-	Minutes     int
-	WaitSeconds int
-	Open        bool
+	Name        string `json:"name"`
+	Laps        int    `json:"laps"`
+	Minutes     int    `json:"minutes"`
+	WaitSeconds int    `json:"waitSeconds"`
+	Open        bool   `json:"open"`
 }
 
 type Entry struct {

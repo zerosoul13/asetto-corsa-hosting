@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // Controller is what the agent drives: the lifecycle supervisor, so a command
@@ -24,6 +25,11 @@ type Controller interface {
 	Start(ctx context.Context) (lifecycle.Outcome, error)
 	Stop(ctx context.Context) (lifecycle.Outcome, error)
 	Status() lifecycle.Snapshot
+}
+
+// ConfigApplier applies a match through hostd's config application path.
+type ConfigApplier interface {
+	Apply(context.Context, servercfg.Match) ([]string, error)
 }
 
 const (
@@ -46,6 +52,7 @@ type Client struct {
 	URL        string // appd base URL; https, or http only for a loopback host
 	Credential string // this VM's credential; never logged
 	Controller Controller
+	Applier    ConfigApplier
 	Log        *slog.Logger
 	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
 
@@ -266,6 +273,26 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		out, err = c.Controller.Start(ctx)
 	case ActionStop:
 		out, err = c.Controller.Stop(ctx)
+	case ActionApply:
+		if c.Applier == nil {
+			res.Error = "match apply is unavailable; start hostd with -server-cfg"
+			return res
+		}
+		if f.Match == nil {
+			res.Error = "apply command has no match payload"
+			return res
+		}
+		problems, applyErr := c.Applier.Apply(ctx, *f.Match)
+		if applyErr != nil {
+			res.Error = applyErr.Error()
+			return res
+		}
+		if len(problems) > 0 {
+			res.Outcome, res.Problems = "Rejected", problems
+			return res
+		}
+		res.OK, res.Outcome = true, "Applied"
+		return res
 	default:
 		res.Error = "unsupported action"
 		return res
