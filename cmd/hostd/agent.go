@@ -63,11 +63,11 @@ func readAgentCredential(path string) (string, error) {
 
 // startAgent dials appd in the background when -agent is set and returns the
 // function that stops it and waits.
-func startAgent(ctx context.Context, cfg config, sup agent.Controller, log *slog.Logger) (stop func()) {
+func startAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, log *slog.Logger) (stop func()) {
 	if cfg.agentURL == "" {
 		return func() {}
 	}
-	ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Log: log}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Applier: applier, Log: log}
 	agentCtx, end := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = ag.Run(agentCtx); close(done) }()
