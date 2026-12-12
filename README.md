@@ -125,21 +125,23 @@ printf '%s\n' 'the-client-secret' > /etc/appd-oidc-secret
 appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem \
   -oidc-issuer https://auth.example.org -oidc-client-id appd \
   -oidc-client-secret-file /etc/appd-oidc-secret \
-  -public-url https://appd.example.org
+  -public-url https://appd.example.org -oidc-audience appd-api
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `-oidc-issuer` | Provider issuer URL. Must be https (plain http only for loopback). Setting it turns sign-in on and requires the three flags below. |
+| `-oidc-issuer` | Provider issuer URL. Must be https (plain http only for loopback). Setting it turns sign-in on and requires the four flags below. |
 | `-oidc-client-id` | The client registered for `appd`. |
 | `-oidc-client-secret-file` | File holding the client secret. On Unix it must not be accessible by group or others (like `-admin-password-file`). Never a flag or environment variable. |
 | `-public-url` | `appd`'s external https base URL. Used for the redirect URI and as the only `Origin` a browser write may come from. Serve `appd` over https at this address: either with `-tls-cert` and `-tls-key`, or through a TLS-terminating proxy (sign-in cookies are Secure, so plain http does not work). |
-| `-oidc-audience` | `aud` that API access tokens must carry. Defaults to the client ID. |
+| `-oidc-audience` | `aud` that API access tokens must carry. Required, and it must differ from `-oidc-client-id`: the provider issues ID tokens with the client ID as audience, and appd also refuses bearer tokens that carry ID-token claims (`nonce`, `at_hash`, `auth_time`). |
 
 - Browsers: open `/login`. A failed or interrupted sign-in shows a retry page, never a blank error. `POST /logout` ends the session and needs a same-origin `Origin` header.
 - Other programs: send `Authorization: Bearer <access token>` to `/api/`. `GET /api/me` returns the signed-in user's `id` and `name`.
-- Players run `hostd -client login -appd https://appd.example.org -oidc-issuer https://auth.example.org -oidc-client-id hostd`, which prints a verification URL and code, waits for approval, stores the token in the user config directory (mode 0600, or `-token-file`) and confirms it with `/api/me`. The access token the provider issues to that client must carry the `-oidc-audience` of `appd`.
+- Players run `hostd -client login -appd https://appd.example.org -oidc-issuer https://auth.example.org -oidc-client-id hostd`, which prints a verification URL and code, waits for approval, stores the token in the user config directory (mode 0600, or `-token-file`) and confirms it with `/api/me`. The access token the provider issues to that client must carry `aud` equal to appd's `-oidc-audience`, so configure the provider to put that audience in the access tokens it issues to the device client; otherwise appd answers 401 to `/api/me`.
 - Users are identified by the provider's issuer and subject. Email and name are display hints only.
+- Bearer access tokens are verified offline against the provider's keys, so appd cannot revoke one before it expires (signing out ends only the browser session). Keep the provider's access-token lifetime short. Token expiry allows 30 s of clock skew.
+- `/login` is limited to 20 requests a minute per client address (the connection's address; `X-Forwarded-For` is ignored, so behind a proxy all clients share the proxy's limit). The provider's key set is refetched at most every 30 s, so a key rotated at the provider can take that long to be accepted.
 
 ### Design documents
 
