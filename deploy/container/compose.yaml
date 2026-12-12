@@ -29,9 +29,8 @@ services:
       - "8081:8081/tcp"
     volumes:
       # server_cfg.ini, entry_list.ini, extra_cfg.yml: start from deploy/linux/examples/cfg.
-      # Writable by UID 10001 (chown -R 10001:10001 cfg): AssettoServer creates
-      # cfg/data_track_params.ini there on first start.
-      - ./cfg:/opt/assettoserver/cfg
+      # Must also hold data_track_params.ini, see README.md.
+      - ./cfg:/opt/assettoserver/cfg:ro
       # admins.txt, logs, cache and hostd's state (the paired credential).
       - state:/var/lib/assettoserver
       # Custom cars and tracks (optional); also add -content-dir, see README.md.

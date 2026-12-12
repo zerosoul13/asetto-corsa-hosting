@@ -18,7 +18,13 @@ To upgrade, check out the new tag, rebuild, and recreate the container. Your con
 
 ## Prepare the config
 
-Copy `deploy/linux/examples/cfg` next to the compose file as `deploy/container/cfg`. Edit `server_cfg.ini` as described in the [Linux guide](../linux/README.md#2-edit-the-config), and set `ADMIN_PASSWORD` to at least 8 characters. The container runs as UID 10001, and the config directory is mounted writable: AssettoServer creates `cfg/data_track_params.ini` there on first start (it downloads it from GitHub; without it the server stops). Give UID 10001 the directory: `sudo chown -R 10001:10001 cfg`.
+Copy `deploy/linux/examples/cfg` next to the compose file as `deploy/container/cfg`. Edit `server_cfg.ini` as described in the [Linux guide](../linux/README.md#2-edit-the-config), and set `ADMIN_PASSWORD` to at least 8 characters. The config directory is mounted read-only and the container runs as UID 10001, so the files must be readable by it (`chmod 644`, directory `755`).
+
+The cfg directory must also contain `data_track_params.ini`. AssettoServer looks for it only there and, when it is missing, tries to download it into `cfg/`, which fails on a read-only mount and stops the server. The image carries a copy pinned to a commit and checked by sha256 at build time. Copy it out once after building:
+
+```bash
+docker run --rm --entrypoint cat hostd:local /usr/share/hostd/data_track_params.ini > deploy/container/cfg/data_track_params.ini
+```
 
 ## Pick a network mode
 
@@ -75,7 +81,7 @@ Until pairing ships in your appd, or for automation, mount a credential minted w
 
 | Path in the container | What | Notes |
 |---|---|---|
-| `/opt/assettoserver/cfg` | your config, writable by 10001 | `server_cfg.ini`, `entry_list.ini`, `extra_cfg.yml`; AssettoServer adds `data_track_params.ini` |
+| `/opt/assettoserver/cfg` | your config, read-only | `server_cfg.ini`, `entry_list.ini`, `extra_cfg.yml`, `data_track_params.ini` |
 | `/opt/assettoserver/content` | custom cars and tracks (optional) | also pass `-content-dir=/opt/assettoserver/content` |
 | `/var/lib/assettoserver` | named volume, writable | `admins.txt`, `blacklist.txt`, `whitelist.txt`, `logs/`, `cache/`, and hostd state. The image links AssettoServer's write paths here, so the root filesystem stays read-only. Use a named volume: it is seeded from the image. A bind mount must already contain `logs/`, `cache/` and the three empty `.txt` files |
 
@@ -88,7 +94,7 @@ Rootless Podman works; all ports are above 1024. Bind mounts need the right owne
 ```bash
 podman run -d --name hostd --init --read-only --cap-drop ALL \
   --security-opt no-new-privileges:true --tmpfs /tmp --stop-timeout 30 \
-  -v ./cfg:/opt/assettoserver/cfg:U,Z -v hostd-state:/var/lib/assettoserver \
+  -v ./cfg:/opt/assettoserver/cfg:ro,U,Z -v hostd-state:/var/lib/assettoserver \
   -p 9600:9600/udp -p 9600:9600/tcp -p 8081:8081/tcp hostd:local
 ```
 

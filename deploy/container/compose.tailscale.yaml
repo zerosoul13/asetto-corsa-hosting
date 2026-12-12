@@ -43,7 +43,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs: [/tmp]
     volumes:
-      - ./cfg:/opt/assettoserver/cfg
+      - ./cfg:/opt/assettoserver/cfg:ro
       - state:/var/lib/assettoserver
       - ts-socket:/var/run/tailscale
       # - ./content:/opt/assettoserver/content:ro

@@ -38,6 +38,16 @@ RUN . /assettoserver.env \
     && tar -xzf /as.tgz -C /opt/assettoserver --no-same-owner \
     && rm /as.tgz
 
+# AssettoServer reads cfg/data_track_params.ini and, when it is missing, tries to
+# download and write it there, which fails in a read-only cfg mount. It looks
+# nowhere else, so ship a pinned copy for operators to place in their cfg
+# directory (see README.md). Pinned to a commit, like AS_SHA256.
+ARG TRACK_PARAMS_COMMIT=2b786743f0009ca9f87c38daa309f47e4f7c8c24
+ARG TRACK_PARAMS_SHA256=49a5ef3e796f11901d440a4cef628119004074fd78fb05b7f0f07525e5c42b9e
+RUN curl --fail --location --silent --show-error --retry 2 --output /data_track_params.ini \
+        "https://raw.githubusercontent.com/ac-custom-shaders-patch/acc-extension-config/${TRACK_PARAMS_COMMIT}/config/data_track_params.ini" \
+    && printf '%s  %s\n' "$TRACK_PARAMS_SHA256" /data_track_params.ini | sha256sum --check -
+
 # --- tailscale CLI only, for mode B and C (no tailscaled in this image) ---
 FROM docker.io/library/ubuntu:24.04 AS tailscale-cli
 ARG TS_VERSION=1.106.5
@@ -69,6 +79,7 @@ RUN apt-get -o APT::Sandbox::User=root update \
 COPY --from=build /out/hostd /usr/local/bin/hostd
 COPY --from=tailscale-cli /usr/local/bin/tailscale /usr/local/bin/tailscale
 COPY --from=fetch --chown=root:root /opt/assettoserver /opt/assettoserver
+COPY --from=fetch /data_track_params.ini /usr/share/hostd/data_track_params.ini
 
 # AssettoServer writes next to its binary: logs/, cache/ (directories) and
 # admins.txt, blacklist.txt, whitelist.txt. Measured on v0.0.54 (issue #129).

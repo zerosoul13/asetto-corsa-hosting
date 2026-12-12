@@ -43,9 +43,6 @@ cleanup() {
     "$ENGINE" volume rm -f "$NAME-state" >/dev/null 2>&1
   fi
   if [[ -n "$WORK" ]]; then
-    # AssettoServer creates files in cfg/ as UID 10001, which may not be ours.
-    rm -rf -- "$WORK" 2>/dev/null ||
-      "$ENGINE" run --rm --user 0 --volume "$WORK:/work" --entrypoint /bin/rm "${IMAGE:-hostd:smoke}" -rf /work/cfg
     rm -rf -- "$WORK"
   fi
 }
@@ -72,10 +69,12 @@ WORK="$(mktemp -d)"
 cp -R "$ROOT/deploy/linux/examples/cfg" "$WORK/cfg"
 admin_password="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 sed -i "s/^ADMIN_PASSWORD=CHANGE_ME$/ADMIN_PASSWORD=$admin_password/" "$WORK/cfg/server_cfg.ini"
-# UID 10001 is neither the owner nor in the owner's group. AssettoServer writes
-# cfg/data_track_params.ini, so the directory must be writable by it.
-chmod 755 "$WORK"
-chmod 777 "$WORK/cfg"
+# AssettoServer needs cfg/data_track_params.ini and cannot create it in a
+# read-only mount; the image carries a pinned copy for this (see README.md).
+"$ENGINE" run --rm --entrypoint cat "$IMAGE" /usr/share/hostd/data_track_params.ini \
+  >"$WORK/cfg/data_track_params.ini"
+# UID 10001 is neither the owner nor in the owner's group: it needs read access.
+chmod 755 "$WORK" "$WORK/cfg"
 chmod 644 "$WORK"/cfg/*
 
 log "Starting the container"
@@ -84,7 +83,7 @@ log "Starting the container"
 "$ENGINE" run --detach --name "$NAME" --init \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp \
-  --volume "$WORK/cfg:/opt/assettoserver/cfg" \
+  --volume "$WORK/cfg:/opt/assettoserver/cfg:ro" \
   --volume "$NAME-state:/var/lib/assettoserver" \
   "$IMAGE" >/dev/null
 
@@ -115,8 +114,8 @@ log "AssettoServer is Running"
 # logs/...) must land in the state volume through the links in the image.
 "$ENGINE" exec "$NAME" bash -c 'test -e /var/lib/assettoserver/admins.txt && compgen -G "/var/lib/assettoserver/logs/*" >/dev/null' ||
   fail "AssettoServer wrote nothing to /var/lib/assettoserver"
-if grep -q UnauthorizedAccessException <("$ENGINE" logs "$NAME" 2>&1); then
-  fail "AssettoServer could not write a file it needs"
+if grep -Eq "UnauthorizedAccessException|No track params" <("$ENGINE" logs "$NAME" 2>&1); then
+  fail "AssettoServer could not write a file it needs or find data_track_params.ini"
 fi
 
 log "Stopping with a 30s grace period"
