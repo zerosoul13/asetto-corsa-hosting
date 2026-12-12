@@ -14,6 +14,7 @@
     <div><dt>Purpose</dt><dd>{{.Purpose}}</dd></div>
     <div><dt>Region</dt><dd>{{.Region}}</dd></div>
     <div><dt>Requested</dt><dd><time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Format "2006-01-02 15:04 MST"}}</time></dd></div>
+    {{with .DecidedAt}}<div><dt>Decided</dt><dd><time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.Format "2006-01-02 15:04 MST"}}</time></dd></div>{{end}}
   </dl>{{end}}
   {{if .Notice}}<p class="notice notice-bad" id="hosting-notice" role="alert">{{.Notice}}</p>{{end}}
   {{if .ShowForm}}

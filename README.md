@@ -103,7 +103,23 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: an `appd` screen or API that shows VM state and sends commands. It comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+- Not yet: an `appd` portal screen that shows VM state and sends commands. The API behind it exists (see below); the screen comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+
+#### Enroll a server for a tenant
+
+A platform admin binds a server to a tenant and gets its credential once:
+
+```sh
+curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"vm-1"}'
+# {"id":"…","credential":"id.secret","install":"sudo deploy/linux/install.sh --agent-url … --agent-credential-file <path>"}
+```
+
+- `POST /api/admin/tenants/{id}/servers` takes a JSON body of exactly `name` (1 to 64 characters after trimming; unknown fields are rejected) and mints a credential bound to tenant `{id}`. The tenant must exist (404 otherwise). The response is the only time the credential is shown; `appd` stores just its SHA-256, returns `Cache-Control: no-store`, and never logs the secret. Deploy it to the server, e.g. `printf '%s\n' '<credential>' | sudo tee /etc/hostd-agent-credential && sudo chmod 600 /etc/hostd-agent-credential`.
+- `DELETE /api/admin/servers/{agentID}` revokes a credential (204; 404 for an unknown id). The agents service drops a revoked server's channel at once. Both admin endpoints are platform-admins only; a signed-in non-admin gets 403.
+- Tenant members read their own servers with `GET /api/tenants/{id}/servers`; anyone who is not a member gets 404. Each entry has `id`, `name`, `connected`, `state` (`Unknown` when the server is not reporting), `last_seen` when known, and staged enrollment `checks`: `connected` (pass when a channel is open), `ready` (pass when `Running`, otherwise `retry` with the reason), and `reachable` (reported as `retry`, "not reported over the channel yet", until hostd reports it). A revoked server leaves the list.
+- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL must be `https://` (plain `http://` only for `127.` or `localhost`). Re-running without the flags leaves an existing drop-in alone.
 
 ### Sign-in with OIDC
 
@@ -156,10 +172,12 @@ Approval is committed first, then one event goes to the provisioner. If the even
 
 ### Portal
 
-With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card to partial updates.
+With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell, plus a Requests page for platform admins. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card and the request rows to partial updates.
 
 - Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
-- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Servers is an honest placeholder that names the issue that will fill it (issue #50). The Team page is described below.
+- Platform admins get a Requests page at `/portal/admin/requests`: the pending hosting requests with the workspace, who asked, the purpose, region and date, and Approve and Deny buttons for each row. A pending, approved or denied filter narrows the list. The link appears in the navigation only for platform admins, which appd decides server-side from `-platform-admins-file`; everyone else gets 403, and deciding a request that is no longer pending shows "Already decided" with its state.
+- Approving or denying from the portal goes through the same service call as `POST /api/admin/hosting-requests/{id}/approve`, so the approval event is emitted once, after the decision is committed, by one implementation.
+- The Overview shows hosting access (the state of the workspace's request, when it was decided, and for a denied request the reminder that the workspace may ask again) and, for owners and admins, the form to ask for it. Servers is an honest placeholder that names the issue that will fill it (issue #50). The Team page is described below.
 - A workspace switcher under the navigation lists every workspace you belong to, each linking to its Team page with `?tenant=<id>`. It appears only when you belong to more than one.
 - htmx 2.0.11 is vendored under `internal/app/portal/static/` and embedded in `appd`; it is never loaded from a CDN. Its SHA-256 is `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`, recorded in `htmx.min.js.sha256` and pinned by a test, so the file cannot change silently.
 - Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
@@ -174,6 +192,26 @@ The Team page at `/portal/team` shows the workspace's team. It follows the same 
 - **Remove** appears only where the service would allow it: an owner may remove anyone but themselves, an admin only plain members. Owners additionally get a role select (admin/member) per non-owner member, *Transfer ownership* and *Delete team*; both irreversible actions need a confirmation checkbox that the server also checks. Everyone except the owner gets *Leave team*.
 - **Invitations** use `GET /portal/invites/accept?token=...`, which only shows a confirm form so that a mail scanner following the link cannot join; `POST` to the same path accepts the invite and redirects to the team. An expired, used or unknown token answers 404 with one message, *This invite link is not valid. Ask for a new one.*, and joining a team you are already in says *You are already in this team.* The token is echoed nowhere but the hidden field, is never logged, and the page is served with `Referrer-Policy: no-referrer`.
 - Forms work without JavaScript; htmx swaps the same panel in place, and a write that changes workspace (`create`, `delete`, `leave`) answers htmx with `HX-Redirect`. A non-member opening a team's page gets 404.
+
+### Teams
+
+A team is a tenant of kind `team`; creating one makes the caller its only owner. Roles are ordered owner, admin, member, and are always read from the database for the signed-in user: no request body can grant a role or name another actor. A non-member asking about a team gets 404, never a hint that it exists; a member without the role gets 403.
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /api/teams` `{name}` | any signed-in user | Creates a team (1 to 64 characters after trimming); the caller becomes owner. |
+| `PATCH /api/teams/{id}` `{name}` | owner or admin | Renames the team. |
+| `DELETE /api/teams/{id}` | owner only | Deletes the team, its memberships and its pending invites. |
+| `GET /api/teams/{id}/members` | any member | Lists user id, name and stored role. |
+| `POST /api/teams/{id}/invites` | owner or admin | Returns a one-time invite token and its expiry. |
+| `POST /api/invites/accept` `{token}` | any signed-in user | Joins the team as a member. |
+| `PATCH /api/teams/{id}/members/{userID}` `{role}` | owner only | Sets a member's role to `admin` or `member`. |
+| `DELETE /api/teams/{id}/members/{userID}` | owner or admin | Removes a member; anyone may remove themselves except the owner. |
+| `POST /api/teams/{id}/transfer` `{user_id}` | owner only | Hands ownership to an existing member; the old owner becomes admin. |
+
+- An invite token is 32 random bytes, base64url encoded, valid for 7 days, and usable once. appd stores only its SHA-256 hash; the token appears in the response once and is never logged. An expired, used or unknown token all answer 404, and joining a team you already belong to answers 409 without spending the invite.
+- Exactly one owner per team. The owner cannot leave without transferring ownership first (409), and nobody can demote or remove the owner by another route.
+- Personal tenants are not teams: this API can never delete or rename one, and never issues an invite into one.
 
 ### Teams
 

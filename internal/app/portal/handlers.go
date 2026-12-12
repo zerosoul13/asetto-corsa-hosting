@@ -31,6 +31,11 @@ var navPages = []struct {
 	{"settings", "Settings", "/portal/settings", tenant.Admin},
 }
 
+// adminNav is the platform-admin page. It belongs to no tenant, so it is
+// offered only because of who the caller is to the platform, which the server
+// decides from configuration: a non-admin never receives the link.
+var adminNav = struct{ key, label, path string }{"requests", "Requests", "/portal/admin/requests"}
+
 func atLeast(role, min tenant.Role) bool {
 	rank := map[tenant.Role]int{tenant.Member: 1, tenant.Admin: 2, tenant.Owner: 3}
 	return rank[role] >= rank[min]
@@ -44,6 +49,9 @@ func navFor(c request, current string) []navItem {
 		if atLeast(c.tenant.Role, n.min) {
 			items = append(items, navItem{Label: n.label, Href: n.path + tenantQuery(c.tenant.ID), Current: n.key == current})
 		}
+	}
+	if c.admin {
+		items = append(items, navItem{Label: adminNav.label, Href: adminNav.path, Current: adminNav.key == current})
 	}
 	return items
 }
@@ -68,6 +76,7 @@ type pageView struct {
 	Nav        []navItem
 	Workspaces []navItem
 	Hosting    hostingView
+	Requests   requestsView
 	Team       teamView
 	Invite     inviteView
 }
@@ -123,6 +132,9 @@ func titleFor(key string) string {
 		if n.key == key {
 			return n.label
 		}
+	}
+	if key == adminNav.key {
+		return adminNav.label
 	}
 	return "Portal"
 }

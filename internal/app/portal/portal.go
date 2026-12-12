@@ -1,6 +1,7 @@
 // Package portal serves appd's signed-in web portal: a persistent shell with
 // Overview, Servers, Team and Settings, rendered on the server from the
-// caller's role in the current tenant.
+// caller's role in the current tenant, plus the platform admins' Requests page
+// for deciding hosting requests.
 //
 // Pages are html/template output that works without JavaScript. htmx, vendored
 // under static/, upgrades forms and refresh links to partial updates; an htmx
@@ -26,11 +27,13 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 )
 
-// Guard authenticates browser requests: it lets a signed-in user through with
-// auth.UserFrom set and answers everyone else itself. *auth.Service
-// implements it with RequirePage.
-type Guard interface {
+// Service is what the portal needs from appd's sign-in service: the page
+// guard, platform-admin status, and the one hosting-decision path the API also
+// uses. *auth.Service implements it.
+type Service interface {
 	RequirePage(next http.Handler) http.Handler
+	IsPlatformAdmin(user store.User) bool
+	DecideHostingRequest(ctx context.Context, user store.User, id int64, state string) (store.HostingRequest, error)
 }
 
 // Store is the persistence the portal needs; *store.Store implements it.
@@ -38,6 +41,8 @@ type Store interface {
 	tenant.Store
 	ListTenantHostingRequests(ctx context.Context, tenantID int64) ([]store.HostingRequest, error)
 	CreateHostingRequest(ctx context.Context, tenantID, requestedBy int64, purpose, region string) (store.HostingRequest, error)
+	ListHostingRequestViews(ctx context.Context, state string) ([]store.HostingRequestView, error)
+	HostingRequestViewByID(ctx context.Context, id int64) (store.HostingRequestView, error)
 }
 
 //go:embed templates static
@@ -50,7 +55,7 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 
 // Portal serves the portal routes.
 type Portal struct {
-	guard     Guard
+	service   Service
 	store     Store
 	tenants   *tenant.Service
 	log       *slog.Logger
@@ -58,21 +63,21 @@ type Portal struct {
 	publicURL string
 }
 
-// New returns a Portal that authenticates with guard and reads st. Without a
+// New returns a Portal that authenticates with service and reads st. Without a
 // known external address, absolute links such as team invitations are relative.
-func New(guard Guard, st Store, log *slog.Logger) *Portal {
-	return NewWithPublicURL(guard, st, log, "")
+func New(service Service, st Store, log *slog.Logger) *Portal {
+	return NewWithPublicURL(service, st, log, "")
 }
 
 // NewWithPublicURL returns a Portal whose absolute links are built from base,
 // appd's external address such as https://appd.example.
-func NewWithPublicURL(guard Guard, st Store, log *slog.Logger, base string) *Portal {
+func NewWithPublicURL(service Service, st Store, log *slog.Logger, base string) *Portal {
 	sub, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(err) // the embedded tree is fixed at build time
 	}
 	return &Portal{
-		guard:     guard,
+		service:   service,
 		store:     st,
 		tenants:   tenant.New(st),
 		log:       log,
@@ -115,6 +120,8 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/team/leave", p.protected(p.leaveTeam))
 	mux.Handle("GET /portal/invites/accept", p.protected(p.inviteAcceptPage))
 	mux.Handle("POST /portal/invites/accept", p.protected(p.acceptInvite))
+	mux.Handle("GET /portal/admin/requests", p.protected(p.requestsPage))
+	mux.Handle("POST /portal/admin/requests/{id}/{decision}", p.protected(p.decideRequest))
 }
 
 // secure sets the headers every portal response carries. Cache-Control is
@@ -134,15 +141,16 @@ func secure(next http.Handler) http.Handler {
 
 // request is what a handler knows once the caller is signed in and their
 // tenant is resolved. all holds every tenant the caller belongs to, for the
-// navigation's workspace switcher.
+// navigation's workspace switcher. Admin is decided server-side from configuration.
 type request struct {
 	user   store.User
 	tenant tenant.Tenant
 	all    []tenant.Tenant
+	admin  bool
 }
 
 func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) http.Handler {
-	return secure(p.guard.RequirePage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return secure(p.service.RequirePage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := auth.UserFrom(r.Context())
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -156,7 +164,7 @@ func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) 
 			p.log.Warn("resolve portal tenant", "user", user.ID, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		default:
-			h(w, r, request{user: user, tenant: t, all: all})
+			h(w, r, request{user: user, tenant: t, all: all, admin: p.service.IsPlatformAdmin(user)})
 		}
 	})))
 }
@@ -205,7 +213,10 @@ var (
 	pageTemplates = map[string]*template.Template{
 		"overview": parse("overview"), "servers": parse("servers"),
 		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
+		"requests": parse("requests"), "forbidden": parse("forbidden"),
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))
+	// requestsTemplate renders the request table, or one row of it, alone.
+	requestsTemplate = template.Must(template.New("requests.html").Funcs(funcs).ParseFS(assets, "templates/requests.html"))
 )

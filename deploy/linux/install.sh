@@ -2,6 +2,7 @@
 # Install or update hostd and AssettoServer on an existing Linux server.
 #
 # Usage: sudo ./install.sh [--cfg DIR] [--hostd-archive FILE | --hostd-version vX.Y.Z]
+#                        [--agent-url URL --agent-credential-file FILE]
 #
 #   --cfg DIR             Install server_cfg.ini, entry_list.ini and extra_cfg.yml
 #                         from DIR. Needed on the first install; on later runs the
@@ -10,6 +11,13 @@
 #                         release's SHA256SUMS in the same folder. For servers
 #                         that can't reach GitHub.
 #   --hostd-version TAG   hostd release to download (default below).
+#   --agent-url URL       appd base URL to enroll this server with (issue #61).
+#                         Needs --agent-credential-file; together they add
+#                         -agent and -agent-credential-file to hostd.service
+#                         through a systemd drop-in, leaving the unit itself alone.
+#   --agent-credential-file FILE
+#                         credential minted for this server by a platform admin;
+#                         installed as /etc/hostd-agent-credential (mode 600).
 #
 # Safe to re-run: it converges to the same end state, and restarts hostd only
 # when something it installs changed. Tested on Ubuntu 24.04. See README.md.
@@ -25,16 +33,23 @@ source "$HERE/assettoserver.env"
 PREFIX="/opt/assettoserver"
 BIN="/usr/local/bin/hostd"
 UNIT="/etc/systemd/system/hostd.service"
+DROPIN_DIR="/etc/systemd/system/hostd.service.d"
+DROPIN="$DROPIN_DIR/agent.conf"
+CREDENTIAL_DEST="/etc/hostd-agent-credential"
 SERVICE_USER="acserver"
 
 cfg_dir=""
 hostd_archive=""
+agent_url=""
+agent_credential_file=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cfg) cfg_dir="${2:?--cfg needs a directory}"; shift 2 ;;
     --hostd-archive) hostd_archive="${2:?--hostd-archive needs a file}"; shift 2 ;;
     --hostd-version) HOSTD_VERSION="${2:?--hostd-version needs a tag}"; shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    --agent-url) agent_url="${2:?--agent-url needs a URL}"; shift 2 ;;
+    --agent-credential-file) agent_credential_file="${2:?--agent-credential-file needs a file}"; shift 2 ;;
+    -h|--help) awk 'NR>1 && /^set -euo pipefail/{exit} NR>1' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -46,6 +61,19 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [[ "$(uname -m)" == "x86_64" ]] || die "only x86_64 is supported (got $(uname -m))"
 command -v apt-get >/dev/null || die "apt-get not found: on other distributions install libicu, curl and tar, then follow README.md by hand"
 [[ -f "$HERE/hostd.service" ]] || die "hostd.service not found next to this script"
+
+# The two enrollment flags go together, and the URL must not send the credential
+# in clear text except to a loopback appd. Check before touching the system.
+if [[ -n "$agent_url" || -n "$agent_credential_file" ]]; then
+  [[ -n "$agent_url" && -n "$agent_credential_file" ]] ||
+    die "--agent-url and --agent-credential-file must be given together"
+  case "$agent_url" in
+    https://*) ;;
+    http://127.*|http://localhost*) ;;
+    *) die "--agent-url must start with https:// (http:// is only allowed for 127.* or localhost), got: $agent_url" ;;
+  esac
+  [[ -f "$agent_credential_file" ]] || die "$agent_credential_file not found"
+fi
 
 # Check the config before touching the system, so a bad --cfg changes nothing.
 if [[ -n "$cfg_dir" ]]; then
@@ -123,6 +151,31 @@ chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX"
 if ! cmp -s "$HERE/hostd.service" "$UNIT"; then
   install -m 644 "$HERE/hostd.service" "$UNIT"; changed=1
 fi
+
+# Enrollment lives in a drop-in, so hostd.service stays exactly as shipped. A
+# drop-in cannot append to ExecStart, so it clears it and restates the shipped
+# line with -agent and the credential file added. Without the flags the drop-in
+# is left as it is.
+if [[ -n "$agent_url" ]]; then
+  log "Enrolling this server with appd at $agent_url"
+  if ! cmp -s "$agent_credential_file" "$CREDENTIAL_DEST"; then
+    install -m 600 -o "$SERVICE_USER" "$agent_credential_file" "$CREDENTIAL_DEST"; changed=1
+  else
+    chown "$SERVICE_USER" "$CREDENTIAL_DEST"
+    chmod 600 "$CREDENTIAL_DEST"
+  fi
+  install -d -m 755 "$DROPIN_DIR"
+  exec_line="$(sed -n 's/^ExecStart=//p' "$HERE/hostd.service")"
+  [[ -n "$exec_line" ]] || die "hostd.service has no ExecStart line"
+  rendered="$(mktemp)"
+  printf '[Service]\nExecStart=\nExecStart=%s -agent %s -agent-credential-file %s\n' \
+    "$exec_line" "$agent_url" "$CREDENTIAL_DEST" > "$rendered"
+  if ! cmp -s "$rendered" "$DROPIN"; then
+    install -m 644 "$rendered" "$DROPIN"; changed=1
+  fi
+  rm -f "$rendered"
+fi
+
 systemctl daemon-reload
 systemctl enable -q hostd
 
