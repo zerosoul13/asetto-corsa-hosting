@@ -15,15 +15,19 @@ SERVER_DIR=""
 
 log() { printf '==> %s\n' "$*"; }
 
+# CI logs are public. AssettoServer logs the host's public IP in its invite
+# link, so mask every IPv4 address before printing a log.
+redact_ips() { sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/x.x.x.x/g'; }
+
 dump_logs() {
   if [[ -n "$HOSTD_LOG" && -f "$HOSTD_LOG" ]]; then
     printf '\n--- hostd log (last 50 lines) ---\n' >&2
-    tail -n 50 "$HOSTD_LOG" >&2
+    tail -n 50 "$HOSTD_LOG" | redact_ips >&2
   fi
   if [[ -n "$SERVER_DIR" && -d "$SERVER_DIR" ]]; then
     while IFS= read -r -d '' file; do
       printf '\n--- AssettoServer log: %s (last 50 lines) ---\n' "$file" >&2
-      tail -n 50 "$file" >&2
+      tail -n 50 "$file" | redact_ips >&2
     done < <(find "$SERVER_DIR" -type f -iname '*.log' -print0)
   fi
 }
@@ -34,10 +38,19 @@ fail() {
   exit 1
 }
 
+# Prints the PIDs of processes started from this run's AssettoServer binary.
+# It reads /proc directly so the runner needs neither pgrep nor python3.
 server_processes() {
-  local pattern
-  pattern="$(python3 -c 'import re, sys; print(re.escape(sys.argv[1]))' "$SERVER_DIR/AssettoServer")"
-  pgrep -f -- "$pattern" || true
+  local cmdline_file exe argv0
+  exe="$SERVER_DIR/AssettoServer"
+  for cmdline_file in /proc/[0-9]*/cmdline; do
+    argv0=""
+    IFS= read -r -d '' argv0 2>/dev/null <"$cmdline_file" || true
+    if [[ "$argv0" == "$exe" ]]; then
+      cmdline_file="${cmdline_file#/proc/}"
+      printf '%s\n' "${cmdline_file%/cmdline}"
+    fi
+  done
 }
 
 stop_server_processes() {
@@ -76,8 +89,8 @@ trap 'status=$?; dump_logs; exit "$status"' ERR
 
 [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "SMOKE_TIMEOUT must be a positive number of seconds"
 command -v curl >/dev/null || fail "curl is required"
-command -v python3 >/dev/null || fail "python3 is required to allocate isolated game ports"
-command -v pgrep >/dev/null || fail "pgrep is required to verify server cleanup"
+command -v go >/dev/null || fail "go is required to build hostd"
+[[ -d /proc/self ]] || fail "/proc is required to verify server cleanup"
 
 WORK="$(mktemp -d)"
 HOSTD_LOG="$WORK/hostd.log"
@@ -103,47 +116,11 @@ tar -xzf "$ARCHIVE" -C "$SERVER_DIR"
 [[ -x "$SERVER_DIR/AssettoServer" ]] ||
   fail "AssettoServer binary not found at $SERVER_DIR/AssettoServer"
 cp -R "$HERE/examples/cfg" "$SERVER_DIR/cfg"
-admin_password="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+admin_password="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 sed -i "s/^ADMIN_PASSWORD=CHANGE_ME$/ADMIN_PASSWORD=$admin_password/" \
   "$SERVER_DIR/cfg/server_cfg.ini"
 
-mapfile -t ports < <(python3 - <<'PY'
-import socket
-
-ports = []
-held = []
-try:
-    while len(ports) < 2:
-        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        held.extend((tcp, udp))
-        tcp.bind(("0.0.0.0", 0))
-        port = tcp.getsockname()[1]
-        try:
-            udp.bind(("0.0.0.0", port))
-        except OSError:
-            continue
-        if port not in ports:
-            ports.append(port)
-    while True:
-        admin = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            admin.bind(("127.0.0.1", 0))
-        except OSError:
-            admin.close()
-            continue
-        admin_port = admin.getsockname()[1]
-        if admin_port not in ports:
-            held.append(admin)
-            ports.append(admin_port)
-            break
-        admin.close()
-    print(*ports, sep="\n")
-finally:
-    for sock in held:
-        sock.close()
-PY
-)
+mapfile -t ports < <(cd "$ROOT" && go run "$HERE/freeports.go")
 [[ "${#ports[@]}" -eq 3 ]] || fail "could not allocate isolated game-server and hostd ports"
 sed -i \
   -e "s/^UDP_PORT=.*/UDP_PORT=${ports[0]}/" \
@@ -187,6 +164,10 @@ while (( SECONDS < deadline )); do
   sleep 1
 done
 [[ "$running" == true ]] || fail "hostd did not report Running within ${TIMEOUT}s"
+# Without this, the leftover-process check at the end would pass even if
+# server_processes could not see the server at all.
+[[ -n "$(server_processes)" ]] ||
+  fail "hostd reports Running but no process runs $SERVER_DIR/AssettoServer"
 
 log "Sending SIGTERM to hostd for a clean shutdown"
 kill -TERM "$HOSTD_PID"
@@ -196,8 +177,8 @@ for _ in {1..20}; do
     exited=true
     break
   fi
-  process_state="$(ps -o stat= -p "$HOSTD_PID" 2>/dev/null || true)"
-  if [[ "$process_state" == Z* ]]; then
+  process_stat="$(cat "/proc/$HOSTD_PID/stat" 2>/dev/null || true)"
+  if [[ "${process_stat##*) }" == Z* ]]; then
     exited=true
     break
   fi
