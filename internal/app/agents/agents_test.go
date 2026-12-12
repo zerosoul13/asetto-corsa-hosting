@@ -445,10 +445,7 @@ func TestRevalidationClosesWhenTheRowIsGone(t *testing.T) {
 	f, svc, id, _ := flakyRig(t)
 	f.missing.Store(true)
 	f.armed.Store(true)
-	eventually(t, "closed", func() bool {
-		_, err := svc.Send(t.Context(), id, agent.ActionStart)
-		return errors.Is(err, agents.ErrNotConnected)
-	})
+	eventually(t, "closed", func() bool { return !svc.Connected(id) })
 }
 
 func TestRevalidationClosesAfterThreeConsecutiveErrorsButNotTwo(t *testing.T) {
@@ -456,14 +453,11 @@ func TestRevalidationClosesAfterThreeConsecutiveErrorsButNotTwo(t *testing.T) {
 	f.failures.Store(2)
 	f.armed.Store(true)
 	time.Sleep(150 * time.Millisecond) // many revalidation ticks: two failures, then success
-	if _, err := svc.Send(context.Background(), id, "bogus"); errors.Is(err, agents.ErrNotConnected) {
+	if !svc.Connected(id) {
 		t.Fatal("two errors must not drop the connection")
 	}
 	f.failures.Store(1 << 20)
-	eventually(t, "closed after persistent errors", func() bool {
-		_, err := svc.Send(t.Context(), id, agent.ActionStart)
-		return errors.Is(err, agents.ErrNotConnected)
-	})
+	eventually(t, "closed after persistent errors", func() bool { return !svc.Connected(id) })
 }
 
 func TestUnknownFrameTypeDropsTheConnection(t *testing.T) {
@@ -479,4 +473,55 @@ func TestUnknownFrameTypeDropsTheConnection(t *testing.T) {
 		_, err := rw.Read(make([]byte, 1))
 		return err != nil
 	})
+}
+
+// Revoking takes effect on the next command, not on the next 30 s recheck:
+// appd must never drive a VM whose credential is revoked (statechart rule
+// NoCommandAfterRevoke).
+func TestSendRefusesARevokedVMAndClosesItsChannel(t *testing.T) {
+	r := newRig(t, agents.Options{}) // default Revalidate: the recheck must not be what saves us
+	r.connect(t, nil)
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+	if err := r.st.RevokeAgent(context.Background(), r.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Send(t.Context(), r.id, agent.ActionStart); !errors.Is(err, agents.ErrRevoked) {
+		t.Fatalf("send after revoke: err = %v, want ErrRevoked", err)
+	}
+	if r.svc.Connected(r.id) {
+		t.Fatal("a refused revoked VM must lose its channel at once")
+	}
+	if got := r.svc.View(r.id).State; got != agents.Unknown {
+		t.Fatalf("view after refused send = %q, want Unknown", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := r.sup.Status().State; got != lifecycle.Stopped {
+		t.Fatalf("supervisor state after refused send = %v, want Stopped", got)
+	}
+}
+
+// A lookup error must refuse the command (fail closed) without dropping a
+// channel that the revalidation policy would keep.
+func TestSendFailsClosedOnACredentialLookupError(t *testing.T) {
+	f := &flaky{Store: openStore(t)}
+	// An hour between rechecks: only Send consults the store here.
+	svc := agents.New(f, agents.Options{AllowInsecure: true, Revalidate: time.Hour})
+	t.Cleanup(svc.Close)
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+	id, cred, err := agents.Mint(context.Background(), f.Store, "vm", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := upgrade(t, srv.URL, cred); status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d", status)
+	}
+	f.failures.Store(1)
+	f.armed.Store(true)
+	if _, err := svc.Send(t.Context(), id, agent.ActionStart); err == nil || errors.Is(err, agents.ErrNotConnected) {
+		t.Fatalf("send with lookup error: err = %v, want the lookup error", err)
+	}
+	if !svc.Connected(id) {
+		t.Fatal("one lookup error must not drop the channel")
+	}
 }

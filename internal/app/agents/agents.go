@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -43,6 +44,9 @@ var (
 	ErrBadAction = errors.New("agents: unknown action")
 	// ErrBusy means too many commands are already waiting on that VM.
 	ErrBusy = errors.New("agents: too many commands in flight")
+	// ErrRevoked means the VM's credential was revoked or removed; appd
+	// refused the command and closed the VM's channel.
+	ErrRevoked = errors.New("agents: vm credential is revoked")
 )
 
 // Store is the credential storage the service needs; *store.Store satisfies it.
@@ -146,6 +150,13 @@ func (s *Service) View(id string) View {
 	return View{State: state, LastSeen: seen}
 }
 
+// Connected reports whether the VM holds a live channel right now.
+func (s *Service) Connected(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[id] != nil
+}
+
 // Send runs an action on the VM's hostd and waits for its answer. hostd puts
 // the command through its lifecycle supervisor like a local one.
 func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
@@ -157,6 +168,23 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	s.mu.Unlock()
 	if sess == nil {
 		return Result{}, ErrNotConnected
+	}
+	// The 30 s recheck bounds how long a revoked VM stays connected, but a
+	// command must never wait for it: re-read the credential first, and fail
+	// closed if it cannot be read.
+	a, err := s.st.AgentByID(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound) || (err == nil && a.Revoked):
+		s.opt.Log.Info("command refused: agent credential revoked or removed; closing", "agent", id)
+		s.mu.Lock()
+		if s.sessions[id] == sess {
+			delete(s.sessions, id) // gone now, not when the read loop notices
+		}
+		s.mu.Unlock()
+		sess.close()
+		return Result{}, ErrRevoked
+	case err != nil:
+		return Result{}, fmt.Errorf("agents: check credential before command: %w", err)
 	}
 	return sess.send(ctx, action)
 }
