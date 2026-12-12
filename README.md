@@ -1,82 +1,68 @@
 # Assetto Corsa Hosting Platform
 
-A self-hosted gaming platform for running, managing, and improving private Assetto Corsa matches.
+Host private Assetto Corsa races for your friends, club or team on hardware you already own, with no hosting subscription.
 
-## Our Mission
+You need your own copy of Assetto Corsa, and so does every player. This project runs the dedicated server ([AssettoServer](https://github.com/compujuckel/AssettoServer)) and makes it easy to operate. It does not replace the game.
 
-Make it practical to host your own Assetto Corsa games with the people you trust, without depending on a subscription for the hosting experience.
+## Why host it yourself
 
-This project brings useful components together behind one platform: game-server hosting, private match management, in-house mods, team communication, and race leaderboards. The goal is to harness the compute you already control while keeping operations reliable enough for serious in-house use.
+- **No monthly bill.** Use a spare PC, a home server or a Linux VM you already pay for.
+- **Private by default.** Friends join over [Tailscale](https://tailscale.com), a private network, with no ports opened to the internet. Opening a public port is an explicit choice, never automatic.
+- **You keep control.** Your server, your car and track list, your mods and your race data. Nothing is locked inside someone else's service.
+- **One click for players, not one hour of setup.** A copyable join link, a server that reports Running only when players can actually connect, and clear messages when a network port is blocked.
+- **Built like production software.** Every change passes required quality gates: tests, an enforced coverage and complexity ratchet, mutation testing, a formal TLA+ model of the server lifecycle, a smoke test against the real AssettoServer on Linux, dependency and secret scanning.
 
-## What We Want to Enable
+## What works today
 
-- **Own-hosted game servers**: Run and manage Assetto Corsa matches on infrastructure you control.
-- **Private matches**: Create trusted environments for friends, clubs, and teams.
-- **In-house mods**: Develop and distribute approved modifications through a controlled platform workflow.
-- **Team communication**: Integrate private voice communication, with Discord considered for early team audio support.
-- **Race improvement**: Record race results and expose leaderboards that help teams analyze progress and compete constructively.
-- **Data portability**: Give users ownership of exportable performance data for future analysis and AI-assisted coaching.
-- **Operational confidence**: Use monitoring, quality gates, formal lifecycle checks, testing, and secure infrastructure foundations from the beginning.
+**For a group running its own server (`hostd`, Windows or Linux):**
 
-## Why Self-Hosting
+| Feature | What you get |
+| --- | --- |
+| Server control | Start, stop and retry from a web screen. "Running" means the server finished starting, not just that the process exists. Optional start on boot. |
+| Join links | Copyable internet and Tailscale links for players. |
+| Reachability check | Says which port or firewall rule is blocking players, and how to fix it. |
+| Content inventory | Lists installed cars and tracks as official (Kunos), third-party, or do-not-share. |
+| Match setup | Edit track, cars and sessions from the screen; the server restarts safely around the change. |
+| Remote admin | The admin screen over Tailscale, behind a password. |
+| Linux install | `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md). |
+| Monitoring | Prometheus metrics for server starts, stops and time to ready. |
+| Releases | Versioned Windows and Linux builds with SHA-256 checksums. |
 
-Self-hosting gives teams and enthusiasts a way to avoid recurring platform subscriptions, use existing compute, control networking and access, and keep private matches under their own administration.
+**For the hosted platform (`appd`, Linux), the foundation is in place but has no screens yet:**
 
-Self-hosting still has real operational responsibilities: updates, networking, storage, security, backups, and server reliability. This project takes those requirements seriously rather than presenting one-click hosting as a magic solution.
+| Feature | What you get |
+| --- | --- |
+| Server connection | Each server dials out to `appd` over an authenticated, encrypted channel (no inbound ports). `appd` sees its status and can start, stop and reconfigure it. Credentials are revocable. |
+| Sign-in | OpenID Connect sign-in, tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in and `hostd -client login` from a terminal. |
+| Backups | Online backup and safe restore of the `appd` database. |
 
-## Enterprise Mindset
+## What's next
 
-Although the initial target is a small team or group of friends, the platform is being designed with an enterprise foundation:
+Progress is tracked in GitHub milestones. Each milestone ends in something a person can use.
 
-- Identity and tenant isolation.
-- Role-based administrative access.
-- Reproducible infrastructure and deployments.
-- Private CI/CD with required quality gates.
-- Structured logging and Prometheus metrics.
-- Fleet-managed monitoring configuration.
-- TLA+ lifecycle modeling, mutation testing, integration testing, and real-server smoke tests.
-- Explicit failure states, recovery actions, audit evidence, and low-noise telemetry.
-- Incremental delivery of complete components instead of a disposable prototype.
+| Milestone | Outcome | Status |
+| --- | --- | --- |
+| [M1 · Your group's Linux server](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/1) | A group runs its own server on Linux; friends join over Tailscale. | Mostly done |
+| [M2 · Accounts, tenants and teams](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/2) | People sign in, get their own space, form teams, and request hosting. The first web portal screens. | In progress |
+| [M3 · One-click server per tenant](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/3) | An approved request gets a running server automatically, on Proxmox or an existing machine. | Foundation built |
+| [M4 · Play together](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/4) | Players publish what content they have; a group picks a car, track and event everyone can join. | Planned |
+| [M5 · Operate the platform](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/5) | Logs, metrics and alerts for every server, with tenant data kept separate. | Planned |
+| [M6 · Race results and improvement](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/6) | Results, leaderboards, data export, and opt-in driving reviews. | Planned |
+| [Delivery pipeline](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/7) | CI stays fast and trustworthy as the project grows. | Ongoing |
 
-## Platform Direction
+Design docs record decisions and why; they don't keep task lists. New ideas start as an issue.
 
-The current proof of concept is a Go-based `hostd` service for one Assetto Corsa server process on a Windows host. It provides lifecycle controls, readiness-aware startup, optional auto-start, reachability checks, join links, and an installed-content inventory. It also runs on Linux: AssettoServer and `hostd` were validated on an Ubuntu 24.04 Proxmox VM, where a player joined over Tailscale (#42).
+## How it's built
 
-Linux virtual machines are the intended service-provider target for scalable, repeatable hosting. The runtime works on Linux. The multi-tenant platform built on it is described in [the Linux VM platform design](docs/linux-vm-platform-design.md).
+- **Two programs.** `hostd` runs next to each game server and controls it. `appd` is the platform server: accounts, tenants, and the connection to every `hostd`.
+- **Private networking first.** Servers dial out to `appd`; nothing needs an inbound port.
+- **Tenant isolation on the server.** Ownership is always checked server-side, never taken from the request.
+- **No passwords stored.** Sign-in goes through a standard OpenID Connect provider you host.
+- **One solid piece at a time.** Each change ships working behaviour, tests and docs together.
 
-## Roadmap
+Self-hosting still means owning updates, networking, storage, backups and security. This project makes those visible and documented instead of pretending they don't exist.
 
-- [M1 · Your group's Linux server](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/1): a group runs its own Assetto Corsa server on Linux.
-- [M2 · Accounts, tenants and teams](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/2): people sign in, own a tenant, and join teams.
-- [M3 · One-click server per tenant](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/3): a tenant gets its own server without operator hand-work.
-- [M4 · Play together](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/4): matchmaking, community maps, and team voice.
-- [M5 · Operate the platform](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/5): the operator can observe and run the fleet.
-- [M6 · Race results and improvement](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/6): race results, leaderboards, exports, and reviews.
-- [Delivery pipeline](https://github.com/zerosoul13/asetto-corsa-hosting/milestone/7): CI and runner quality gates.
-
-Work is tracked in GitHub issues and milestones. Design docs record decisions and why; they don't keep task lists. New ideas start as an issue.
-
-## Component Principles
-
-- **Admin operations are controlled**: Only authorized platform team members manage hosting infrastructure and instance lifecycle.
-- **Tenant information is scoped**: Users see only their workspace and approved statistics.
-- **Public exposure is deliberate**: Private networking is preferred; public port forwarding is explicit rather than automatic.
-- **One solid component at a time**: Each increment should include working behavior, UI updates when applicable, tests, and operational evidence.
-- **Users retain useful data**: Future exports and performance data are designed to remain portable and user-controlled.
-
-## Project Status
-
-This repository contains a working host-side proof of concept alongside design documentation for the broader hosted platform. The current `hostd` capabilities include:
-
-- Start, stop, and retry a server process; report `Running` only after its configured ready signal. `-auto-start` optionally starts the server when `hostd` starts.
-- A local admin screen with server and network reachability status, copyable internet and Tailscale join links, and installed car/track inventory classified as Kunos, third-party, or do not share.
-- Loopback-only `/metrics` endpoint with lifecycle transition counters and readiness/stop duration histograms.
-- Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in and `-admin-password-file`.
-- A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
-- A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
-- `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown, a SQLite store with migrations and optional OIDC sign-in. It has no other product features yet, and release builds publish it for Linux only.
-- `hostd -agent <appd url> -agent-credential-file <file>` dials out to `appd` and keeps one authenticated agent channel: status and heartbeats go up, start and stop commands run through the lifecycle supervisor, and apply commands update the match configuration. See [Agent channel](#agent-channel).
-- Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
+## Project status details
 
 ### Admin screen over Tailscale
 
@@ -111,7 +97,7 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
+- Not yet: an `appd` screen or API that shows VM state and sends commands. It comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
 
 ### Sign-in with OIDC
 
@@ -160,10 +146,6 @@ Relevant design documents:
 - [Polished onboarding UI](docs/onboarding-ui-design.md)
 - [Changelog](CHANGELOG.md)
 
-## Repository Goals
-
-The first host-side component is implemented as a working proof of concept.
-
 ## Contributing
 
 Contributions should preserve the platform's core boundaries:
@@ -177,4 +159,4 @@ Contributions should preserve the platform's core boundaries:
 
 ## License
 
-License details have not been selected for this project yet.
+No license has been chosen yet ([issue #76](https://github.com/zerosoul13/asetto-corsa-hosting/issues/76)). Until one is, the code is published for reading, but it is not licensed for reuse or redistribution.
