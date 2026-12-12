@@ -89,6 +89,10 @@
 
 ## 2026-12-11
 
+### Breaking
+
+- **The admin screen over Tailscale now needs a password (#57).** A hostd started with `-allow-tailnet` and a Tailscale `-listen` address no longer starts until you also pass `-admin-password-file`. To upgrade, create an owner-only file holding 12 or more characters and add `-admin-password-file /path/to/file` to the hostd command or systemd `ExecStart`. See [the README](README.md#admin-screen-over-tailscale). Loopback setups, the default, need no change.
+
 ### Added
 
 - Added `-version` flags to hostd and appd (#98).

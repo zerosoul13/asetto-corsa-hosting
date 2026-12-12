@@ -110,7 +110,7 @@ The reachability check on hostd's screen tests these ports over Tailscale and te
 
 | Task | How |
 |---|---|
-| Open the admin screen (start, stop, match setup) | `ssh -L 8080:127.0.0.1:8080 <user>@<server>`, then http://localhost:8080. It listens on the server only and has no login. |
+| Open the admin screen (start, stop, match setup) | `ssh -L 8080:127.0.0.1:8080 <user>@<server>`, then http://localhost:8080. It listens on the server only and has no login. To reach it over Tailscale instead, see [Admin screen over Tailscale](../../README.md#admin-screen-over-tailscale). That requires a password file. |
 | Status | `systemctl status hostd` |
 | Logs (hostd and the game server) | `journalctl -u hostd -f` |
 | Change the config | Edit your copy, then run `install.sh --cfg ...` again. It restarts only if something changed. |
