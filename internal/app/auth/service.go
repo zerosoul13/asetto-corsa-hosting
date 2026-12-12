@@ -112,12 +112,16 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 	}
 	o, _ := canonicalOrigin(cfg.PublicURL)
 	cfg.PublicURL = o
-	return &Service{
-		cfg: cfg, origin: o, store: st, tenants: tenant.New(st), log: log, now: time.Now,
+	svc := &Service{
+		cfg: cfg, origin: o, store: st, log: log, now: time.Now,
 		client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect},
 		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
 		seen: map[string]seenUser{},
-	}, nil
+	}
+	// The tenant service reads through the same clock, so invitation expiry
+	// follows a clock a test injects here.
+	svc.tenants = tenant.NewWithClock(st, func() time.Time { return svc.now() })
+	return svc, nil
 }
 
 // API is the mux of authenticated routes, served under /api/. Register more
@@ -134,6 +138,15 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
+	s.api.Handle("POST /api/teams", http.HandlerFunc(s.handleCreateTeam))
+	s.api.Handle("PATCH /api/teams/{id}", http.HandlerFunc(s.handleRenameTeam))
+	s.api.Handle("DELETE /api/teams/{id}", http.HandlerFunc(s.handleDeleteTeam))
+	s.api.Handle("POST /api/teams/{id}/invites", http.HandlerFunc(s.handleCreateInvite))
+	s.api.Handle("POST /api/invites/accept", http.HandlerFunc(s.handleAcceptInvite))
+	s.api.Handle("GET /api/teams/{id}/members", http.HandlerFunc(s.handleTeamMembers))
+	s.api.Handle("DELETE /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleRemoveMember))
+	s.api.Handle("PATCH /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleSetMemberRole))
+	s.api.Handle("POST /api/teams/{id}/transfer", http.HandlerFunc(s.handleTransferOwnership))
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.HandleFunc("POST /logout", s.handleLogout)

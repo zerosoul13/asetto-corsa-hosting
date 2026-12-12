@@ -5,6 +5,7 @@
 ### Added
 
 - Added the appd portal shell (issue #80): Overview, Servers, Team and Settings with navigation and actions rendered from the caller's role in the current tenant, so a member gets no controls they cannot use and write requests are refused server-side. Pages are server-rendered Go templates with vendored htmx 2.0.11 (SHA-256 pinned by a test), a `script-src 'self'` content security policy, and skip link, landmarks and `aria-current` navigation. Signing in now redirects to `/portal/`, and `GET /` redirects there too.
+- Added team creation (issue #40): signed-in users create a team and become its owner, with owner/admin/member roles; owners and admins invite people through one-time tokens (only the SHA-256 hash is stored), members join by accepting an invite, and owners rename, delete, change roles or transfer ownership. Non-members always get 404 and members without the role get 403.
 - Added hosting-access requests (issue #46): tenant owners and admins submit a purpose and region, members read their tenant's requests, and platform admins listed in `-platform-admins-file` list, approve or deny them. Approval emits an event after the database commit; an event failure is logged and the approval stays committed.
 
 ## 2026-12-09
