@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added `deploy/linux/install-appd.sh`, `appd.service` and an example `appd.env`: one script installs appd as a hardened systemd service (dedicated user, release checksum check, config never overwritten), and the Linux deploy README has a runbook for HTTPS (`tailscale cert` or a public certificate), Autentico, the first platform admin and connecting hostd. Nothing was deployed.
 - Added the appd portal shell (issue #80): Overview, Servers, Team and Settings with navigation and actions rendered from the caller's role in the current tenant, so a member gets no controls they cannot use and write requests are refused server-side. Pages are server-rendered Go templates with vendored htmx 2.0.11 (SHA-256 pinned by a test), a `script-src 'self'` content security policy, and skip link, landmarks and `aria-current` navigation. Signing in now redirects to `/portal/`, and `GET /` redirects there too.
 - Added hosting-access requests (issue #46): tenant owners and admins submit a purpose and region, members read their tenant's requests, and platform admins listed in `-platform-admins-file` list, approve or deny them. Approval emits an event after the database commit; an event failure is logged and the approval stays committed.
 
