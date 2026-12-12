@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1 id="page-title">Overview</h1>
+<section class="card" aria-labelledby="workspace-title">
+  <h2 id="workspace-title" class="card-title">Workspace</h2>
+  <dl class="facts">
+    <div><dt>Name</dt><dd>{{.Tenant.Name}}</dd></div>
+    <div><dt>Type</dt><dd>{{.Tenant.Kind}}</dd></div>
+    <div><dt>Your role</dt><dd>{{.Role}}</dd></div>
+  </dl>
+</section>
+{{template "hosting" .Hosting}}
+{{end}}

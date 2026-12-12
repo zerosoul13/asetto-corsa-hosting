@@ -174,7 +174,7 @@ func TestSignInCreatesUserAndSessionThenResumesSameUser(t *testing.T) {
 	b := e.browser()
 
 	rec := b.signIn()
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Signed in") {
+	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("callback = %d %q", rec.Code, rec.Body.String())
 	}
 	if b.session() == nil {
@@ -366,7 +366,7 @@ func TestCallbackStateIsSingleUse(t *testing.T) {
 	b := e.browser()
 	target := b.startLogin()
 	loginCk := *b.cookies[loginCookie]
-	if rec := b.do(http.MethodGet, target, nil); rec.Code != http.StatusOK {
+	if rec := b.do(http.MethodGet, target, nil); rec.Code != http.StatusSeeOther {
 		t.Fatalf("first callback = %d", rec.Code)
 	}
 	b.cookies[loginCookie] = &loginCk // an attacker replaying the same cookie and URL
@@ -396,7 +396,7 @@ func TestLoginWhenProviderIsDownShowsRetryPageAndRecovers(t *testing.T) {
 	}
 	e.clock.advance(discoveryCooldown)
 	e.idp.SetDown(false)
-	if rec := b.signIn(); rec.Code != http.StatusOK {
+	if rec := b.signIn(); rec.Code != http.StatusSeeOther {
 		t.Fatalf("sign-in after recovery = %d", rec.Code)
 	}
 }
@@ -470,7 +470,7 @@ func TestBearerAndBrowserResolveTheSameUser(t *testing.T) {
 func TestPersonalTenantsAreCreatedAndScopedToTheAuthenticatedUser(t *testing.T) {
 	e := newEnv(t)
 	a := e.browser()
-	if rec := a.signIn(); rec.Code != http.StatusOK {
+	if rec := a.signIn(); rec.Code != http.StatusSeeOther {
 		t.Fatalf("sign-in = %d", rec.Code)
 	}
 

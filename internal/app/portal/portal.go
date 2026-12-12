@@ -1,0 +1,182 @@
+// Package portal serves appd's signed-in web portal: a persistent shell with
+// Overview, Servers, Team and Settings, rendered on the server from the
+// caller's role in the current tenant.
+//
+// Pages are html/template output that works without JavaScript. htmx, vendored
+// under static/, upgrades forms and refresh links to partial updates; an htmx
+// request goes through the same session, tenant and role checks as a page
+// request, and a fragment never contains a control the role cannot use. The
+// browser is never an authorization boundary: every write re-checks the role
+// against the database.
+package portal
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
+)
+
+// Guard authenticates browser requests: it lets a signed-in user through with
+// auth.UserFrom set and answers everyone else itself. *auth.Service
+// implements it with RequirePage.
+type Guard interface {
+	RequirePage(next http.Handler) http.Handler
+}
+
+// Store is the persistence the portal needs; *store.Store implements it.
+type Store interface {
+	tenant.Store
+	ListTenantHostingRequests(ctx context.Context, tenantID int64) ([]store.HostingRequest, error)
+	CreateHostingRequest(ctx context.Context, tenantID, requestedBy int64, purpose, region string) (store.HostingRequest, error)
+}
+
+//go:embed templates static
+var assets embed.FS
+
+// contentSecurityPolicy lets a page load only appd's own files. There is no
+// inline script or style and no eval, so htmx runs with allowEval off.
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+	"form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// Portal serves the portal routes.
+type Portal struct {
+	guard   Guard
+	store   Store
+	tenants *tenant.Service
+	log     *slog.Logger
+	static  http.Handler
+}
+
+// New returns a Portal that authenticates with guard and reads st.
+func New(guard Guard, st Store, log *slog.Logger) *Portal {
+	sub, err := fs.Sub(assets, "static")
+	if err != nil {
+		panic(err) // the embedded tree is fixed at build time
+	}
+	return &Portal{
+		guard: guard, store: st, tenants: tenant.New(st), log: log,
+		static: noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
+	}
+}
+
+// noListing answers 404 for a directory instead of listing it.
+func noListing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Register mounts the portal on mux. Every response carries the security
+// headers, including redirects and errors.
+func (p *Portal) Register(mux *http.ServeMux) {
+	mux.Handle("GET /{$}", secure(http.RedirectHandler("/portal/", http.StatusSeeOther)))
+	mux.Handle("/portal/", secure(http.HandlerFunc(http.NotFound)))
+	mux.Handle("GET /portal/static/", secure(p.static))
+	mux.Handle("GET /portal/{$}", p.page("overview", tenant.Member))
+	mux.Handle("GET /portal/servers", p.page("servers", tenant.Member))
+	mux.Handle("GET /portal/team", p.page("team", tenant.Member))
+	mux.Handle("GET /portal/settings", p.page("settings", tenant.Admin))
+	mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
+	mux.Handle("POST /portal/hosting-requests", p.protected(p.requestHosting))
+}
+
+// secure sets the headers every portal response carries. Cache-Control is
+// no-store for everything except the embedded static files.
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		if !strings.HasPrefix(r.URL.Path, "/portal/static/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// request is what a handler knows once the caller is signed in and their
+// tenant is resolved.
+type request struct {
+	user   store.User
+	tenant tenant.Tenant
+}
+
+func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) http.Handler {
+	return secure(p.guard.RequirePage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := auth.UserFrom(r.Context())
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		t, err := p.currentTenant(r, user)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			http.NotFound(w, r)
+		case err != nil:
+			p.log.Warn("resolve portal tenant", "user", user.ID, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		default:
+			h(w, r, request{user: user, tenant: t})
+		}
+	})))
+}
+
+// currentTenant is the tenant named by ?tenant=, which must be one the user
+// belongs to, or else their personal tenant. The role comes from the
+// database through the tenant service, never from the request.
+func (p *Portal) currentTenant(r *http.Request, user store.User) (tenant.Tenant, error) {
+	all, err := p.tenants.List(r.Context(), user)
+	if err != nil {
+		return tenant.Tenant{}, err
+	}
+	if raw := r.URL.Query().Get("tenant"); raw != "" {
+		id, perr := strconv.ParseInt(raw, 10, 64)
+		if perr != nil || id <= 0 {
+			return tenant.Tenant{}, store.ErrNotFound
+		}
+		return findTenant(all, func(t tenant.Tenant) bool { return t.ID == id })
+	}
+	if t, err := findTenant(all, func(t tenant.Tenant) bool { return t.Kind == tenant.Personal }); err == nil {
+		return t, nil
+	}
+	return findTenant(all, func(tenant.Tenant) bool { return true })
+}
+
+func findTenant(all []tenant.Tenant, match func(tenant.Tenant) bool) (tenant.Tenant, error) {
+	for _, t := range all {
+		if match(t) {
+			return t, nil
+		}
+	}
+	return tenant.Tenant{}, store.ErrNotFound
+}
+
+var funcs = template.FuncMap{"id": func(n int64) string { return strconv.FormatInt(n, 10) }}
+
+func parse(page string) *template.Template {
+	return template.Must(template.New("layout.html").Funcs(funcs).ParseFS(assets,
+		"templates/layout.html", "templates/hosting.html", "templates/"+page+".html"))
+}
+
+var (
+	pageTemplates = map[string]*template.Template{
+		"overview": parse("overview"), "servers": parse("servers"),
+		"team": parse("team"), "settings": parse("settings"),
+	}
+	fragmentTemplate = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
+)

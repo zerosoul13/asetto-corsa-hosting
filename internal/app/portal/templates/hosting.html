@@ -1,0 +1,40 @@
+{{define "hosting"}}<section class="card" id="hosting-access" aria-labelledby="hosting-title">
+  <div class="card-head">
+    <h2 id="hosting-title" class="card-title">Hosting access</h2>
+    <a class="btn btn-ghost" href="/portal/?tenant={{id .TenantID}}#hosting-access" hx-get="/portal/fragments/hosting-access?tenant={{id .TenantID}}" hx-target="#hosting-access" hx-swap="outerHTML">Refresh</a>
+  </div>
+  <p class="state state-{{.Tone}}" role="status"><span class="state-label">{{.State}}</span>
+    {{- if .Latest}}
+    {{- if eq .Latest.State "pending"}} Waiting for an operator to decide.
+    {{- else if eq .Latest.State "approved"}} Approved. Setting up a host is coming with issue #61.
+    {{- else if eq .Latest.State "denied"}} The request was denied. You can submit a new one.
+    {{- end}}
+    {{- else}} Hosting access has not been requested for this workspace.{{end}}</p>
+  {{with .Latest}}<dl class="facts">
+    <div><dt>Purpose</dt><dd>{{.Purpose}}</dd></div>
+    <div><dt>Region</dt><dd>{{.Region}}</dd></div>
+    <div><dt>Requested</dt><dd><time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.CreatedAt.Format "2006-01-02 15:04 MST"}}</time></dd></div>
+  </dl>{{end}}
+  {{if .Notice}}<p class="notice notice-bad" id="hosting-notice" role="alert">{{.Notice}}</p>{{end}}
+  {{if .ShowForm}}
+  <form class="form" method="post" action="/portal/hosting-requests?tenant={{id .TenantID}}" hx-post="/portal/hosting-requests?tenant={{id .TenantID}}" hx-target="#hosting-access" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <div class="field">
+      <label for="purpose">What is the server for?</label>
+      <textarea id="purpose" name="purpose" rows="3" maxlength="500" required{{if .PurposeErr}} aria-invalid="true" aria-describedby="purpose-error"{{end}}>{{.Purpose}}</textarea>
+      {{if .PurposeErr}}<p class="field-error" id="purpose-error" role="alert">{{.PurposeErr}}</p>{{end}}
+    </div>
+    <div class="field">
+      <label for="region">Region</label>
+      <select id="region" name="region" required{{if .RegionErr}} aria-invalid="true" aria-describedby="region-error"{{end}}>
+        <option value="">Choose a region</option>
+        {{$sel := .Region}}{{range .Regions}}<option value="{{.}}"{{if eq . $sel}} selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+      {{if .RegionErr}}<p class="field-error" id="region-error" role="alert">{{.RegionErr}}</p>{{end}}
+    </div>
+    <button class="btn btn-primary" type="submit">Request hosting access</button>
+  </form>
+  {{else if not .CanRequest}}
+  <p class="hint">Only a workspace owner or admin can ask for hosting access.</p>
+  {{end}}
+</section>{{end}}

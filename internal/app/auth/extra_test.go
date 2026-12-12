@@ -35,16 +35,6 @@ func TestProviderErrorCodeIsTruncatedInTheLog(t *testing.T) {
 	}
 }
 
-func TestSignedInPageEscapesTheDisplayName(t *testing.T) {
-	pg := signedInPage(`<script>alert(1)</script>`)
-	if strings.Contains(string(pg.Body), "<script>") {
-		t.Fatalf("name not escaped: %s", pg.Body)
-	}
-	if !strings.Contains(string(signedInPage("").Body), "Signed in.") {
-		t.Error("nameless greeting missing")
-	}
-}
-
 func TestLogoutReportsStoreFailure(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()

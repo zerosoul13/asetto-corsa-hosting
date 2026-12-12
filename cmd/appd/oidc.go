@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
 
@@ -170,5 +171,5 @@ func authRoutes(cfg config, db *store.Store, log *slog.Logger) ([]registrar, err
 	if err != nil {
 		return nil, err
 	}
-	return []registrar{svc}, nil
+	return []registrar{svc, portal.New(svc, db, log)}, nil
 }

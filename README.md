@@ -148,6 +148,16 @@ appd ... -platform-admins-file /etc/appd-platform-admins
 
 Approval is committed first, then one event goes to the provisioner. If the event fails, appd logs it and the approval stays committed: undoing a human decision because a downstream consumer was down would be worse, and the provisioner can reconcile from the approved requests.
 
+### Portal
+
+With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card to partial updates.
+
+- Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
+- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Servers and Team are honest placeholders that name the issue that will fill them (issue #50 and issue #40).
+- htmx 2.0.11 is vendored under `internal/app/portal/static/` and embedded in `appd`; it is never loaded from a CDN. Its SHA-256 is `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`, recorded in `htmx.min.js.sha256` and pinned by a test, so the file cannot change silently.
+- Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
+- Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, and everything reachable by keyboard.
+
 ### Design documents
 
 Relevant design documents:

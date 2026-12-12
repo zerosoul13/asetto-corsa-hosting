@@ -1,0 +1,8 @@
+{{define "content"}}
+<h1 id="page-title">Team</h1>
+<section class="card" aria-labelledby="team-title">
+  <h2 id="team-title" class="card-title">Members</h2>
+  <p>You are signed in as {{if .Account}}<strong>{{.Account}}</strong>{{else}}a member{{end}} with the {{.Role}} role in {{.Tenant.Name}}.</p>
+  <p class="placeholder">Coming with issue #40. Team creation and the member list will appear here.</p>
+</section>
+{{end}}
