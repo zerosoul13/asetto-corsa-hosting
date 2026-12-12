@@ -59,7 +59,7 @@ func (s *Service) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dropHeldSession(r)
-	renderPage(w, http.StatusOK, signedInPage(user.Name))
+	http.Redirect(w, r, "/portal/", http.StatusSeeOther)
 }
 
 // completeSignIn checks the callback against the stored login and returns the

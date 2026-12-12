@@ -100,6 +100,11 @@ func TestAuthRoutesOffWithoutIssuer(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("/login with sign-in off = %d, want 404", rec.Code)
 	}
+	rec = httptest.NewRecorder()
+	newHandler(openMigrated(t), nil, routes...).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portal/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/portal/ with sign-in off = %d, want 404", rec.Code)
+	}
 }
 
 func TestServerWithOIDCServesLoginAndGuardsTheAPI(t *testing.T) {
@@ -125,6 +130,14 @@ func TestServerWithOIDCServesLoginAndGuardsTheAPI(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/me", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("/api/me anonymous = %d, want 401", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/portal/", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("/portal/ anonymous = %d -> %q, want 303 to /login", rec.Code, rec.Header().Get("Location"))
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatal("portal response lacks the content security policy")
 	}
 }
 

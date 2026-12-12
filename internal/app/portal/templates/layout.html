@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false,"historyCacheSize":0,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true}]}'>
+<title>{{.Title}} · Asetto Corsa Hosting</title>
+<link rel="stylesheet" href="/portal/static/portal.css">
+<script src="/portal/static/htmx.min.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <p class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Asetto Corsa Hosting</span></p>
+    <div class="topbar-end">
+      <p class="badge"><span class="sr-only">Workspace: </span>{{.Tenant.Name}} <span class="badge-role"><span class="sr-only">Your role: </span>{{.Role}}</span></p>
+      <form class="inline" method="post" action="/logout">
+        <span class="account"><span class="sr-only">Signed in as </span>{{if .Account}}{{.Account}}{{else}}Your account{{end}}</span>
+        <button class="btn btn-ghost" type="submit">Sign out</button>
+      </form>
+    </div>
+  </div>
+  <nav aria-label="Primary" class="nav">
+    <ul>
+      {{range .Nav}}<li><a class="nav-link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
+      {{end}}
+    </ul>
+  </nav>
+</header>
+<main id="main" class="page">
+  {{template "content" .}}
+</main>
+</body>
+</html>

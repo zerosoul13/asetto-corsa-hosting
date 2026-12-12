@@ -63,8 +63,8 @@ func TestLoginFloodNeverLocksOutAFreshLogin(t *testing.T) {
 		t.Fatalf("pending logins = %d, cap 50", n)
 	}
 	fresh := e.browser()
-	if rec := fresh.signIn(); rec.Code != http.StatusOK {
-		t.Fatalf("fresh sign-in during a flood = %d, want 200", rec.Code)
+	if rec := fresh.signIn(); rec.Code != http.StatusSeeOther {
+		t.Fatalf("fresh sign-in during a flood = %d, want 303", rec.Code)
 	}
 	assertRetryPage(t, first.do(http.MethodGet, firstTarget, nil), http.StatusBadRequest) // oldest was evicted
 }

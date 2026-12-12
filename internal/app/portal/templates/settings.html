@@ -1,0 +1,11 @@
+{{define "content"}}
+<h1 id="page-title">Settings</h1>
+<section class="card" aria-labelledby="settings-title">
+  <h2 id="settings-title" class="card-title">Workspace settings</h2>
+  <dl class="facts">
+    <div><dt>Name</dt><dd>{{.Tenant.Name}}</dd></div>
+    <div><dt>Type</dt><dd>{{.Tenant.Kind}}</dd></div>
+  </dl>
+  <p class="placeholder">Coming with issue #40. Workspace settings will appear here; there is nothing to change yet.</p>
+</section>
+{{end}}

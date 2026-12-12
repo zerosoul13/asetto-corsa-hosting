@@ -34,18 +34,6 @@ var (
 	}
 )
 
-// signedInPage greets name, which comes from provider claims and is escaped.
-func signedInPage(name string) page {
-	who := "Signed in."
-	if name != "" {
-		who = "Signed in as <strong>" + template.HTMLEscapeString(name) + "</strong>."
-	}
-	return page{
-		Title: "Signed in",
-		Body:  template.HTML(who + `<form method="post" action="/logout"><p><button type="submit">Sign out</button></p></form>`), //nolint:gosec // G203: name is escaped above
-	}
-}
-
 func renderPage(w http.ResponseWriter, status int, pg page) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")

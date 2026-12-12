@@ -124,6 +124,27 @@ func (s *Service) writeAuthFailure(w http.ResponseWriter, err error) {
 	}
 }
 
+// RequirePage is Require for browser pages: it accepts only a session cookie,
+// never a bearer token, and sends a visitor without a valid session to the
+// sign-in page instead of answering with JSON. Like Require, it refuses
+// cross-origin writes made with the cookie.
+func (s *Service) RequirePage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, err := s.cookieUser(r)
+		switch {
+		case err == nil:
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		case errors.Is(err, errForbidden):
+			http.Error(w, "forbidden", http.StatusForbidden)
+		case errors.Is(err, errUnauthorized):
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		default:
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		}
+	})
+}
+
 func (s *Service) requestUser(r *http.Request) (store.User, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
 		scheme, token, ok := strings.Cut(h, " ")
@@ -132,6 +153,11 @@ func (s *Service) requestUser(r *http.Request) (store.User, error) {
 		}
 		return s.bearerUser(r.Context(), token)
 	}
+	return s.cookieUser(r)
+}
+
+// cookieUser authenticates the browser session cookie.
+func (s *Service) cookieUser(r *http.Request) (store.User, error) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return store.User{}, errUnauthorized
