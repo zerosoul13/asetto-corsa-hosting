@@ -1,6 +1,8 @@
 {{define "content"}}
 <h1 id="page-title">Servers</h1>
 {{with .Servers}}
+{{if .Added}}<p class="notice notice-ok" role="status">Server claimed. It now belongs to this workspace.</p>{{end}}
+{{if .CanAdd}}<p><a class="btn btn-primary" href="/portal/servers/add?tenant={{id $.Tenant.ID}}">Add server</a></p>{{end}}
 {{if .List}}
 {{range .List}}{{template "server-card" .}}
 {{end}}

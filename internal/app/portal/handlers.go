@@ -81,6 +81,7 @@ type pageView struct {
 	Invite     inviteView
 	Servers    serversView
 	Bootstrap  bootstrapView
+	AddServer  addServerView
 }
 
 func newPageView(c request, key, title string) pageView {
