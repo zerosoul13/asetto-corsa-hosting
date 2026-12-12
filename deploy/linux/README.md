@@ -171,7 +171,17 @@ To change a flag later, edit `/etc/appd/appd.env` and run `sudo systemctl restar
 
 ### 2. Give appd HTTPS
 
-Browsers need HTTPS because sign-in cookies are Secure. The agent channel needs more: `appd` refuses it unless `appd` itself serves TLS (`-tls-cert` and `-tls-key`). A TLS-terminating proxy is not supported yet. That includes `tailscale serve`: it hands plain HTTP to `appd`, and the agent channel is refused. So `appd` must hold the certificate in both setups below.
+Browsers need HTTPS because sign-in cookies are `__Host-`/`Secure`, and `-oidc-issuer` must be https. None of the options below for servers changes that: browser sign-in always needs a TLS source (appd's own certificate, or a proxy with a certificate).
+
+The agent channel, which carries each server's credential, is more flexible. `appd` accepts it over any of these: its own TLS (`-tls-cert` and `-tls-key`, setups (a) and (b) below), a TLS-terminating proxy named with `-trusted-proxy <CIDR>`, or plain HTTP between two tailnet addresses (always on, since WireGuard encrypts it). So a server on the tailnet can connect with `hostd -agent http://<machine>.<tailnet>.ts.net:8090` even before `appd` has a certificate.
+
+**Behind a proxy (`-trusted-proxy`)**
+
+Run the proxy on the `appd` host and trust only its address: add `-trusted-proxy 127.0.0.1/32` to `appd`. `appd` then accepts a plain request only from that peer when it carries `X-Forwarded-Proto: https`; it ignores `X-Forwarded-For`. A wider CIDR would let every host in it send the credential over plain HTTP, so keep it to the proxy. The channel is an HTTP upgrade, so the proxy must forward `Connection: Upgrade` and `Upgrade`:
+
+- Caddy: `reverse_proxy 127.0.0.1:8090` forwards upgrades and sets `X-Forwarded-Proto`.
+- nginx: `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header X-Forwarded-Proto $scheme;`.
+- `tailscale serve`: it is a TLS-terminating reverse proxy that can forward WebSocket upgrades, but this has not been verified against the agent channel, nor that it sets `X-Forwarded-Proto: https`. Test a connection before relying on it. If it does not set the header, use the tailnet transport above instead.
 
 **(a) Tailnet only, with `tailscale cert`**
 
@@ -198,7 +208,7 @@ In `appd.env` set:
 - Tailscale certificates last 90 days. `appd` reads the certificate only at start. Renew with the same `tailscale cert` command, then `sudo systemctl restart appd`. Put both in a monthly cron job or systemd timer.
 - Check it with `curl https://<machine>.<tailnet>.ts.net:8443/healthz` from another tailnet machine. The whole listener is TLS, so plain `http://` fails.
 
-`tailscale serve` still works for other services on the host. Autentico, below, can use it.
+`tailscale serve` also works for other services on the host. Autentico, below, can use it.
 
 **(b) A public host with its own certificate**
 

@@ -105,7 +105,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
-	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback host")
+	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback or tailnet host (Tailscale IP or .ts.net name)")
 	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600), required with -agent")
 	if err := fs.Parse(args); err != nil {
 		return c, err

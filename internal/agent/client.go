@@ -17,6 +17,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/tailnet"
 )
 
 // Controller is what the agent drives: the lifecycle supervisor, so a command
@@ -69,8 +70,9 @@ type Client struct {
 	rnd func(n int64) int64 // test hook; default math/rand/v2
 }
 
-// ValidateURL accepts https URLs, and http only for a loopback host, so a
-// credential never crosses a network in clear text.
+// ValidateURL accepts https URLs, and http only for a loopback host or a
+// tailnet host (a Tailscale IP or a .ts.net name, whose traffic WireGuard
+// already encrypts), so a credential never crosses a network in clear text.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -83,10 +85,10 @@ func ValidateURL(raw string) error {
 	case "https":
 		return nil
 	case "http":
-		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" {
+		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" || tailnet.IsHost(u.Hostname()) {
 			return nil
 		}
-		return fmt.Errorf("agent URL %q: http is only allowed for a loopback host; use https", u.Redacted())
+		return fmt.Errorf("agent URL %q: http is only allowed for a loopback or tailnet host; use https", u.Redacted())
 	}
 	return fmt.Errorf("agent URL %q must be https", u.Redacted())
 }
