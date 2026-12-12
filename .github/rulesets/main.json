@@ -36,7 +36,8 @@
           { "context": "mutation" },
           { "context": "vulncheck" },
           { "context": "dependency-review" },
-          { "context": "secret-scan" }
+          { "context": "secret-scan" },
+          { "context": "scorecard" }
         ]
       }
     }
