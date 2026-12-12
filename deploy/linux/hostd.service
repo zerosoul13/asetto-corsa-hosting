@@ -10,6 +10,9 @@
 # Install with install.sh next to this file (see README.md), or copy it to
 # /etc/systemd/system/ and run systemctl daemon-reload && systemctl enable --now hostd.
 # The admin screen listens on loopback only; reach it with ssh -L 8080:127.0.0.1:8080.
+# To reach it over Tailscale instead, create a password file (install -m 600 /dev/null
+# /etc/hostd-admin-password, then write 12+ characters into it, owned by acserver) and
+# change the ExecStart tail to: -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-admin-password
 [Unit]
 Description=hostd - Assetto Corsa server lifecycle
 Wants=network-online.target

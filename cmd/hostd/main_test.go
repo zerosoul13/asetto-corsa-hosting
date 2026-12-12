@@ -17,6 +17,7 @@ import (
 )
 
 func TestParseConfig(t *testing.T) {
+	pwFile := writePasswordFile(t, strings.Repeat("ab", 8))
 	c, err := parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-arg", "-c", "-server-arg", "cfg/server.ini", "-stop-grace", "3s"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil || !c.autoStart {
 		t.Fatalf("with -auto-start: config %+v, %v", c, err)
 	}
-	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet"}, io.Discard)
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet", "-admin-password-file", pwFile}, io.Discard)
 	if err != nil || !c.allowTailnet || c.listen != "100.101.102.103:8080" || c.tailnetHost != "100.101.102.103" {
 		t.Fatalf("with -allow-tailnet: config %+v, %v", c, err)
 	}
@@ -74,7 +75,7 @@ func TestParseConfig(t *testing.T) {
 		t.Fatalf("without -allow-tailnet: error = %v, want tailnet opt-in error", err)
 	}
 
-	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "tailnet:8080", "-allow-tailnet"}, io.Discard)
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "tailnet:8080", "-allow-tailnet", "-admin-password-file", pwFile}, io.Discard)
 	if err != nil || c.listen != "tailnet:8080" || c.tailnetHost != "" {
 		t.Fatalf("with symbolic tailnet listener: config %+v, %v", c, err)
 	}
@@ -167,7 +168,8 @@ func TestResolveTailnetListen(t *testing.T) {
 }
 
 func TestResolveTailnetListenLeavesLiteralIPUnchanged(t *testing.T) {
-	cfg, err := parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet"}, io.Discard)
+	pwFile := writePasswordFile(t, strings.Repeat("ab", 8))
+	cfg, err := parseConfig([]string{"-server-path", "/srv/ac/acServer", "-listen", "100.101.102.103:8080", "-allow-tailnet", "-admin-password-file", pwFile}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +231,7 @@ func TestAllowTailnetHelpWarnsAboutUnauthenticatedAccess(t *testing.T) {
 	if _, err := parseConfig([]string{"-h"}, &help); err == nil {
 		t.Fatal("help flag did not stop config parsing")
 	}
-	for _, warning := range []string{"-allow-tailnet", "no login", "anyone on your tailnet can control the server", "tailnet:PORT"} {
+	for _, warning := range []string{"-allow-tailnet", "no login", "-admin-password-file", "anyone on your tailnet can control the server", "tailnet:PORT"} {
 		if !strings.Contains(help.String(), warning) {
 			t.Errorf("help text lacks %q", warning)
 		}

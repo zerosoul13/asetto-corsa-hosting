@@ -31,11 +31,13 @@
           { "context": "lint" },
           { "context": "test" },
           { "context": "integration" },
+          { "context": "linux-smoke" },
           { "context": "tla" },
           { "context": "mutation" },
           { "context": "vulncheck" },
           { "context": "dependency-review" },
-          { "context": "secret-scan" }
+          { "context": "secret-scan" },
+          { "context": "scorecard" }
         ]
       }
     }

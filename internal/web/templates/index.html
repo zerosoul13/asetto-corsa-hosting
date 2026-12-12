@@ -49,7 +49,7 @@
 
 <main id="main" class="page">
   {{if .TailnetHost}}
-  <div class="notice notice-bad tailnet-warning" role="status">This screen is reachable from your tailnet. It has no login, so anyone on your tailnet can start and stop the server.</div>
+  <div class="notice notice-bad tailnet-warning" role="status">This screen is reachable from your tailnet. {{if .Protected}}It asks for the admin password, so only people who have it can start and stop the server.{{else}}It has no login, so anyone on your tailnet can start and stop the server.{{end}}</div>
   {{end}}
   <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
 

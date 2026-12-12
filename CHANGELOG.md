@@ -89,13 +89,19 @@
 
 ## 2026-12-11
 
+### Breaking
+
+- **The admin screen over Tailscale now needs a password (#57).** A hostd started with `-allow-tailnet` and a Tailscale `-listen` address no longer starts until you also pass `-admin-password-file`. To upgrade, create an owner-only file holding 12 or more characters and add `-admin-password-file /path/to/file` to the hostd command or systemd `ExecStart`. See [the README](README.md#admin-screen-over-tailscale). Loopback setups, the default, need no change.
+
 ### Added
 
 - Added a runner maintenance routine with owner and intervals to docs/private-github-runner.md (#71).
 - Added `-version` flags to hostd and appd (#98).
+- Added a Linux CI smoke test that builds `hostd`, runs it with the real AssettoServer 0.0.54, verifies readiness, and checks clean shutdown (#54).
 - Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
 - Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
+- Added `hostd -admin-password-file`: the admin screen now requires that password (HTTP Basic, any username) for requests that arrive off loopback, and hostd refuses to start on a non-loopback `-listen` without it (#57). Loopback is unchanged.
 - Added installed car and track inventory to the host screen, classifying content as Kunos, third-party, or do not share (PR #29).
 - Added a tag-triggered release workflow that publishes Windows and Linux hostd artifacts with SHA-256 checksums.
 - Added match setup (`/config`): pick track and layout, cars, max players and sessions from installed content only; "Save and apply" validates everything, rewrites only changed keys, regenerates `entry_list.ini`, and restarts a running server (Stop, save, Start), with "Restore previous config" from the `.bak` copies if it does not come back (#8, #10).
@@ -109,6 +115,7 @@
 
 ### Changed
 
+- The quality scorecard now enforces its baseline and is a required check: a coverage, complexity or mutation regression blocks the merge (#68). Two complexity regressions that merged while it was report only were fixed first.
 - Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.
 - CI skips the quality gates on documentation-only changes (#69). A required `changes` job classifies the diff with rename detection off, so renaming code to `.md` still runs every gate. `secret-scan` always runs.
 - The Linux deploy guide now clones the public repository and lets `install.sh` download `hostd` itself; `--hostd-archive` remains for servers that cannot reach this repository.

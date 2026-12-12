@@ -115,12 +115,9 @@ The `scorecard` CI job measures three things per package and in total, and compa
 
 The job writes a table of every metric, and the five most complex functions, to the job summary. Each metric is improved, same, regressed, new, or missing. A metric regresses when it is worse than the baseline by more than its family's tolerance in `tolerance` (default 0).
 
-The scorecard is report only: `"enforce": false`, and `scorecard` is not a required check. A regression shows in the summary and never fails the build. An unreadable tool output fails the job in either mode. Once enforcing, a missing metric fails the job like a regression, so measuring less cannot pass the gate; a pull request that deletes a package deletes its baseline keys too.
+The scorecard enforces: `"enforce": true`, and `scorecard` is a required check (#68). A regression fails the job and blocks the merge. An unreadable tool output fails the job too. A missing metric fails the job like a regression, so measuring less cannot pass the gate; a pull request that deletes a package deletes its baseline keys too. New packages show as new metrics and pass; add them to the baseline with `update`.
 
-To turn enforcement on:
-
-1. Set `"enforce": true` in `quality/baseline.json`.
-2. Add `{ "context": "scorecard" }` to the required status checks in `.github/rulesets/main.json`, and apply the ruleset.
+Enforcement started after mutation scores held identical across 8 consecutive `main` runs and coverage held identical across repeated runs of one commit. To pause it, set `"enforce": false` and remove `scorecard` from the ruleset's required checks.
 
 To raise the baseline after a change improves a number, regenerate the tool outputs as the job does, then run `go run ./tools/scorecard update` with the same `-baseline`, `-cover`, `-cyclo`, and `-mutation` flags. `update` only moves a metric toward better and adds new metrics. Commit the result. Never lower a baseline value to pass a pull request. Fix the regression instead.
 
