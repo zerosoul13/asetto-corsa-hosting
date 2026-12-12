@@ -20,6 +20,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 )
@@ -46,6 +47,7 @@ const (
 // Store is the persistence Service needs; *store.Store implements it.
 type Store interface {
 	tenant.Store
+	agents.Store
 	ResolveUser(ctx context.Context, issuer, subject, email, name string, now time.Time) (store.User, error)
 	CreateSession(ctx context.Context, tokenHash []byte, userID int64, now, expires time.Time) error
 	SessionUser(ctx context.Context, tokenHash []byte, now time.Time) (store.User, error)
@@ -54,6 +56,8 @@ type Store interface {
 	ListTenantHostingRequests(ctx context.Context, tenantID int64) ([]store.HostingRequest, error)
 	ListHostingRequests(ctx context.Context, state string) ([]store.HostingRequest, error)
 	DecideHostingRequest(ctx context.Context, id, decidedBy int64, state string, now time.Time) (store.HostingRequest, error)
+	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
+	TenantExists(ctx context.Context, tenantID int64) (bool, error)
 }
 
 // Service is appd's sign-in and API authentication.
@@ -112,12 +116,16 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 	}
 	o, _ := canonicalOrigin(cfg.PublicURL)
 	cfg.PublicURL = o
-	return &Service{
-		cfg: cfg, origin: o, store: st, tenants: tenant.New(st), log: log, now: time.Now,
+	svc := &Service{
+		cfg: cfg, origin: o, store: st, log: log, now: time.Now,
 		client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect},
 		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
 		seen: map[string]seenUser{},
-	}, nil
+	}
+	// The tenant service reads through the same clock, so invitation expiry
+	// follows a clock a test injects here.
+	svc.tenants = tenant.NewWithClock(st, func() time.Time { return svc.now() })
+	return svc, nil
 }
 
 // API is the mux of authenticated routes, served under /api/. Register more
@@ -131,9 +139,21 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
 	s.api.Handle("POST /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleCreateHostingRequest))
 	s.api.Handle("GET /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleTenantHostingRequests))
+	s.api.Handle("POST /api/admin/tenants/{id}/servers", http.HandlerFunc(s.handleEnrollServer))
+	s.api.Handle("DELETE /api/admin/servers/{agentID}", http.HandlerFunc(s.handleRevokeServer))
+	s.api.Handle("GET /api/tenants/{id}/servers", http.HandlerFunc(s.handleTenantServers))
 	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
+	s.api.Handle("POST /api/teams", http.HandlerFunc(s.handleCreateTeam))
+	s.api.Handle("PATCH /api/teams/{id}", http.HandlerFunc(s.handleRenameTeam))
+	s.api.Handle("DELETE /api/teams/{id}", http.HandlerFunc(s.handleDeleteTeam))
+	s.api.Handle("POST /api/teams/{id}/invites", http.HandlerFunc(s.handleCreateInvite))
+	s.api.Handle("POST /api/invites/accept", http.HandlerFunc(s.handleAcceptInvite))
+	s.api.Handle("GET /api/teams/{id}/members", http.HandlerFunc(s.handleTeamMembers))
+	s.api.Handle("DELETE /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleRemoveMember))
+	s.api.Handle("PATCH /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleSetMemberRole))
+	s.api.Handle("POST /api/teams/{id}/transfer", http.HandlerFunc(s.handleTransferOwnership))
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.HandleFunc("POST /logout", s.handleLogout)

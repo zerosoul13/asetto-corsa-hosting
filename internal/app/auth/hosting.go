@@ -113,14 +113,17 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func (s *Service) isPlatformAdmin(user store.User) bool {
+// IsPlatformAdmin reports whether user is one of the platform administrators
+// named in Config.PlatformAdmins. A token claim or a request cannot grant it,
+// and with no configured admins nobody is one.
+func (s *Service) IsPlatformAdmin(user store.User) bool {
 	_, ok := s.cfg.PlatformAdmins[user.Issuer+"|"+user.Subject]
 	return ok
 }
 
 func (s *Service) handleAdminHostingRequests(w http.ResponseWriter, r *http.Request) {
 	user, _ := UserFrom(r.Context())
-	if !s.isPlatformAdmin(user) {
+	if !s.IsPlatformAdmin(user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -151,7 +154,7 @@ func (s *Service) handleDenyHostingRequest(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state string) {
 	user, _ := UserFrom(r.Context())
-	if !s.isPlatformAdmin(user) {
+	if !s.IsPlatformAdmin(user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -159,7 +162,7 @@ func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state s
 	if !ok {
 		return
 	}
-	request, err := s.store.DecideHostingRequest(r.Context(), id, user.ID, state, s.now())
+	request, err := s.DecideHostingRequest(r.Context(), user, id, state)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)
@@ -169,11 +172,35 @@ func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state s
 		s.log.Warn("decide hosting request", "id", id, "state", state, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	default:
-		if state == store.StateApproved {
-			s.emitApproved(r.Context(), request)
-		}
 		writeJSON(w, http.StatusOK, request)
 	}
+}
+
+// ErrNotPlatformAdmin reports a platform-admin action attempted by someone who
+// is not one of the configured platform administrators.
+var ErrNotPlatformAdmin = errors.New("auth: platform admin required")
+
+// DecideHostingRequest decides a pending hosting request as user: it refuses a
+// caller who is not a platform admin, commits the decision, and then, for an
+// approval, emits the approval event. The API and the portal both call this
+// one implementation.
+//
+// It returns ErrNotPlatformAdmin, store.ErrNotFound for an unknown id,
+// store.ErrConflict when the request is no longer pending, or another store
+// error. A failing event consumer is logged and leaves the committed decision
+// in place.
+func (s *Service) DecideHostingRequest(ctx context.Context, user store.User, id int64, state string) (store.HostingRequest, error) {
+	if !s.IsPlatformAdmin(user) {
+		return store.HostingRequest{}, ErrNotPlatformAdmin
+	}
+	request, err := s.store.DecideHostingRequest(ctx, id, user.ID, state, s.now())
+	if err != nil {
+		return store.HostingRequest{}, err
+	}
+	if state == store.StateApproved {
+		s.emitApproved(ctx, request)
+	}
+	return request, nil
 }
 
 // approvalEventTimeout bounds how long an approval waits on the provisioner.

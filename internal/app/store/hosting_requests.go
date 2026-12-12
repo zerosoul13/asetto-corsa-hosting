@@ -123,6 +123,97 @@ func (s *Store) ListHostingRequests(ctx context.Context, state string) ([]Hostin
 	return scanHostingRequests(rows)
 }
 
+// HostingRequestView is a hosting request with the display names the platform
+// admin screen shows beside it. Embedded fields keep the JSON shape of
+// HostingRequest.
+type HostingRequestView struct {
+	HostingRequest
+	TenantName      string
+	RequestedByName string
+}
+
+// hostingViewSelect reads a request with its tenant's name and its requester's
+// display name, falling back to the email when the name is empty.
+const hostingViewSelect = `
+	SELECT h.id, h.tenant_id, h.requested_by, h.purpose, h.region, h.state,
+	       h.decided_by, h.decided_at, h.created_at, t.name,
+	       COALESCE(NULLIF(u.name, ''), u.email)
+	FROM hosting_requests h
+	JOIN tenants t ON t.id = h.tenant_id
+	JOIN users u ON u.id = h.requested_by`
+
+// ListHostingRequestViews returns requests in a state (all states when empty),
+// newest first, each with the names an admin needs to decide it.
+func (s *Store) ListHostingRequestViews(ctx context.Context, state string) ([]HostingRequestView, error) {
+	query, args, err := hostingViewQuery(state)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list hosting request views: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]HostingRequestView, 0)
+	for rows.Next() {
+		view, scanErr := scanHostingRequestView(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan hosting request view: %w", scanErr)
+		}
+		out = append(out, view)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read hosting request views: %w", err)
+	}
+	return out, nil
+}
+
+// hostingViewQuery builds the listing query for a state, refusing a state that
+// is not one of the three the schema allows.
+func hostingViewQuery(state string) (string, []any, error) {
+	if state == "" {
+		return hostingViewSelect + ` ORDER BY h.id DESC`, nil, nil
+	}
+	if !ValidHostingState(state) {
+		return "", nil, fmt.Errorf("%w: unknown state", ErrInvalid)
+	}
+	return hostingViewSelect + ` WHERE h.state = ? ORDER BY h.id DESC`, []any{state}, nil
+}
+
+// HostingRequestViewByID returns one request with its display names, or
+// ErrNotFound.
+func (s *Store) HostingRequestViewByID(ctx context.Context, id int64) (HostingRequestView, error) {
+	view, err := scanHostingRequestView(s.db.QueryRowContext(ctx, hostingViewSelect+` WHERE h.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return HostingRequestView{}, ErrNotFound
+	}
+	if err != nil {
+		return HostingRequestView{}, fmt.Errorf("get hosting request view: %w", err)
+	}
+	return view, nil
+}
+
+func scanHostingRequestView(row hostingRow) (HostingRequestView, error) {
+	var view HostingRequestView
+	var created int64
+	var decidedBy, decidedAt sql.NullInt64
+	if err := row.Scan(
+		&view.ID, &view.TenantID, &view.RequestedBy, &view.Purpose, &view.Region,
+		&view.State, &decidedBy, &decidedAt, &created, &view.TenantName, &view.RequestedByName,
+	); err != nil {
+		return HostingRequestView{}, err
+	}
+	view.CreatedAt = time.Unix(created, 0).UTC()
+	if decidedBy.Valid {
+		view.DecidedBy = &decidedBy.Int64
+	}
+	if decidedAt.Valid {
+		t := time.Unix(decidedAt.Int64, 0).UTC()
+		view.DecidedAt = &t
+	}
+	return view, nil
+}
+
 func scanHostingRequests(rows *sql.Rows) ([]HostingRequest, error) {
 	defer func() { _ = rows.Close() }()
 	out := make([]HostingRequest, 0)

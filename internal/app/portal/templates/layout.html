@@ -28,6 +28,14 @@
       {{end}}
     </ul>
   </nav>
+  {{if gt (len .Workspaces) 1}}
+  <nav aria-label="Workspaces" class="nav nav-workspaces">
+    <ul>
+      {{range .Workspaces}}<li><a class="nav-link" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a></li>
+      {{end}}
+    </ul>
+  </nav>
+  {{end}}
 </header>
 <main id="main" class="page">
   {{template "content" .}}

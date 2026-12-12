@@ -1,11 +1,20 @@
 # Changelog
 
+## 2026-12-12
+
+### Added
+
+- Added the portal's Team page (issue #40): a personal workspace explains itself and offers a *Create a team* form, while a team shows its member list with the controls the caller's role allows, read from the database each time. Owners and admins rename and mint one-time invite links (shown on that response only), an invite page confirms by POST and never on GET, and the owner can change roles, transfer ownership or delete the team behind a server-checked confirmation checkbox. A workspace switcher lists the user's teams, and htmx enhances the same no-JavaScript forms.
+- Added the portal's hosting-request screens (issue #46): platform admins get a Requests page at `/portal/admin/requests` with a pending/approved/denied filter, and Approve and Deny buttons that swap the row under htmx or redirect back without JavaScript. The navigation shows Requests only to platform admins, decided server-side; a signed-in non-admin gets the portal's 403 page and their POSTs are refused. Approval and denial call the same `auth.Service.DecideHostingRequest` as the API, so the approval event is emitted by one implementation, after commit. A second decision answers 409 with "Already decided: <state>", and the Overview hosting card now shows the decision time and reminds a denied workspace that it may ask again. The Requests table has a caption, scoped column headers and per-row button labels such as "Approve request from <tenant>".
+- Added the server-enrollment API (issue #61): a platform admin mints a tenant-bound server credential with `POST /api/admin/tenants/{id}/servers` (shown once, only its SHA-256 stored) and revokes it with `DELETE /api/admin/servers/{agentID}`; tenant members list their servers, with live state and staged enrollment checks, at `GET /api/tenants/{id}/servers`. `install.sh` gained `--agent-url` and `--agent-credential-file`, which enroll a server through a systemd drop-in instead of editing `hostd.service`.
+
 ## 2026-12-11
 
 ### Added
 
 - Added `deploy/linux/install-appd.sh`, `appd.service` and an example `appd.env`: one script installs appd as a hardened systemd service (dedicated user, release checksum check, config never overwritten), and the Linux deploy README has a runbook for HTTPS (`tailscale cert` or a public certificate), Autentico, the first platform admin and connecting hostd. Nothing was deployed.
 - Added the appd portal shell (issue #80): Overview, Servers, Team and Settings with navigation and actions rendered from the caller's role in the current tenant, so a member gets no controls they cannot use and write requests are refused server-side. Pages are server-rendered Go templates with vendored htmx 2.0.11 (SHA-256 pinned by a test), a `script-src 'self'` content security policy, and skip link, landmarks and `aria-current` navigation. Signing in now redirects to `/portal/`, and `GET /` redirects there too.
+- Added team creation (issue #40): signed-in users create a team and become its owner, with owner/admin/member roles; owners and admins invite people through one-time tokens (only the SHA-256 hash is stored), members join by accepting an invite, and owners rename, delete, change roles or transfer ownership. Non-members always get 404 and members without the role get 403.
 - Added hosting-access requests (issue #46): tenant owners and admins submit a purpose and region, members read their tenant's requests, and platform admins listed in `-platform-admins-file` list, approve or deny them. Approval emits an event after the database commit; an event failure is logged and the approval stays committed.
 
 ## 2026-12-09
