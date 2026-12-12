@@ -97,7 +97,39 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
+- Not yet: an `appd` screen or API that shows VM state and sends commands. It comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+
+### Sign-in with OIDC
+
+`appd` signs users in with any standard OpenID Connect provider and keeps no passwords. The platform's provider is [Autentico](https://github.com/eugenioenko/autentico), self-hosted; switching providers changes the issuer URL and client settings, not code. Sign-in is off unless `-oidc-issuer` is set.
+
+1. In Autentico, register a client for `appd` with the redirect URI `<public-url>/auth/callback`. Put its secret in an owner-only file.
+2. Register a second, public client for `hostd -client` (for example `hostd-cli`) with the `urn:ietf:params:oauth:grant-type:device_code` grant enabled and token endpoint auth method `none`.
+3. Start `appd`:
+
+```sh
+install -m 600 /dev/null /etc/appd-oidc-secret
+printf '%s\n' 'the-client-secret' > /etc/appd-oidc-secret
+appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem \
+  -oidc-issuer https://auth.example.org -oidc-client-id appd \
+  -oidc-client-secret-file /etc/appd-oidc-secret \
+  -public-url https://appd.example.org -oidc-audience hostd-cli
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-oidc-issuer` | Provider issuer URL. Must be https (plain http only for loopback). Setting it turns sign-in on and requires the four flags below. |
+| `-oidc-client-id` | The client registered for `appd`. |
+| `-oidc-client-secret-file` | File holding the client secret. On Unix it must not be accessible by group or others (like `-admin-password-file`). Never a flag or environment variable. |
+| `-public-url` | `appd`'s external https base URL. Used for the redirect URI and as the only `Origin` a browser write may come from. Serve `appd` over https at this address: either with `-tls-cert` and `-tls-key`, or through a TLS-terminating proxy (sign-in cookies are Secure, so plain http does not work). |
+| `-oidc-audience` | `aud` that API access tokens must carry. Required, and it must differ from `-oidc-client-id`: the provider issues ID tokens with the client ID as audience, and appd also refuses bearer tokens that carry ID-token claims (`nonce`, `at_hash`). With Autentico, set it to the device client's ID: Autentico has no separate API audience and puts the requesting client's ID in each access token's `aud`. |
+
+- Browsers: open `/login`. A failed or interrupted sign-in shows a retry page, never a blank error. `POST /logout` ends the session and needs a same-origin `Origin` header.
+- Other programs: send `Authorization: Bearer <access token>` to `/api/`. `GET /api/me` returns the signed-in user's `id` and `name`.
+- Players run `hostd -client login -appd https://appd.example.org -oidc-issuer https://auth.example.org -oidc-client-id hostd-cli`, which prints a verification URL and code, waits for approval, stores the token in the user config directory (mode 0600, or `-token-file`) and confirms it with `/api/me`. The access token the provider issues to that client must carry `aud` equal to appd's `-oidc-audience`; otherwise appd answers 401 to `/api/me`. Autentico does this when `-oidc-audience` is the device client's ID.
+- Users are identified by the provider's issuer and subject. Email and name are display hints only.
+- Bearer access tokens are verified offline against the provider's keys, so appd cannot revoke one before it expires (signing out ends only the browser session). Keep the provider's access-token lifetime short. Token expiry allows 30 s of clock skew.
+- `/login` is limited to 20 requests a minute per client address (the connection's address; `X-Forwarded-For` is ignored, so behind a proxy all clients share the proxy's limit). The provider's key set is refetched at most every 30 s, so a key rotated at the provider can take that long to be accepted.
 
 ### Design documents
 

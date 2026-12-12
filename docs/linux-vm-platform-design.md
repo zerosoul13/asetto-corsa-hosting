@@ -122,7 +122,7 @@ Each milestone ends in something a person can use. Issues and their order live o
 
 ## Tracked decisions
 
-- OIDC provider: #44.
+- OIDC sign-in is implemented in `appd` (#44) with the provider decided there: Autentico, self-hosted, behind standard OIDC. Browsers use authorization code with PKCE and a server-side session; `hostd -client` uses the device flow and presents a bearer access token.
 - Proxmox access and template content: #49.
 - Car checksums without a `content/` folder: #53.
 - Tailscale for tenants: #60.

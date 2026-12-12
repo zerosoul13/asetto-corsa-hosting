@@ -18,7 +18,7 @@ Onboarding creates an individual account and personal tenant first, while hostin
 - Use one provider and one established OIDC library initially.
 - Keep custom email/password credential handling out of the platform.
 - Map the verified identity to tenant ownership on the server.
-- Defer the concrete OIDC provider choice until implementation dependencies are known.
+- The provider is Autentico, self-hosted (#44). `appd` uses standard OIDC only (discovery, JWKS, standard claims), so changing provider means changing the issuer and client configuration, not code.
 
 ## Onboarding Flow
 
