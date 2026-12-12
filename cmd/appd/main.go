@@ -154,8 +154,10 @@ func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []str
 		return runRestore(ctx, log, args[1:])
 	case "agent":
 		return runAgent(ctx, log, time.Now, args[1:], stdout)
+	case "admin":
+		return runAdmin(ctx, log, time.Now, args[1:], stdout)
 	}
-	return fmt.Errorf("unknown command %q (want serve, backup, restore or agent)", args[0])
+	return fmt.Errorf("unknown command %q (want serve, backup, restore, agent or admin)", args[0])
 }
 
 func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
@@ -179,6 +181,14 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		}
 	}()
 	if err = db.Migrate(ctx); err != nil {
+		return err
+	}
+	if cfg.platformAdminsFile != "" {
+		log.Warn("-platform-admins-file is deprecated and will be removed in a future release; "+
+			"use \"appd admin grant -db PATH -user ID\" and the portal's bootstrap page instead",
+			"file", cfg.platformAdminsFile)
+	}
+	if err = maybePrintBootstrapToken(ctx, log, db, cfg, stdout); err != nil {
 		return err
 	}
 

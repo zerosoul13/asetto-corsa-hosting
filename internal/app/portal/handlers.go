@@ -80,6 +80,7 @@ type pageView struct {
 	Team       teamView
 	Invite     inviteView
 	Servers    serversView
+	Bootstrap  bootstrapView
 }
 
 func newPageView(c request, key, title string) pageView {

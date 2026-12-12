@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
@@ -33,7 +34,8 @@ import (
 // uses. *auth.Service implements it.
 type Service interface {
 	RequirePage(next http.Handler) http.Handler
-	IsPlatformAdmin(user store.User) bool
+	IsPlatformAdmin(ctx context.Context, user store.User) bool
+	AnyPlatformAdmin(ctx context.Context) (bool, error)
 	DecideHostingRequest(ctx context.Context, user store.User, id int64, state string) (store.HostingRequest, error)
 }
 
@@ -46,6 +48,7 @@ type Store interface {
 	HostingRequestViewByID(ctx context.Context, id int64) (store.HostingRequestView, error)
 	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
 	AgentByID(ctx context.Context, id string) (store.Agent, error)
+	ConsumeBootstrapToken(ctx context.Context, tokenHash []byte, userID int64, now time.Time) error
 }
 
 // ServerChannel is the live agent state the Servers page reads and the
@@ -71,13 +74,14 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 
 // Portal serves the portal routes.
 type Portal struct {
-	service   Service
-	store     Store
-	tenants   *tenant.Service
-	servers   ServerChannel
-	log       *slog.Logger
-	static    http.Handler
-	publicURL string
+	service          Service
+	store            Store
+	tenants          *tenant.Service
+	servers          ServerChannel
+	log              *slog.Logger
+	static           http.Handler
+	publicURL        string
+	bootstrapLimiter *userLimiter
 }
 
 // Option configures the optional parts of a Portal.
@@ -104,12 +108,13 @@ func NewWithPublicURL(service Service, st Store, log *slog.Logger, base string, 
 		panic(err) // the embedded tree is fixed at build time
 	}
 	p := &Portal{
-		service:   service,
-		store:     st,
-		tenants:   tenant.New(st),
-		log:       log,
-		static:    noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
-		publicURL: strings.TrimRight(base, "/"),
+		service:          service,
+		store:            st,
+		tenants:          tenant.New(st),
+		log:              log,
+		static:           noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
+		publicURL:        strings.TrimRight(base, "/"),
+		bootstrapLimiter: newUserLimiter(bootstrapAttempts),
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -155,6 +160,8 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/invites/accept", p.protected(p.acceptInvite))
 	mux.Handle("GET /portal/admin/requests", p.protected(p.requestsPage))
 	mux.Handle("POST /portal/admin/requests/{id}/{decision}", p.protected(p.decideRequest))
+	mux.Handle("GET /portal/bootstrap", p.protected(p.bootstrapPage))
+	mux.Handle("POST /portal/bootstrap", p.protected(p.redeemBootstrap))
 }
 
 // secure sets the headers every portal response carries. Cache-Control is
@@ -197,7 +204,7 @@ func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) 
 			p.log.Warn("resolve portal tenant", "user", user.ID, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		default:
-			h(w, r, request{user: user, tenant: t, all: all, admin: p.service.IsPlatformAdmin(user)})
+			h(w, r, request{user: user, tenant: t, all: all, admin: p.service.IsPlatformAdmin(r.Context(), user)})
 		}
 	})))
 }
@@ -247,6 +254,7 @@ var (
 		"overview": parse("overview"), "servers": parse("servers"),
 		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
 		"requests": parse("requests"), "forbidden": parse("forbidden"),
+		"bootstrap": parse("bootstrap"),
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))

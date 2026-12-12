@@ -58,6 +58,8 @@ type Store interface {
 	DecideHostingRequest(ctx context.Context, id, decidedBy int64, state string, now time.Time) (store.HostingRequest, error)
 	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
 	TenantExists(ctx context.Context, tenantID int64) (bool, error)
+	PlatformAdminExists(ctx context.Context, userID int64) (bool, error)
+	CountPlatformAdmins(ctx context.Context) (int, error)
 }
 
 // Service is appd's sign-in and API authentication.

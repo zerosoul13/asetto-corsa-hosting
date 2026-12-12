@@ -113,17 +113,46 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// IsPlatformAdmin reports whether user is one of the platform administrators
-// named in Config.PlatformAdmins. A token claim or a request cannot grant it,
-// and with no configured admins nobody is one.
-func (s *Service) IsPlatformAdmin(user store.User) bool {
-	_, ok := s.cfg.PlatformAdmins[user.Issuer+"|"+user.Subject]
-	return ok
+// IsPlatformAdmin reports whether user is a platform administrator: either a
+// grant in the platform_admins table, made by redeeming the bootstrap token or
+// by `appd admin grant`, or an identity named in the deprecated
+// Config.PlatformAdmins file. A token claim or a request cannot grant it, and
+// with no grants and no configured admins nobody is one.
+//
+// A database failure is logged and treated as "not an admin": the file is the
+// only other source, and refusing is the safe answer.
+func (s *Service) IsPlatformAdmin(ctx context.Context, user store.User) bool {
+	if _, ok := s.cfg.PlatformAdmins[user.Issuer+"|"+user.Subject]; ok {
+		return true
+	}
+	if user.ID <= 0 {
+		return false
+	}
+	granted, err := s.store.PlatformAdminExists(ctx, user.ID)
+	if err != nil {
+		s.log.Warn("check platform admin", "user", user.ID, "error", err)
+		return false
+	}
+	return granted
+}
+
+// AnyPlatformAdmin reports whether anyone is a platform admin yet, from either
+// source. The bootstrap token is minted only while this is false, and the
+// bootstrap page answers 404 once it is true.
+func (s *Service) AnyPlatformAdmin(ctx context.Context) (bool, error) {
+	if len(s.cfg.PlatformAdmins) > 0 {
+		return true, nil
+	}
+	n, err := s.store.CountPlatformAdmins(ctx)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (s *Service) handleAdminHostingRequests(w http.ResponseWriter, r *http.Request) {
 	user, _ := UserFrom(r.Context())
-	if !s.IsPlatformAdmin(user) {
+	if !s.IsPlatformAdmin(r.Context(), user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -154,7 +183,7 @@ func (s *Service) handleDenyHostingRequest(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state string) {
 	user, _ := UserFrom(r.Context())
-	if !s.IsPlatformAdmin(user) {
+	if !s.IsPlatformAdmin(r.Context(), user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -190,7 +219,7 @@ var ErrNotPlatformAdmin = errors.New("auth: platform admin required")
 // error. A failing event consumer is logged and leaves the committed decision
 // in place.
 func (s *Service) DecideHostingRequest(ctx context.Context, user store.User, id int64, state string) (store.HostingRequest, error) {
-	if !s.IsPlatformAdmin(user) {
+	if !s.IsPlatformAdmin(ctx, user) {
 		return store.HostingRequest{}, ErrNotPlatformAdmin
 	}
 	request, err := s.store.DecideHostingRequest(ctx, id, user.ID, state, s.now())

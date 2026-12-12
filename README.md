@@ -161,22 +161,50 @@ A tenant owner or admin asks for hosting access with `POST /api/tenants/{id}/hos
 
 Platform admins list requests with `GET /api/admin/hosting-requests?state=pending` and decide them with `POST /api/admin/hosting-requests/{id}/approve` or `/deny`. Deciding a request that is no longer pending is 409. Signed-in users who are not platform admins get 403.
 
-Platform admins are only the identities in the file named by `-platform-admins-file`: one `issuer|subject` per line, mode 0600 on Unix like the other secret files, and it requires `-oidc-issuer`. They are never taken from a token claim or a request. Without the flag nobody is a platform admin.
+Platform admins are rows in the `platform_admins` table, granted either by redeeming the one-time bootstrap token or with `appd admin grant`. They are never taken from a token claim or a request. See [Platform admins](#platform-admins).
+
+Approval is committed first, then one event goes to the provisioner. If the event fails, appd logs it and the approval stays committed: undoing a human decision because a downstream consumer was down would be worse, and the provisioner can reconcile from the approved requests.
+
+### Platform admins
+
+A platform admin can approve hosting requests, enroll and revoke servers, and open the portal's Requests page. There are two ways to become one, and neither needs a restart.
+
+**The first admin, from the bootstrap token (issue #132).** When `appd` starts with sign-in on and nobody is a platform admin yet (the table is empty and the old file is unset), it mints a one-time token, stores only its SHA-256 with a 24-hour expiry, and prints it once to stdout with the URL to redeem it:
+
+```
+Bootstrap token (shown once, valid for 24h0m0s): <token>
+Redeem it at: https://appd.example.org/portal/bootstrap
+```
+
+- The token is printed once and never logged again; the log line names only the URL. A token minted by an earlier start is replaced, so the newest is the only one that works.
+- Sign in, open `<public-url>/portal/bootstrap`, paste the token and submit. On success, in one transaction, your user becomes a platform admin with `granted_by = bootstrap` and the token is spent. An expired, used or wrong token answers one generic error, and each user gets 5 attempts per 10 minutes.
+- **The page answers 404 once any platform admin exists**, so it cannot be used to guess tokens after setup.
+
+**Everyone after that, from the command line (issue #132).** `appd admin` edits the database directly, so `appd` need not be running:
 
 ```sh
+appd admin list -db /var/lib/appd/appd.db                              # id, name, granted_at, granted_by
+appd admin grant -db /var/lib/appd/appd.db -user 7                    # refuses an unknown user
+appd admin revoke -db /var/lib/appd/appd.db -user 7                   # refuses one who is not an admin
+```
+
+Getting the user id: sign in once and read `id` from `GET /api/me`, or run `appd admin list` to see who is already an admin. A grant takes effect on the next request; there is nothing to restart.
+
+**The `-platform-admins-file` flag is deprecated.** It still works for one release, read-only, so existing setups keep working: a user named there is a platform admin even with no table row. `appd` logs a deprecation warning at startup when the flag is set, and it is no longer needed to bootstrap. Move its identities across with `appd admin grant`, then drop the flag; it will be removed in a future release.
+
+```sh
+# old way, deprecated
 install -m 600 /dev/null /etc/appd-platform-admins
 printf '%s\n' 'https://auth.example.org|operator-subject' > /etc/appd-platform-admins
 appd ... -platform-admins-file /etc/appd-platform-admins
 ```
-
-Approval is committed first, then one event goes to the provisioner. If the event fails, appd logs it and the approval stays committed: undoing a human decision because a downstream consumer was down would be worse, and the provisioner can reconcile from the approved requests.
 
 ### Portal
 
 With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell, plus a Requests page for platform admins. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card and the request rows to partial updates.
 
 - Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
-- Platform admins get a Requests page at `/portal/admin/requests`: the pending hosting requests with the workspace, who asked, the purpose, region and date, and Approve and Deny buttons for each row. A pending, approved or denied filter narrows the list. The link appears in the navigation only for platform admins, which appd decides server-side from `-platform-admins-file`; everyone else gets 403, and deciding a request that is no longer pending shows "Already decided" with its state.
+- Platform admins get a Requests page at `/portal/admin/requests`: the pending hosting requests with the workspace, who asked, the purpose, region and date, and Approve and Deny buttons for each row. A pending, approved or denied filter narrows the list. The link appears in the navigation only for platform admins, which appd decides server-side from the database grant or the deprecated `-platform-admins-file`; everyone else gets 403, and deciding a request that is no longer pending shows "Already decided" with its state.
 - Approving or denying from the portal goes through the same service call as `POST /api/admin/hosting-requests/{id}/approve`, so the approval event is emitted once, after the decision is committed, by one implementation.
 - The Overview shows hosting access (the state of the workspace's request, when it was decided, and for a denied request the reminder that the workspace may ask again) and, for owners and admins, the form to ask for it. The Team page is described below.
 - A workspace switcher under the navigation lists every workspace you belong to, each linking to its Team page with `?tenant=<id>`. It appears only when you belong to more than one.

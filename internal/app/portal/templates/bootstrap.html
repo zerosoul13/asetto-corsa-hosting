@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1 id="page-title">Become a platform admin</h1>
+<section class="card" aria-labelledby="bootstrap-title">
+  {{if .Bootstrap.Done}}
+  <h2 id="bootstrap-title" class="card-title">You are now a platform admin</h2>
+  <p>The setup token has been used and cannot be used again.</p>
+  <p><a class="btn btn-primary" href="/portal/?tenant={{id .Tenant.ID}}">Go to the overview</a></p>
+  {{else}}
+  <h2 id="bootstrap-title" class="card-title">Set up the first platform admin</h2>
+  <p>appd printed a one-time setup token in its log when it started. Paste it here to make this account the first platform admin. The token works once and expires after 24 hours.</p>
+  {{if .Bootstrap.TokenErr}}<p id="token-error" class="notice notice-bad" role="alert">{{.Bootstrap.TokenErr}}</p>{{end}}
+  <form method="post" action="/portal/bootstrap">
+    <p>
+      <label for="token">Setup token</label>
+      <input id="token" name="token" type="text" autocomplete="off" spellcheck="false" required{{if .Bootstrap.TokenErr}} aria-invalid="true" aria-describedby="token-error"{{end}}>
+    </p>
+    <p><button class="btn btn-primary" type="submit">Redeem token</button></p>
+  </form>
+  {{end}}
+</section>
+{{end}}
