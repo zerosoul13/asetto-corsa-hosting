@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-12
+
+### Added
+
+- Added the portal's Team page (issue #40): a personal workspace explains itself and offers a *Create a team* form, while a team shows its member list with the controls the caller's role allows, read from the database each time. Owners and admins rename and mint one-time invite links (shown on that response only), an invite page confirms by POST and never on GET, and the owner can change roles, transfer ownership or delete the team behind a server-checked confirmation checkbox. A workspace switcher lists the user's teams, and htmx enhances the same no-JavaScript forms.
+
 ## 2026-12-11
 
 ### Added

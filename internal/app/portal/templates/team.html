@@ -1,8 +1,97 @@
 {{define "content"}}
 <h1 id="page-title">Team</h1>
-<section class="card" aria-labelledby="team-title">
-  <h2 id="team-title" class="card-title">Members</h2>
-  <p>You are signed in as {{if .Account}}<strong>{{.Account}}</strong>{{else}}a member{{end}} with the {{.Role}} role in {{.Tenant.Name}}.</p>
-  <p class="placeholder">Coming with issue #40. Team creation and the member list will appear here.</p>
-</section>
+{{template "team-panel" .Team}}
 {{end}}
+
+{{define "team-panel"}}<section class="card" id="team-panel" aria-labelledby="team-title">
+  <div class="card-head">
+    <h2 id="team-title" class="card-title">{{if .IsPersonal}}Your personal workspace{{else}}{{.Name}}{{end}}</h2>
+    <a class="btn btn-ghost" href="/portal/team?tenant={{id .TenantID}}" hx-get="/portal/fragments/team?tenant={{id .TenantID}}" hx-target="#team-panel" hx-swap="outerHTML">Refresh</a>
+  </div>
+  <p class="notice{{if .NoticeTone}} notice-{{.NoticeTone}}{{end}}" id="team-notice" role="status" aria-live="polite">{{if .Notice}}{{.Notice}}{{else}}You are signed in with the {{.Role}} role.{{end}}</p>
+  {{if .NewInvite}}
+  <div class="field">
+    <label for="invite-link">Invite link</label>
+    <input id="invite-link" name="invite_link" type="text" readonly value="{{.NewInvite}}">
+    <p class="hint">Anyone with this link can join as a member, once. It is shown here only; copy it now.</p>
+  </div>
+  {{end}}
+  {{if .IsPersonal}}
+  <p>This is your personal workspace. It belongs to you alone, so it has no member list and nobody can be invited to it. Create a team to race and host together.</p>
+  <form class="form" method="post" action="/portal/teams" hx-post="/portal/teams" hx-target="#team-panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <div class="field">
+      <label for="team-name">Team name</label>
+      <input id="team-name" name="name" type="text" maxlength="64" required value="{{.NameValue}}"{{if .NameErr}} aria-invalid="true" aria-describedby="team-name-error"{{end}}>
+      {{if .NameErr}}<p class="field-error" id="team-name-error" role="alert">{{.NameErr}}</p>{{end}}
+    </div>
+    <button class="btn btn-primary" type="submit">Create a team</button>
+  </form>
+  {{else}}
+  <h3 class="card-title" id="members-title">Members</h3>
+  <ul class="members" aria-labelledby="members-title">
+    {{range .Members}}<li class="member">
+      <span class="member-name">{{.Name}}{{if .IsSelf}} <span class="sr-only">(you)</span>{{end}}</span>
+      <span class="member-role">{{.Role}}</span>
+      {{if .CanSetRole}}<form class="inline" method="post" action="/portal/team/members/role?tenant={{id $.TenantID}}" hx-post="/portal/team/members/role?tenant={{id $.TenantID}}" hx-target="#team-panel" hx-swap="outerHTML">
+        <input type="hidden" name="user_id" value="{{id .UserID}}">
+        <label for="role-{{id .UserID}}" class="sr-only">Role for {{.Name}}</label>
+        <select id="role-{{id .UserID}}" name="role">
+          <option value="admin"{{if eq .Role "Admin"}} selected{{end}}>Admin</option>
+          <option value="member"{{if eq .Role "Member"}} selected{{end}}>Member</option>
+        </select>
+        <button class="btn btn-ghost" type="submit">Save role</button>
+      </form>{{end}}
+      {{if .CanRemove}}<form class="inline" method="post" action="/portal/team/members/remove?tenant={{id $.TenantID}}" hx-post="/portal/team/members/remove?tenant={{id $.TenantID}}" hx-target="#team-panel" hx-swap="outerHTML">
+        <input type="hidden" name="user_id" value="{{id .UserID}}">
+        <button class="btn btn-ghost" type="submit">Remove<span class="sr-only"> {{.Name}}</span></button>
+      </form>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{if .CanManage}}
+  <form class="form" method="post" action="/portal/team/rename?tenant={{id .TenantID}}" hx-post="/portal/team/rename?tenant={{id .TenantID}}" hx-target="#team-panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <div class="field">
+      <label for="rename-name">Team name</label>
+      <input id="rename-name" name="name" type="text" maxlength="64" required value="{{.NameValue}}"{{if .NameErr}} aria-invalid="true" aria-describedby="rename-name-error"{{end}}>
+      {{if .NameErr}}<p class="field-error" id="rename-name-error" role="alert">{{.NameErr}}</p>{{end}}
+    </div>
+    <button class="btn btn-primary" type="submit">Rename team</button>
+  </form>
+  <form class="inline" method="post" action="/portal/team/invites?tenant={{id .TenantID}}" hx-post="/portal/team/invites?tenant={{id .TenantID}}" hx-target="#team-panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <button class="btn" type="submit">Create invite link</button>
+  </form>
+  {{end}}
+  {{if and .CanTransfer .TransferTargets}}
+  <form class="form" method="post" action="/portal/team/transfer?tenant={{id .TenantID}}" hx-post="/portal/team/transfer?tenant={{id .TenantID}}" hx-target="#team-panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <div class="field">
+      <label for="transfer-to">Make another member the owner</label>
+      <select id="transfer-to" name="user_id" required>
+        {{range .TransferTargets}}<option value="{{id .UserID}}">{{.Name}} ({{.Role}})</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="check">
+      <input id="transfer-confirm" name="confirm" type="checkbox" value="yes" required>
+      <label for="transfer-confirm">I understand ownership passes to this member and I become an admin.</label>
+    </div>
+    <button class="btn" type="submit">Transfer ownership</button>
+  </form>
+  {{end}}
+  {{if .CanLeave}}
+  <form class="inline" method="post" action="/portal/team/leave?tenant={{id .TenantID}}">
+    <button class="btn btn-ghost" type="submit">Leave team</button>
+  </form>
+  {{else if .IsOwner}}
+  <p class="hint">You are the owner, so you cannot leave. Transfer ownership first, or delete the team.</p>
+  {{end}}
+  {{if .IsOwner}}
+  <form class="form" method="post" action="/portal/team/delete?tenant={{id .TenantID}}" hx-post="/portal/team/delete?tenant={{id .TenantID}}" hx-target="#team-panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <div class="check">
+      <input id="delete-confirm" name="confirm" type="checkbox" value="yes" required>
+      <label for="delete-confirm">I understand deleting this team cannot be undone.</label>
+    </div>
+    <button class="btn" type="submit">Delete team</button>
+  </form>
+  {{end}}
+  {{end}}
+</section>{{end}}

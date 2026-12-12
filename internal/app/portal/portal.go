@@ -50,22 +50,34 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 
 // Portal serves the portal routes.
 type Portal struct {
-	guard   Guard
-	store   Store
-	tenants *tenant.Service
-	log     *slog.Logger
-	static  http.Handler
+	guard     Guard
+	store     Store
+	tenants   *tenant.Service
+	log       *slog.Logger
+	static    http.Handler
+	publicURL string
 }
 
-// New returns a Portal that authenticates with guard and reads st.
+// New returns a Portal that authenticates with guard and reads st. Without a
+// known external address, absolute links such as team invitations are relative.
 func New(guard Guard, st Store, log *slog.Logger) *Portal {
+	return NewWithPublicURL(guard, st, log, "")
+}
+
+// NewWithPublicURL returns a Portal whose absolute links are built from base,
+// appd's external address such as https://appd.example.
+func NewWithPublicURL(guard Guard, st Store, log *slog.Logger, base string) *Portal {
 	sub, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(err) // the embedded tree is fixed at build time
 	}
 	return &Portal{
-		guard: guard, store: st, tenants: tenant.New(st), log: log,
-		static: noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
+		guard:     guard,
+		store:     st,
+		tenants:   tenant.New(st),
+		log:       log,
+		static:    noListing(http.StripPrefix("/portal/static/", http.FileServerFS(sub))),
+		publicURL: strings.TrimRight(base, "/"),
 	}
 }
 
@@ -88,10 +100,21 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/static/", secure(p.static))
 	mux.Handle("GET /portal/{$}", p.page("overview", tenant.Member))
 	mux.Handle("GET /portal/servers", p.page("servers", tenant.Member))
-	mux.Handle("GET /portal/team", p.page("team", tenant.Member))
+	mux.Handle("GET /portal/team", p.teamPage())
 	mux.Handle("GET /portal/settings", p.page("settings", tenant.Admin))
 	mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
+	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/hosting-requests", p.protected(p.requestHosting))
+	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
+	mux.Handle("POST /portal/team/rename", p.protected(p.renameTeam))
+	mux.Handle("POST /portal/team/invites", p.protected(p.inviteTeam))
+	mux.Handle("POST /portal/team/members/remove", p.protected(p.removeMember))
+	mux.Handle("POST /portal/team/members/role", p.protected(p.setMemberRole))
+	mux.Handle("POST /portal/team/transfer", p.protected(p.transferTeam))
+	mux.Handle("POST /portal/team/delete", p.protected(p.deleteTeam))
+	mux.Handle("POST /portal/team/leave", p.protected(p.leaveTeam))
+	mux.Handle("GET /portal/invites/accept", p.protected(p.inviteAcceptPage))
+	mux.Handle("POST /portal/invites/accept", p.protected(p.acceptInvite))
 }
 
 // secure sets the headers every portal response carries. Cache-Control is
@@ -110,10 +133,12 @@ func secure(next http.Handler) http.Handler {
 }
 
 // request is what a handler knows once the caller is signed in and their
-// tenant is resolved.
+// tenant is resolved. all holds every tenant the caller belongs to, for the
+// navigation's workspace switcher.
 type request struct {
 	user   store.User
 	tenant tenant.Tenant
+	all    []tenant.Tenant
 }
 
 func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) http.Handler {
@@ -123,7 +148,7 @@ func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) 
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		t, err := p.currentTenant(r, user)
+		t, all, err := p.currentTenant(r, user)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			http.NotFound(w, r)
@@ -131,30 +156,33 @@ func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) 
 			p.log.Warn("resolve portal tenant", "user", user.ID, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		default:
-			h(w, r, request{user: user, tenant: t})
+			h(w, r, request{user: user, tenant: t, all: all})
 		}
 	})))
 }
 
 // currentTenant is the tenant named by ?tenant=, which must be one the user
 // belongs to, or else their personal tenant. The role comes from the
-// database through the tenant service, never from the request.
-func (p *Portal) currentTenant(r *http.Request, user store.User) (tenant.Tenant, error) {
+// database through the tenant service, never from the request. It also
+// returns every tenant the user belongs to, for the workspace switcher.
+func (p *Portal) currentTenant(r *http.Request, user store.User) (tenant.Tenant, []tenant.Tenant, error) {
 	all, err := p.tenants.List(r.Context(), user)
 	if err != nil {
-		return tenant.Tenant{}, err
+		return tenant.Tenant{}, nil, err
 	}
 	if raw := r.URL.Query().Get("tenant"); raw != "" {
 		id, perr := strconv.ParseInt(raw, 10, 64)
 		if perr != nil || id <= 0 {
-			return tenant.Tenant{}, store.ErrNotFound
+			return tenant.Tenant{}, nil, store.ErrNotFound
 		}
-		return findTenant(all, func(t tenant.Tenant) bool { return t.ID == id })
+		t, ferr := findTenant(all, func(t tenant.Tenant) bool { return t.ID == id })
+		return t, all, ferr
 	}
-	if t, err := findTenant(all, func(t tenant.Tenant) bool { return t.Kind == tenant.Personal }); err == nil {
-		return t, nil
+	if t, perr := findTenant(all, func(t tenant.Tenant) bool { return t.Kind == tenant.Personal }); perr == nil {
+		return t, all, nil
 	}
-	return findTenant(all, func(tenant.Tenant) bool { return true })
+	t, err := findTenant(all, func(tenant.Tenant) bool { return true })
+	return t, all, err
 }
 
 func findTenant(all []tenant.Tenant, match func(tenant.Tenant) bool) (tenant.Tenant, error) {
@@ -176,7 +204,8 @@ func parse(page string) *template.Template {
 var (
 	pageTemplates = map[string]*template.Template{
 		"overview": parse("overview"), "servers": parse("servers"),
-		"team": parse("team"), "settings": parse("settings"),
+		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
 	}
-	fragmentTemplate = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
+	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
+	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))
 )
