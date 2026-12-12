@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -147,8 +148,8 @@ func TestMintStoresOnlyAHashAndShowsTheSecretOnce(t *testing.T) {
 	}
 }
 
-// upgrade asks for the channel and returns the status and the open stream.
-func upgrade(t *testing.T, url, bearer string) (int, io.Reader) {
+// dial asks for the channel and returns the status and the open stream.
+func dial(t *testing.T, url, bearer string) (int, io.ReadWriteCloser) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+agent.Path, nil)
 	if err != nil {
@@ -164,7 +165,15 @@ func upgrade(t *testing.T, url, bearer string) (int, io.Reader) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp.StatusCode, resp.Body
+	rw, _ := resp.Body.(io.ReadWriteCloser)
+	return resp.StatusCode, rw
+}
+
+// upgrade is dial for tests that only read.
+func upgrade(t *testing.T, url, bearer string) (int, io.Reader) {
+	t.Helper()
+	status, rw := dial(t, url, bearer)
+	return status, rw
 }
 
 func TestBadCredentialsAreRefused(t *testing.T) {
@@ -363,3 +372,111 @@ func TestNewConnectionReplacesTheOldOne(t *testing.T) {
 }
 
 func statusOf(status int, _ io.Reader) int { return status }
+
+// syncBuf is a log sink safe for the service's goroutines.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestSupersededConnectionIsLoggedWithoutTheCredential(t *testing.T) {
+	logs := &syncBuf{}
+	r := newRig(t, agents.Options{Log: slog.New(slog.NewTextHandler(logs, nil))})
+	upgrade(t, r.srv.URL, r.cred)
+	upgrade(t, r.srv.URL, r.cred)
+	eventually(t, "superseded warning", func() bool { return strings.Contains(logs.String(), "agent connection superseded") })
+	if out := logs.String(); !strings.Contains(out, r.id) || strings.Contains(out, r.cred) {
+		t.Fatalf("log must name the agent and never the credential:\n%s", out)
+	}
+}
+
+// flaky wraps the store so a test can make lookups fail or miss.
+type flaky struct {
+	*store.Store
+	armed    atomic.Bool
+	failures atomic.Int32 // lookups left to fail with a transient error
+	missing  atomic.Bool
+}
+
+var errTransient = errors.New("database busy")
+
+func (f *flaky) AgentByID(ctx context.Context, id string) (store.Agent, error) {
+	if f.armed.Load() {
+		if f.missing.Load() {
+			return store.Agent{}, store.ErrNotFound
+		}
+		if f.failures.Add(-1) >= 0 {
+			return store.Agent{}, errTransient
+		}
+	}
+	return f.Store.AgentByID(ctx, id)
+}
+
+func flakyRig(t *testing.T) (*flaky, *agents.Service, string, string) {
+	t.Helper()
+	f := &flaky{Store: openStore(t)}
+	svc := agents.New(f, agents.Options{AllowInsecure: true, Revalidate: 10 * time.Millisecond})
+	t.Cleanup(svc.Close)
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+	id, cred, err := agents.Mint(context.Background(), f.Store, "vm", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := upgrade(t, srv.URL, cred); status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d", status)
+	}
+	return f, svc, id, cred
+}
+
+func TestRevalidationClosesWhenTheRowIsGone(t *testing.T) {
+	f, svc, id, _ := flakyRig(t)
+	f.missing.Store(true)
+	f.armed.Store(true)
+	eventually(t, "closed", func() bool {
+		_, err := svc.Send(t.Context(), id, agent.ActionStart)
+		return errors.Is(err, agents.ErrNotConnected)
+	})
+}
+
+func TestRevalidationClosesAfterThreeConsecutiveErrorsButNotTwo(t *testing.T) {
+	f, svc, id, _ := flakyRig(t)
+	f.failures.Store(2)
+	f.armed.Store(true)
+	time.Sleep(150 * time.Millisecond) // many revalidation ticks: two failures, then success
+	if _, err := svc.Send(context.Background(), id, "bogus"); errors.Is(err, agents.ErrNotConnected) {
+		t.Fatal("two errors must not drop the connection")
+	}
+	f.failures.Store(1 << 20)
+	eventually(t, "closed after persistent errors", func() bool {
+		_, err := svc.Send(t.Context(), id, agent.ActionStart)
+		return errors.Is(err, agents.ErrNotConnected)
+	})
+}
+
+func TestUnknownFrameTypeDropsTheConnection(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	status, rw := dial(t, r.srv.URL, r.cred)
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d", status)
+	}
+	if err := agent.NewCodec(nil, rw).Write(agent.Frame{Type: "bogus"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "connection dropped", func() bool {
+		_, err := rw.Read(make([]byte, 1))
+		return err != nil
+	})
+}

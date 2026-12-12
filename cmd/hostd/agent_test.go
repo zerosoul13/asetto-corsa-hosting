@@ -23,8 +23,15 @@ func TestReadAgentCredential(t *testing.T) {
 	if err != nil || got != cred {
 		t.Fatalf("got %q, %v; want %q", got, err, cred)
 	}
-	if _, err = readAgentCredential(writeCredentialFile(t, "\n", 0o600)); err == nil {
-		t.Fatal("an empty credential file must be refused")
+	for _, in := range []string{cred + "\r\n", "  " + cred + " \t\n"} {
+		if got, err = readAgentCredential(writeCredentialFile(t, in, 0o600)); err != nil || got != cred {
+			t.Fatalf("%q: got %q, %v; want %q", in, got, err, cred)
+		}
+	}
+	for _, in := range []string{"\n", "\r\n", "  \n", ""} {
+		if _, err = readAgentCredential(writeCredentialFile(t, in, 0o600)); err == nil || !strings.Contains(err.Error(), "empty") {
+			t.Fatalf("%q: error = %v, want one saying the file is empty", in, err)
+		}
 	}
 	if _, err = readAgentCredential(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("a missing file must be refused")

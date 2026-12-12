@@ -32,6 +32,7 @@ const (
 	defaultMinBackoff = time.Second
 	defaultMaxBackoff = time.Minute
 	commandTimeout    = 30 * time.Second
+	writeTimeout      = 10 * time.Second
 	commandQueue      = 8
 	// silenceFactor heartbeats without any frame from appd mean the
 	// connection is dead, even if the socket has not noticed.
@@ -52,6 +53,11 @@ type Client struct {
 	StatusPoll time.Duration
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
+	// StableAfter is how long a connection must last before backoff starts
+	// over. A server that accepts and then drops keeps backing off, which is
+	// what stops two hostds sharing one credential from evicting each other
+	// at the fastest retry rate. Default: twice MaxBackoff.
+	StableAfter time.Duration
 
 	rnd func(n int64) int64 // test hook; default math/rand/v2
 }
@@ -60,8 +66,11 @@ type Client struct {
 // credential never crosses a network in clear text.
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
-		return fmt.Errorf("agent URL %q must be an absolute URL without credentials", raw)
+	if err != nil {
+		return errors.New("agent URL is not a valid URL")
+	}
+	if u.Host == "" || u.User != nil {
+		return fmt.Errorf("agent URL %q must be an absolute URL without credentials", u.Redacted())
 	}
 	switch u.Scheme {
 	case "https":
@@ -70,9 +79,9 @@ func ValidateURL(raw string) error {
 		if ip, err := netip.ParseAddr(u.Hostname()); (err == nil && ip.IsLoopback()) || u.Hostname() == "localhost" {
 			return nil
 		}
-		return fmt.Errorf("agent URL %q: http is only allowed for a loopback host; use https", raw)
+		return fmt.Errorf("agent URL %q: http is only allowed for a loopback host; use https", u.Redacted())
 	}
-	return fmt.Errorf("agent URL %q must be https", raw)
+	return fmt.Errorf("agent URL %q must be https", u.Redacted())
 }
 
 // Backoff returns how long to wait before attempt number attempt (from 0):
@@ -97,11 +106,11 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	c.setDefaults()
 	for attempt := 0; ; attempt++ {
-		connected, err := c.session(ctx)
+		connected, lived, err := c.session(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if connected {
+		if connected && lived >= c.StableAfter {
 			attempt = 0
 		}
 		wait := Backoff(attempt, c.MinBackoff, c.MaxBackoff, c.rnd)
@@ -124,6 +133,7 @@ func (c *Client) setDefaults() {
 	set(&c.StatusPoll, defaultStatusPoll)
 	set(&c.MinBackoff, defaultMinBackoff)
 	set(&c.MaxBackoff, defaultMaxBackoff)
+	set(&c.StableAfter, 2*c.MaxBackoff)
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
@@ -142,23 +152,26 @@ func (c *Client) setDefaults() {
 	}
 }
 
-// session runs one connection. connected reports whether appd accepted it.
-func (c *Client) session(ctx context.Context) (connected bool, err error) {
+// session runs one connection. connected reports whether appd accepted it,
+// and lived how long the connection lasted.
+func (c *Client) session(ctx context.Context) (connected bool, lived time.Duration, err error) {
 	rwc, err := c.dial(ctx)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
+	began := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
 		_ = rwc.Close()
 		wg.Wait()
+		lived = time.Since(began)
 	}()
 	go func() { <-ctx.Done(); _ = rwc.Close() }()
 
 	c.Log.Info("agent channel up", "url", c.URL)
-	codec := NewCodec(rwc, rwc)
+	codec := NewCodec(rwc, timeoutWriter{w: rwc, c: rwc, d: writeTimeout})
 	silence := time.AfterFunc(silenceFactor*c.Heartbeat, func() { _ = rwc.Close() })
 	defer silence.Stop()
 
@@ -191,7 +204,7 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 
 	reported := c.Controller.Status().State
 	if err := codec.Write(Frame{Type: TypeStatus, State: reported.String()}); err != nil {
-		return true, err
+		return true, 0, err
 	}
 	beat, poll := time.NewTicker(c.Heartbeat), time.NewTicker(c.StatusPoll)
 	defer beat.Stop()
@@ -200,9 +213,9 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 		var werr error
 		select {
 		case err := <-readErr:
-			return true, err
+			return true, 0, err
 		case <-ctx.Done():
-			return true, ctx.Err()
+			return true, 0, ctx.Err()
 		case <-beat.C:
 			werr = codec.Write(Frame{Type: TypeHeartbeat})
 		case <-poll.C:
@@ -212,7 +225,7 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 			}
 		}
 		if werr != nil {
-			return true, werr
+			return true, 0, werr
 		}
 	}
 }
@@ -225,7 +238,11 @@ func (c *Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", Protocol)
 	req.Header.Set("Authorization", "Bearer "+c.Credential)
-	resp, err := c.HTTPClient.Do(req)
+	// A redirect would resend the credential to wherever it points, possibly
+	// over plain http. Surface it as a refusal instead.
+	hc := *c.HTTPClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -262,4 +279,18 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		res.OK, res.Outcome = true, out.Kind.String()
 	}
 	return res
+}
+
+// timeoutWriter bounds a write on a stream that has no deadlines: if the write
+// is still blocked after d, the stream is closed, which unblocks it.
+type timeoutWriter struct {
+	w io.Writer
+	c io.Closer
+	d time.Duration
+}
+
+func (t timeoutWriter) Write(p []byte) (int, error) {
+	timer := time.AfterFunc(t.d, func() { _ = t.c.Close() })
+	defer timer.Stop()
+	return t.w.Write(p)
 }

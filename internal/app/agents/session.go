@@ -2,11 +2,13 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
 
 // deadlineWriter bounds every write so a peer that stops reading cannot hold
@@ -68,6 +70,9 @@ func (s *session) readLoop() {
 			s.touch(f.State)
 		case agent.TypeResult:
 			s.deliver(f)
+		default:
+			s.svc.opt.Log.Warn("agent sent an unknown frame type; closing", "agent", s.id, "type", f.Type)
+			return
 		}
 	}
 }
@@ -129,21 +134,37 @@ func (s *session) send(ctx context.Context, action string) (Result, error) {
 	}
 }
 
-// revalidate drops the connection once its credential is revoked.
+// maxRevalidateErrors is how many lookups in a row may fail before the
+// connection is dropped: a flaky database should not cut off a healthy VM, but
+// it should not keep a revoked one alive either.
+const maxRevalidateErrors = 3
+
+// revalidate drops the connection once its credential is revoked or gone.
 func (s *session) revalidate(ctx context.Context) {
 	t := time.NewTicker(s.svc.opt.Revalidate)
 	defer t.Stop()
+	failures := 0
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-t.C:
-			a, err := s.svc.st.AgentByID(ctx, s.id)
-			if err == nil && a.Revoked {
-				s.svc.opt.Log.Info("agent credential revoked; closing", "agent", s.id)
+		}
+		a, err := s.svc.st.AgentByID(ctx, s.id)
+		switch {
+		case errors.Is(err, store.ErrNotFound) || (err == nil && a.Revoked):
+			s.svc.opt.Log.Info("agent credential revoked or removed; closing", "agent", s.id)
+			s.close()
+			return
+		case err != nil:
+			failures++
+			s.svc.opt.Log.Warn("agent credential recheck failed", "agent", s.id, "error", err, "consecutive", failures)
+			if failures >= maxRevalidateErrors {
 				s.close()
 				return
 			}
+		default:
+			failures = 0
 		}
 	}
 }

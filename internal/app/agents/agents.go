@@ -209,7 +209,10 @@ func (s *Service) serveSession(ctx context.Context, id string, conn net.Conn, r 
 	s.sessions[id] = sess
 	s.mu.Unlock()
 	if prev != nil {
-		prev.close() // one channel per VM: the newest wins
+		// One channel per VM: the newest wins. Two hostds sharing a credential
+		// show up here as a stream of these warnings.
+		s.opt.Log.Warn("agent connection superseded", "agent", id)
+		prev.close()
 	}
 	s.opt.Log.Info("agent connected", "agent", id)
 	defer func() {

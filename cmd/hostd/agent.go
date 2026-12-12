@@ -54,7 +54,7 @@ func readAgentCredential(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("-agent-credential-file: %w", err)
 	}
-	cred := strings.TrimSuffix(string(b), "\n")
+	cred := strings.TrimSpace(string(b))
 	if cred == "" {
 		return "", fmt.Errorf("-agent-credential-file %s is empty", path)
 	}

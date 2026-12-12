@@ -106,7 +106,7 @@ hostd ... -agent https://appd.example.com -agent-credential-file /etc/hostd-agen
 appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential before the dot>
 ```
 
-- `appd` must serve TLS itself (`-tls-cert`, `-tls-key`); it refuses the channel over plain HTTP. `-agent-insecure-http` exists for local development only. A TLS-terminating proxy is not supported yet. `hostd` refuses a plain `http://` `-agent` URL unless the host is loopback.
+- `appd` must serve TLS itself (`-tls-cert`, `-tls-key`). With those flags the whole listener is TLS, including `/healthz`,, so health checks against that appd must use `https://`. It refuses the channel over plain HTTP. `-agent-insecure-http` exists for local development only. A TLS-terminating proxy is not supported yet. `hostd` refuses a plain `http://` `-agent` URL unless the host is loopback.
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect, and `appd` closes a live connection within 30 seconds.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
 - Not yet: apply-config over the channel, and an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
