@@ -58,7 +58,7 @@ OS account that deployed the runner. Use a dedicated account with no personal
 credentials and do not mount its home directory. The container is not a
 security boundary between jobs. Before allowing outside contributions to run, configure
 **Settings > Actions > General > Fork pull request workflows** to require
-maintainer approval for outside contributors (tracked in #73). Review workflow changes as
+maintainer approval for all outside contributors (decided in #73). Review workflow changes as
 executable code. The CI workflow grants only read access to repository contents
 and provides no secrets.
 
