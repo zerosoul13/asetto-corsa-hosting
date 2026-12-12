@@ -153,10 +153,16 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 			c.tailnetHost = ip.Unmap().String()
 		}
 	}
+	return c, c.finish()
+}
+
+// finish runs the checks that need files or several flags at once, after
+// every flag is parsed.
+func (c *config) finish() error {
 	if err := c.validateAgentFlags(); err != nil {
-		return c, err
+		return err
 	}
-	return c, c.loadAdminPassword()
+	return c.loadAdminPassword()
 }
 
 func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer) error {

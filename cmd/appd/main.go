@@ -152,19 +152,9 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		return err
 	}
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
+	ln, err := listen(ctx, log, cfg)
 	if err != nil {
 		return err
-	}
-	if cfg.tlsCert != "" {
-		cert, certErr := tls.LoadX509KeyPair(cfg.tlsCert, cfg.tlsKey)
-		if certErr != nil {
-			return fmt.Errorf("-tls-cert/-tls-key: %w", certErr)
-		}
-		// HTTP/1.1 only: the agent channel upgrades the connection, which HTTP/2 cannot.
-		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
-	} else if !cfg.agentInsecure {
-		log.Warn("agent channel refuses connections: appd is not serving TLS; pass -tls-cert and -tls-key")
 	}
 	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
 	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
@@ -177,6 +167,28 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	return serve(ctx, log, srv, ln)
+}
+
+// listen opens cfg.listen, wrapped in TLS when -tls-cert is set. Without TLS
+// the agent channel refuses every connection unless -agent-insecure-http.
+func listen(ctx context.Context, log *slog.Logger, cfg config) (net.Listener, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.tlsCert == "" {
+		if !cfg.agentInsecure {
+			log.Warn("agent channel refuses connections: appd is not serving TLS; pass -tls-cert and -tls-key")
+		}
+		return ln, nil
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.tlsCert, cfg.tlsKey)
+	if err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("-tls-cert/-tls-key: %w", err)
+	}
+	// HTTP/1.1 only: the agent channel upgrades the connection, which HTTP/2 cannot.
+	return tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}), nil
 }
 
 // serve runs srv until it fails or ctx ends, then drains in-flight requests

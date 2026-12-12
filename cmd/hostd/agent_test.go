@@ -2,10 +2,16 @@ package main
 
 import (
 	"io"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
 )
 
 func writeCredentialFile(t *testing.T, content string, mode os.FileMode) string {
@@ -72,4 +78,31 @@ func TestParseConfigAgentFlags(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+}
+
+// With -agent set, startAgent runs the client in the background; its stop
+// function must end it promptly even while appd is unreachable and the
+// client is backing off.
+func TestStartAgentRunsUntilStopped(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close() // nothing listens: every dial is refused
+	sup := lifecycle.New(lifecycletest.NewAdapter(t), slog.New(slog.DiscardHandler), time.Now)
+	cfg := config{agentURL: "http://" + addr, agentCredential: strings.Repeat("ab", 4) + "." + strings.Repeat("cd", 22)}
+	stop := startAgent(t.Context(), cfg, sup, slog.New(slog.DiscardHandler))
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop did not return")
+	}
+}
+
+func TestStartAgentIsANoOpWithoutAgentURL(t *testing.T) {
+	stop := startAgent(t.Context(), config{}, nil, slog.New(slog.DiscardHandler))
+	stop() // must not block or panic
 }

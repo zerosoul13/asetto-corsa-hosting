@@ -56,3 +56,33 @@ func TestAgentNotFound(t *testing.T) {
 		t.Fatalf("RevokeAgent err = %v, want ErrNotFound", err)
 	}
 }
+
+// A row whose timestamp was damaged outside appd must surface as an error,
+// never as a zero-valued agent that looks valid.
+func TestAgentByIDReportsACorruptTimestamp(t *testing.T) {
+	ctx := context.Background()
+	s := migrated(t)
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO agents (id, name, secret_hash, created_at) VALUES ('a1', 'vm', x'00', 'not-a-time')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AgentByID(ctx, "a1"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want a read error", err)
+	}
+}
+
+// With the database gone, lookups and revocation fail loudly: a caller that
+// treats an error as "allowed" would fail open.
+func TestAgentQueriesFailWhenTheDatabaseIsClosed(t *testing.T) {
+	ctx := context.Background()
+	s := migrated(t)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AgentByID(ctx, "a1"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("AgentByID err = %v, want a read error", err)
+	}
+	if err := s.RevokeAgent(ctx, "a1", time.Now()); err == nil {
+		t.Fatal("RevokeAgent on a closed database succeeded")
+	}
+}

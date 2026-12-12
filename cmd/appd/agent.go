@@ -18,46 +18,49 @@ import (
 // database directly, so appd need not be running; a running appd drops a
 // revoked VM's connection within its revalidation interval.
 func runAgent(ctx context.Context, log *slog.Logger, now func() time.Time, args []string, stdout io.Writer) error {
-	if len(args) == 0 {
-		return errors.New("agent: want a subcommand: mint or revoke")
-	}
-	cmd, rest := args[0], args[1:] //nolint:gosec // G602 false positive: len(args) > 0 is checked above
-	fs := flag.NewFlagSet("appd agent "+cmd, flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	var db, name, id string
-	fs.StringVar(&db, "db", "", "path of the SQLite database file (required)")
-	switch cmd {
-	case "mint":
-		fs.StringVar(&name, "name", "", "a label for the VM, e.g. its hostname (required)")
-	case "revoke":
-		fs.StringVar(&id, "id", "", "the id before the dot in the credential, printed to stderr by mint (required)")
-	default:
-		return fmt.Errorf("agent: unknown subcommand %q (want mint or revoke)", cmd)
-	}
-	if err := fs.Parse(rest); err != nil {
+	a, err := parseAgentArgs(args)
+	if err != nil {
 		return err
 	}
-	switch {
-	case fs.NArg() > 0:
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	case db == "":
-		return errors.New("-db is required")
-	case cmd == "mint" && name == "":
-		return errors.New("-name is required")
-	case cmd == "revoke" && id == "":
-		return errors.New("-id is required")
+	if _, statErr := os.Stat(a.db); statErr != nil && a.cmd == "revoke" {
+		return fmt.Errorf("-db: %w", statErr)
 	}
-	if _, err := os.Stat(db); err != nil && cmd == "revoke" {
-		return fmt.Errorf("-db: %w", err)
-	}
-	st, err := store.Open(ctx, db)
+	st, err := store.Open(ctx, a.db)
 	if err != nil {
 		return err
 	}
 	if err = st.Migrate(ctx); err == nil {
-		err = agentAction(ctx, log, st, now, cmd, name, id, stdout)
+		err = agentAction(ctx, log, st, now, a.cmd, a.name, a.id, stdout)
 	}
 	return errors.Join(err, st.Close())
+}
+
+// agentArgs is a parsed "appd agent" command line.
+type agentArgs struct{ cmd, db, name, id string }
+
+func parseAgentArgs(args []string) (agentArgs, error) {
+	if len(args) == 0 {
+		return agentArgs{}, errors.New("agent: want a subcommand: mint or revoke")
+	}
+	a := agentArgs{cmd: args[0]}
+	fs := flag.NewFlagSet("appd agent "+a.cmd, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.StringVar(&a.db, "db", "", "path of the SQLite database file (required)")
+	var need string // the subcommand's own required flag
+	switch a.cmd {
+	case "mint":
+		need = "name"
+		fs.StringVar(&a.name, need, "", "a label for the VM, e.g. its hostname (required)")
+	case "revoke":
+		need = "id"
+		fs.StringVar(&a.id, need, "", "the id before the dot in the credential, printed to stderr by mint (required)")
+	default:
+		return agentArgs{}, fmt.Errorf("agent: unknown subcommand %q (want mint or revoke)", a.cmd)
+	}
+	if err := parseFlags(fs, args[1:]); err != nil {
+		return agentArgs{}, err
+	}
+	return a, requireFlags(fs, "db", need)
 }
 
 func agentAction(ctx context.Context, log *slog.Logger, st *store.Store, now func() time.Time, cmd, name, id string, stdout io.Writer) error {
