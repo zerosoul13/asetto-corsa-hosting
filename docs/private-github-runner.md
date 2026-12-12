@@ -60,8 +60,37 @@ status (tracked in #73).
 ## Operations
 
 Use `podman ps` and `podman logs -f assetto-corsa-github-runner` to check the
-container. Runner release updates are handled by the runner's normal
-self-update mechanism. To remove it, first remove the runner from
+container. The runner agent updates itself (it is not configured with
+`--disableupdate`). For image patching and security-baseline reviews, follow
+the [Maintenance routine](#maintenance-routine). To remove it, first remove the
+runner from
 **Settings > Actions > Runners**, then stop/remove the container and remove the
 `assetto-corsa-github-runner-state` volume with Podman. Removing that volume
 deletes the local runner registration.
+
+## Maintenance routine
+
+This is one persistent rootless-Podman runner labelled `self-hosted`, `linux`,
+`x64`, and `ac-ci`. Its container has no systemd or sudo.
+
+| Task | Interval | Owner |
+| --- | --- | --- |
+| Rebuild the runner image with OS security updates; act immediately on a critical CVE in the base image, Podman, or runner agent. | Weekly; immediately for a critical CVE. | Maintainer (@zerosoul13) |
+| Confirm the runner is online in **Settings > Actions > Runners** and its agent self-updated to a supported version. A runner that falls out of GitHub's supported window stops getting jobs. | Monthly. | Maintainer (@zerosoul13) |
+| Review and merge Dependabot pull requests (`.github/dependabot.yml`: action SHA pins and the `tools/*` Go modules). For an action, verify the new SHA matches its release tag. | Weekly. | Maintainer (@zerosoul13) |
+| Re-check the fork-PR approval setting for all external contributors, active main ruleset and required checks, runner network isolation, and that pull_request jobs expose no secrets. | Monthly. | Maintainer (@zerosoul13) |
+| Bump `.go-version`, which Dependabot does not track. | Monthly, or immediately for a govulncheck finding. | Maintainer (@zerosoul13) |
+
+Existing commands: `./runner/deploy.sh` builds and deploys the runner on initial
+setup; `./runner/start.sh` and `./runner/stop.sh` manage it; `podman ps` and
+`podman logs -f assetto-corsa-github-runner` inspect it. CI checks include
+`go mod tidy -diff`,
+`go tool -modfile=tools/actionlint/go.mod actionlint`, and
+`go tool -modfile=tools/govulncheck/go.mod govulncheck -show verbose ./...`.
+`deploy.sh` refuses to run when the container already exists, so there is no
+existing one-command rebuild for a deployed runner. The current setup does not
+restrict outbound traffic; network isolation is tracked in #70.
+
+Record the date of each weekly or monthly pass as a `### Changed` line in
+`CHANGELOG.md`, for example "Runner maintenance pass: image rebuilt, baseline
+re-checked."
