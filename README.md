@@ -28,10 +28,11 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | Monitoring | Prometheus metrics for server starts, stops and time to ready. |
 | Releases | Versioned Windows and Linux builds with SHA-256 checksums. |
 
-**For the hosted platform (`appd`, Linux), the foundation is in place but has no screens yet:**
+**For the hosted platform (`appd`, Linux), some of it has screens:**
 
 | Feature | What you get |
 | --- | --- |
+| Portal | A signed-in web portal with Overview, Servers, Team and Settings. The Servers page shows each server's live state and lets owners and admins start and stop it. |
 | Server connection | Each server dials out to `appd` over an authenticated, encrypted channel (no inbound ports). `appd` sees its status and can start, stop and reconfigure it. Credentials are revocable. |
 | Sign-in | OpenID Connect sign-in, tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in and `hostd -client login` from a terminal. |
 | Backups | Online backup and safe restore of the `appd` database. |
@@ -103,7 +104,7 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: an `appd` portal screen that shows VM state and sends commands. The API behind it exists (see below); the screen comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+- Not yet: a match setup form on the portal's Servers page. The status and Start/Stop controls are there; the match editor comes with a later change ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
 
 #### Enroll a server for a tenant
 
@@ -175,7 +176,9 @@ Approval is committed first, then one event goes to the provisioner. If the even
 With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card to partial updates.
 
 - Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
-- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Servers and Team are honest placeholders that name the issue that will fill them (issue #50 and issue #40).
+- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Team is an honest placeholder that names the issue that will fill it (issue #40).
+- The Servers page lists the workspace's enrolled servers: each one's name, the state the server last reported (never a state a command assumed), whether it is connected, and the three enrollment checks (`connected`, `ready`, `reachable`) with pass, fail or retry and a reason. A workspace with no server says so instead of inventing one. The status of every server refreshes every 5 seconds through `GET /portal/servers/status?tenant=<id>`, a fragment behind the same sign-in and membership check as the page, so only the status region changes and a result message on the card is not lost.
+- Owners and admins get a Start and a Stop form on each server, labelled with the server's name. The buttons work without JavaScript; htmx upgrades them to swap that server's card in place. The role is re-read from the database on the post, so a member is refused with 403 even if they send it by hand; a server enrolled for another workspace is 404 and is never commanded. The result is stated plainly: `Start sent: <outcome>`, `Not sent: the server is not connected.`, `Sent, but no answer came back. It may have run; check the status.`, `Refused: this server's credential was revoked.`, `Busy: another command is still running.`, or `Refused: <reason>`. A command result never reads Running; only the observed state does.
 - htmx 2.0.11 is vendored under `internal/app/portal/static/` and embedded in `appd`; it is never loaded from a CDN. Its SHA-256 is `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`, recorded in `htmx.min.js.sha256` and pinned by a test, so the file cannot change silently.
 - Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
 - Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, and everything reachable by keyboard.

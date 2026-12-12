@@ -171,6 +171,24 @@ h1 { font-size: 20px; letter-spacing: -.01em; }
 }
 .notice-bad { border-left-color: var(--bad); }
 
+/* Servers: one card per server, with its live status and controls. */
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions .inline { margin: 0; }
+
+.status { display: grid; gap: 8px; }
+.status .connected { color: var(--text-2); }
+.muted { color: var(--muted); font-size: 13px; }
+
+.checks { display: grid; gap: 4px; list-style: none; }
+.check { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: var(--text-2); }
+.check-name { min-width: 6rem; color: var(--muted); }
+.check-status { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.check-pass .check-status { color: var(--ok); }
+.check-fail .check-status { color: var(--bad); }
+.check-retry .check-status { color: var(--busy); }
+.check-reason { color: var(--muted); }
+
 /* Forms and buttons */
 
 .form { display: grid; gap: 12px; max-width: 32rem; }

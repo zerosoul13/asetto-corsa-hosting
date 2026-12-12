@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added the portal Servers page (issue #50, part 1): each of the workspace's servers shows the state it last reported, whether it is connected, and its `connected`/`ready`/`reachable` checks with a reason, refreshed every 5 seconds from `GET /portal/servers/status` without touching the rest of the card. Owners and admins get Start and Stop forms per server, labelled with the server's name; the role and the server's tenant are re-checked server-side on the post, so a member gets 403 and another workspace's server 404 and is never commanded, and the result is reported honestly without ever claiming Running.
 - Added the server-enrollment API (issue #61): a platform admin mints a tenant-bound server credential with `POST /api/admin/tenants/{id}/servers` (shown once, only its SHA-256 stored) and revokes it with `DELETE /api/admin/servers/{agentID}`; tenant members list their servers, with live state and staged enrollment checks, at `GET /api/tenants/{id}/servers`. `install.sh` gained `--agent-url` and `--agent-credential-file`, which enroll a server through a systemd drop-in instead of editing `hostd.service`.
 
 ## 2026-12-11
