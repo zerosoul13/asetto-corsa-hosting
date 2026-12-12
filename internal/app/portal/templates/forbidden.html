@@ -1,0 +1,8 @@
+{{define "content"}}
+<h1 id="page-title">Forbidden</h1>
+<section class="card" aria-labelledby="forbidden-title">
+  <h2 id="forbidden-title" class="card-title">You do not have access to this page</h2>
+  <p>This page is for platform administrators. If you think you should have access, ask an operator to add your identity to the platform admin list.</p>
+  <p><a class="btn btn-ghost" href="/portal/?tenant={{id .Tenant.ID}}">Back to the overview</a></p>
+</section>
+{{end}}

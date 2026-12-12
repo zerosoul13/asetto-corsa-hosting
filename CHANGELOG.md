@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added the portal's hosting-request screens (issue #46): platform admins get a Requests page at `/portal/admin/requests` with a pending/approved/denied filter, and Approve and Deny buttons that swap the row under htmx or redirect back without JavaScript. The navigation shows Requests only to platform admins, decided server-side; a signed-in non-admin gets the portal's 403 page and their POSTs are refused. Approval and denial call the same `auth.Service.DecideHostingRequest` as the API, so the approval event is emitted by one implementation, after commit. A second decision answers 409 with "Already decided: <state>", and the Overview hosting card now shows the decision time and reminds a denied workspace that it may ask again. The Requests table has a caption, scoped column headers and per-row button labels such as "Approve request from <tenant>".
 - Added the server-enrollment API (issue #61): a platform admin mints a tenant-bound server credential with `POST /api/admin/tenants/{id}/servers` (shown once, only its SHA-256 stored) and revokes it with `DELETE /api/admin/servers/{agentID}`; tenant members list their servers, with live state and staged enrollment checks, at `GET /api/tenants/{id}/servers`. `install.sh` gained `--agent-url` and `--agent-credential-file`, which enroll a server through a systemd drop-in instead of editing `hostd.service`.
 
 ## 2026-12-11
