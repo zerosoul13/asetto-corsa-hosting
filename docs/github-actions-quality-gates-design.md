@@ -18,7 +18,7 @@ The goal is quality gates “from the get-go,” a self-hosted runner “so our 
 
 ### Persistent single-job runner
 
-Use one dedicated, long-lived private VM runner and run one job at a time with workspace cleanup. This keeps initial operations straightforward and avoids provisioning a VM for every workflow. The runner is persistent, so workspace cleanup alone must not be treated as a security boundary; maintainers must approve untrusted contributions, the VM must be isolated, and its image and state need an explicit maintenance/rebuild policy.
+Use one dedicated, long-lived private VM runner and run one job at a time with workspace cleanup. This keeps initial operations straightforward and avoids provisioning a VM for every workflow. The runner is persistent, so workspace cleanup alone must not be treated as a security boundary; maintainers must approve untrusted contributions and the VM must be isolated. For image and state maintenance, see the [runner maintenance routine](private-github-runner.md#maintenance-routine).
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ To raise the baseline after a change improves a number, regenerate the tool outp
 - A workflow change can alter the checks that GitHub sees. Protect workflow files with code review/CODEOWNERS and make required status-check job names stable; test ruleset behavior before relying on it.
 - GitHub branch rulesets, required checks, dependency review, and secret scanning availability/configuration can depend on repository visibility and plan. Verify feature availability in the target repository and do not silently substitute advisory checks for required ones.
 - Restricted egress may break uncached Go modules or action downloads. Maintain an explicit allowlist or trusted cache; do not resolve this by opening unrestricted egress.
-- Full-SHA pins and security baselines require maintenance. Establish a routine to update action SHAs and review new vulnerability findings.
+- For action SHA updates and vulnerability review, see the [runner maintenance routine](private-github-runner.md#maintenance-routine).
 - A Go race test does not prove correctness on every target OS, and TLA+ only checks the modeled state space. Keep the fake-adapter integration checks and add Linux runtime smoke coverage before Linux production use.
 - Mutation testing and formal checking can make feedback slow. Measure job duration and only parallelize after ensuring the runner and checks remain isolated and deterministic.
 

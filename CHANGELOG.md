@@ -95,6 +95,7 @@
 
 ### Added
 
+- Added a runner maintenance routine with owner and intervals to docs/private-github-runner.md (#71).
 - Added `-version` flags to hostd and appd (#98).
 - Added a Linux CI smoke test that builds `hostd`, runs it with the real AssettoServer 0.0.54, verifies readiness, and checks clean shutdown (#54).
 - Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
