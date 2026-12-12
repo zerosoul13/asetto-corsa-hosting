@@ -86,6 +86,13 @@ func asPlatformAdmin(events *fakeEvents) configure {
 // user a plain member of their tenant instead of its owner.
 func newEnv(t *testing.T, member bool, edits ...configure) *env {
 	t.Helper()
+	return newEnvWith(t, member, "", nil, edits...)
+}
+
+// newEnvWith is newEnv with an explicit public URL for absolute links, such as
+// team invitations, and a logger so a test can read what the portal logs.
+func newEnvWith(t *testing.T, member bool, base string, log *slog.Logger, edits ...configure) *env {
+	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
 	idp.RedirectURI = publicURL + "/auth/callback"
@@ -97,7 +104,9 @@ func newEnv(t *testing.T, member bool, edits ...configure) *env {
 	if err = db.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.DiscardHandler)
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	cfg := auth.Config{
 		Issuer: idp.Issuer, ClientID: authtest.WebClientID, ClientSecret: idp.ClientSecret,
 		Audience: authtest.AccessAudience, PublicURL: publicURL,
@@ -115,7 +124,7 @@ func newEnv(t *testing.T, member bool, edits ...configure) *env {
 	}
 	mux := http.NewServeMux()
 	svc.Register(mux)
-	portal.New(svc, st, log).Register(mux)
+	portal.NewWithPublicURL(svc, st, log, base).Register(mux)
 	e := &env{t: t, idp: idp, db: db, handler: mux}
 	e.signIn()
 	return e
@@ -473,8 +482,8 @@ func TestPlaceholderPagesSayWhatIsMissing(t *testing.T) {
 		t.Errorf("Servers page is not honest about its state: %s", servers)
 	}
 	_, team := e.get("/portal/team", nil)
-	if !strings.Contains(team, "issue #40") {
-		t.Errorf("Team page does not point at issue #40: %s", team)
+	if strings.Contains(team, "Coming with issue #40") || strings.Contains(team, "placeholder") {
+		t.Errorf("Team page is still a placeholder: %s", team)
 	}
 }
 

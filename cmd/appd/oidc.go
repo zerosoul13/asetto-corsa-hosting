@@ -173,5 +173,5 @@ func authRoutes(cfg config, db *store.Store, servers auth.AgentChannel, log *slo
 	if err != nil {
 		return nil, err
 	}
-	return []registrar{svc, portal.New(svc, db, log)}, nil
+	return []registrar{svc, portal.NewWithPublicURL(svc, db, log, ac.PublicURL)}, nil
 }
