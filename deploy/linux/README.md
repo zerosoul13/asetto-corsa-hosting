@@ -18,6 +18,9 @@ You don't need the game's `content/` folder on the server. The example config te
 | File | What it is |
 |---|---|
 | `install.sh` | Installs or updates everything. Re-run it to apply changes. |
+| `install-appd.sh` | Installs or updates `appd`, the platform server. See [Deploy appd](#deploy-appd). |
+| `appd.service` | systemd unit for `appd`. Its flags come from `/etc/appd/appd.env`. |
+| `examples/appd.env.example` | Template for `/etc/appd/appd.env`, with every flag sign-in and the agent channel need. |
 | `hostd.service` | systemd unit. It runs `hostd` as the `acserver` user, which runs AssettoServer. |
 | `examples/cfg/server_cfg.ini` | Server name, track, sessions, ports and passwords. |
 | `examples/cfg/entry_list.ini` | One `[CAR_n]` slot per player. Players can only pick cars listed here. |
@@ -147,6 +150,93 @@ On a distribution without `apt-get`, do what `install.sh` does:
 5. Copy the three config files to `/opt/assettoserver/cfg/` with mode 640.
 6. `chown -R acserver:acserver /opt/assettoserver`.
 7. Copy `hostd.service` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now hostd`.
+
+## Deploy appd
+
+`appd` is the platform server: sign-in, the portal and the agent channel that `hostd` dials. It runs on one host, apart from the game servers. `install-appd.sh` installs it as a hardened systemd service. Nothing here deploys itself: you run the script on the host you choose.
+
+### 1. Install
+
+Copy this folder to the host, then:
+
+```bash
+sudo ./install-appd.sh --appd-version v0.3.0
+```
+
+On a host without GitHub access, download `appd-<tag>-linux-amd64.tar.gz` and `SHA256SUMS` from the same release and pass `--appd-archive FILE`. The script checks the checksum either way.
+
+It creates the `appd` user, `/etc/appd` (owned by root, group `appd`, mode 0750), `/var/lib/appd` (owned by `appd`), and the unit. On the first run it writes `/etc/appd/appd.env` from `examples/appd.env.example` and stops, because the example values are placeholders. Edit that file, add the files it names, and run the script again. It never overwrites `appd.env`. Secret files in `/etc/appd` (`*.pem`, `*secret*`, `platform-admins`) are set to owner `appd`, mode 0600, on every run. After a successful restart it waits for `/healthz`.
+
+To change a flag later, edit `/etc/appd/appd.env` and run `sudo systemctl restart appd`. The unit itself never changes.
+
+### 2. Give appd HTTPS
+
+Browsers need HTTPS because sign-in cookies are Secure. The agent channel needs more: `appd` refuses it unless `appd` itself serves TLS (`-tls-cert` and `-tls-key`). A TLS-terminating proxy is not supported yet. That includes `tailscale serve`: it hands plain HTTP to `appd`, and the agent channel is refused. So `appd` must hold the certificate in both setups below.
+
+**(a) Tailnet only, with `tailscale cert`**
+
+Use this for a demo where only your tailnet reaches `appd`. Tailscale issues a real certificate for the machine's `.ts.net` name. Enable HTTPS certificates in the tailnet's DNS settings first.
+
+```bash
+sudo tailscale cert --cert-file /etc/appd/cert.pem --key-file /etc/appd/key.pem <machine>.<tailnet>.ts.net
+sudo chown appd:appd /etc/appd/cert.pem /etc/appd/key.pem
+sudo chmod 600 /etc/appd/cert.pem /etc/appd/key.pem
+```
+
+In `appd.env` set:
+
+```
+-listen 0.0.0.0:8443
+-tls-cert /etc/appd/cert.pem
+-tls-key /etc/appd/key.pem
+-public-url https://<machine>.<tailnet>.ts.net:8443
+```
+
+- The port is 8443, not 443. The unit has no capabilities, so it cannot bind a port below 1024.
+- `0.0.0.0` also listens on the LAN. Allow 8443 only on `tailscale0` in the firewall (for example `ufw allow in on tailscale0 to any port 8443`), or put the machine's tailnet IP in `-listen` (it must exist when `appd` starts; the unit starts after `tailscaled`).
+- The URL keeps `:8443`. Use it for `-public-url`, in the OIDC redirect URI, and in `hostd -agent`.
+- Tailscale certificates last 90 days. `appd` reads the certificate only at start. Renew with the same `tailscale cert` command, then `sudo systemctl restart appd`. Put both in a monthly cron job or systemd timer.
+- Check it with `curl https://<machine>.<tailnet>.ts.net:8443/healthz` from another tailnet machine. The whole listener is TLS, so plain `http://` fails.
+
+`tailscale serve` still works for other services on the host. Autentico, below, can use it.
+
+**(b) A public host with its own certificate**
+
+Point a DNS name at the host and get a certificate for it, for example with certbot in standalone mode or from your CA. Copy the chain and key to `/etc/appd/cert.pem` and `/etc/appd/key.pem`, owned by `appd`, mode 0600. Set `-listen 0.0.0.0:8443` and `-public-url` to the public name. The unit has no capabilities, so keep a port above 1024; to serve 443, forward it to 8443 in the firewall. Open that port. Renew the certificate on a schedule and restart `appd` after each renewal, because it reads the files only at start.
+
+### 3. Run Autentico beside it
+
+`appd` signs users in through [Autentico](https://github.com/eugenioenko/autentico), a self-hosted OIDC provider. Download its release from <https://github.com/eugenioenko/autentico/releases>, run it on the same host or another one, and follow its documentation to set it up. Follow its own docs for the exact steps; this runbook only covers what `appd` needs from it.
+
+- The issuer must be an https URL that both `appd` and browsers can reach. On a tailnet, Autentico can listen on loopback and be exposed with `tailscale serve --bg --https=443 http://127.0.0.1:<autentico-port>`. The issuer is then `https://<machine>.<tailnet>.ts.net`.
+- Register the `appd` client: confidential, redirect URI `<public-url>/auth/callback`. Save its secret in `/etc/appd/oidc-client-secret`, owned by `appd`, mode 0600.
+- Register the `hostd-cli` client: public, with the `urn:ietf:params:oauth:grant-type:device_code` grant and token endpoint auth method `none`.
+- Set `-oidc-audience` to the device client's ID (`hostd-cli`). Autentico puts the requesting client's ID in the token `aud`, and `appd` checks it. It must differ from `-oidc-client-id`.
+- Set `-oidc-issuer`, `-oidc-client-id`, `-oidc-client-secret-file` and `-oidc-audience` in `appd.env`, then restart `appd`.
+
+### 4. First platform admin
+
+Platform admins come only from a file. Sign in once at `<public-url>/login`. Find your subject in Autentico (the user's ID). Then:
+
+```bash
+echo 'https://<issuer>|<your-subject>' | sudo tee /etc/appd/platform-admins
+sudo chown appd:appd /etc/appd/platform-admins && sudo chmod 600 /etc/appd/platform-admins
+sudo systemctl restart appd
+```
+
+The issuer must match `-oidc-issuer` exactly. `-platform-admins-file /etc/appd/platform-admins` is already in the example `appd.env`.
+
+### 5. Connect an existing hostd
+
+Mint a credential on the `appd` host as the `appd` user, then give it to the game server. The full flow is in the README's [Agent channel](../../README.md#agent-channel) section.
+
+```bash
+sudo -u appd appd agent mint -db /var/lib/appd/appd.db -name vm-1 | sudo tee /tmp/vm-1.cred >/dev/null   # printed once
+```
+
+Move it to the game server and install it as `/etc/hostd-agent-credential`, mode 0600, owned by `acserver`. Then add `-agent https://<public-host>:8443 -agent-credential-file /etc/hostd-agent-credential` to the `hostd` command line and restart `hostd`. Delete `/tmp/vm-1.cred` from the `appd` host. Revoke with `appd agent revoke`.
+
+Back up the database with the [timer below](#back-up-and-restore-appd).
 
 ## Back up and restore appd
 
