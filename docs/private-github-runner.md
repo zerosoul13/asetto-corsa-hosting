@@ -64,11 +64,67 @@ and provides no secrets.
 
 The container publishes no inbound ports and does not mount the Podman socket.
 Rootless Podman, dropped capabilities, and a read-only container root reduce
-host exposure, but outbound traffic is not restricted by this setup (tracked in #70). Apply a
-host firewall policy that allows only required GitHub and dependency endpoints;
-do not give this runner a route to production services. The job workflow is
+host exposure, but outbound traffic is not restricted yet. See the [outbound
+allowlist design](#outbound-allowlist-design) for the proposal tracked in #70.
+Do not give this runner a route to production services. The job workflow is
 not a required merge check until a repository ruleset requires the `Go checks`
 status (tracked in #73).
+
+## Outbound allowlist (design)
+
+**Decision:** use an allowlisting forward proxy for runner traffic. Permit only
+the hostnames in [`runner/egress-allowlist.md`](../runner/egress-allowlist.md),
+including the documented GitHub Actions endpoints. Log denied CONNECT and HTTP
+requests. A small Squid or tinyproxy container could do this; a Go CONNECT proxy
+is another option. Do not intercept TLS. A host nftables allowlist by IP is
+simpler, but GitHub and its CDN IPs rotate, making IP rules brittle and
+maintenance-prone.
+
+**Network layout:** today, each rootless Podman runner container has its own
+network namespace using the default slirp4netns networking. Put the runner
+containers on a rootless Podman network created with `internal=true`, and attach
+the proxy to that network and a separate outbound network. The internal network
+allows runners to reach the proxy but not the internet; only the proxy gets
+outbound connectivity. Verify this network arrangement with the installed
+rootless Podman backend before enabling it.
+
+In `runner/deploy.sh`, create and manage both networks and the proxy, attach the
+one-time configuration container and all three runner containers to the
+internal network, and set `HTTP_PROXY`, `HTTPS_PROXY`, and a narrow `NO_PROXY`
+for local addresses. Do not put external hosts in `NO_PROXY`. The proxy's
+outbound policy must match the host inventory; image builds and host-side
+deployment commands are separate from runner-job traffic.
+
+**Traffic that needs attention:**
+
+- Go module downloads use `GOPROXY` (normally `proxy.golang.org`) and Go honors
+  `HTTPS_PROXY`. The proxy must also allow the inventory's checksum and
+  vulnerability database hosts when those checks need them.
+- Git over HTTPS honors the proxy environment. Keep checkout and release
+  download redirect hosts from the inventory in the allowlist.
+- The runner agent's long-poll and job-result connections need the listed
+  `*.actions.githubusercontent.com` and other Actions endpoints. Test these
+  explicitly; they are not ordinary workflow checkout traffic.
+- Runner containers must not have direct DNS access. The proxy resolves
+  destinations, and its own DNS is required. Block runner UDP, including
+  outbound DNS and QUIC; this design does not provide UDP proxying.
+- The Linux smoke test may make additional calls described in the inventory's
+  scope notes. Add verified required hosts to the inventory before allowing
+  them, or make the test tolerate their failure.
+
+**Acceptance:** run the complete CI workflow on runners with enforcement on;
+all jobs, including runner communication and uncached dependencies, must pass.
+Then, from a runner container, request an unlisted hostname, for example with
+`curl --proxy "$HTTPS_PROXY" --connect-timeout 5 https://example.com/`.
+The request must fail, direct egress must also be unavailable, and the proxy
+logs must show the refusal.
+
+**Rollout and rollback:** first validate the proxy and network on a test runner,
+then enable enforcement for all three runners and repeat both acceptance tests.
+Do not enable enforcement on the owner's PC until the owner gives the go-ahead.
+To roll back, wait for runners to become idle, stop them, restore their previous
+network and environment settings in `deploy.sh`, and start them again. Remove
+the proxy and its networks only after no runner uses them.
 
 ## Operations
 
@@ -108,8 +164,9 @@ them, or one with `--index N`; `podman ps` and
 `go tool -modfile=tools/govulncheck/go.mod govulncheck -show verbose ./...`.
 `deploy.sh` skips runners that already exist, so to rebuild runner N on a new
 image, remove it as described above and run `./runner/deploy.sh --count 3`
-again; rebuild one runner at a time so CI keeps capacity. The current setup does not
-restrict outbound traffic; network isolation is tracked in #70.
+again; rebuild one runner at a time so CI keeps capacity. Outbound access remains
+unrestricted until the [outbound allowlist design](#outbound-allowlist-design)
+is rolled out.
 
 Record the date of each weekly or monthly pass as a `### Changed` line in
 `CHANGELOG.md`, for example "Runner maintenance pass: image rebuilt, baseline
