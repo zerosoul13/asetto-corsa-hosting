@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -77,6 +78,7 @@ type config struct {
 	tlsCert            string
 	tlsKey             string
 	agentInsecure      bool
+	trustedProxies     []netip.Prefix
 	oidc               oidcSettings
 	platformAdminsFile string
 	adminIdentities    map[string]struct{}
@@ -93,6 +95,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.tlsCert, "tls-cert", "", "PEM certificate chain; with -tls-key, appd serves HTTPS, which the agent channel requires")
 	fs.StringVar(&c.tlsKey, "tls-key", "", "PEM private key for -tls-cert")
 	fs.BoolVar(&c.agentInsecure, "agent-insecure-http", false, "accept the agent channel over plain HTTP; local development only, because the VM credential would cross the network in clear text")
+	fs.Func("trusted-proxy", "CIDR of a TLS-terminating reverse proxy (repeatable, or comma separated); the agent channel then accepts plain HTTP from that peer when it sends X-Forwarded-Proto: https. The proxy must pass Upgrade headers through", c.addTrustedProxies)
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	fs.StringVar(&c.platformAdminsFile, "platform-admins-file", "", "owner-only file with one issuer|subject platform admin identity per line")
 	c.oidc.register(fs)
@@ -109,6 +112,22 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		return c, err
 	}
 	return c, nil
+}
+
+// addTrustedProxies parses one -trusted-proxy value: CIDRs, comma separated.
+// A /0 is refused because it would trust every peer.
+func (c *config) addTrustedProxies(v string) error {
+	for part := range strings.SplitSeq(v, ",") {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil {
+			return fmt.Errorf("%q is not a CIDR such as 10.0.0.0/24", part)
+		}
+		if p.Bits() == 0 {
+			return fmt.Errorf("%q would trust every peer", part)
+		}
+		c.trustedProxies = append(c.trustedProxies, p.Masked())
+	}
+	return nil
 }
 
 func (c *config) validate(level string) error {
@@ -182,7 +201,8 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		return err
 	}
 
-	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
+	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, TrustedProxies: cfg.trustedProxies, Log: log})
+	log.Info("agent channel transports", "accepts", agentSvc.Transports())
 	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
 
 	routes, err := authRoutes(cfg, db, agentSvc, log)
@@ -205,15 +225,15 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 }
 
 // listen opens cfg.listen, wrapped in TLS when -tls-cert is set. Without TLS
-// the agent channel refuses every connection unless -agent-insecure-http.
+// the agent channel accepts only trusted-proxy, tailnet or -agent-insecure-http connections.
 func listen(ctx context.Context, log *slog.Logger, cfg config) (net.Listener, error) {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
 	if err != nil {
 		return nil, err
 	}
 	if cfg.tlsCert == "" {
-		if !cfg.agentInsecure {
-			log.Warn("agent channel refuses connections: appd is not serving TLS; pass -tls-cert and -tls-key")
+		if !cfg.agentInsecure && len(cfg.trustedProxies) == 0 {
+			log.Warn("agent channel accepts only tailnet-to-tailnet plain HTTP: appd is not serving TLS; pass -tls-cert and -tls-key, or -trusted-proxy behind a TLS proxy")
 		}
 		return ln, nil
 	}
