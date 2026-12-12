@@ -12,10 +12,21 @@ Run these steps as a dedicated, unprivileged OS account on the x86_64 Linux host
 
 1. Install rootless Podman and GitHub CLI (`gh`), then authenticate `gh` with
    administration access to this repository.
-2. Clone this repository and run `./runner/deploy.sh`.
-3. Confirm the runner is online under **Settings > Actions > Runners**. Inspect
-   its logs with `podman logs -f assetto-corsa-github-runner`.
+2. Clone this repository and run `./runner/deploy.sh --count 3`.
+3. Confirm all three runners are online under **Settings > Actions > Runners**.
+   Inspect a runner's logs with `podman logs -f assetto-corsa-github-runner`.
 4. Use the on-demand commands below after the initial deployment.
+
+The three runners are named `assetto-corsa-podman-x64`,
+`assetto-corsa-podman-x64-2`, and `assetto-corsa-podman-x64-3`. Their
+containers are `assetto-corsa-github-runner`,
+`assetto-corsa-github-runner-2`, and `assetto-corsa-github-runner-3`;
+their volumes are `assetto-corsa-github-runner-state`,
+`assetto-corsa-github-runner-state-2`, and
+`assetto-corsa-github-runner-state-3`. Each runner has its own persistent
+configuration volume and container `/tmp`; indexes 2 and above append `-<index>`
+to each default name. They all use the `self-hosted`,
+`linux`, `x64`, and `ac-ci` labels, so existing workflows need no changes.
 
 The deployment script requests a short-lived registration token from GitHub,
 passes it to a one-time configuration container as a Podman secret, and removes
@@ -30,11 +41,13 @@ repository.
 
 ## Start and stop on demand
 
-The initial `./runner/deploy.sh` registers and starts the runner. For later
-sessions, run `./runner/start.sh` to bring the existing container online and
-`./runner/stop.sh` to take it offline. Stopping preserves its GitHub
-registration and state volume. Wait until GitHub reports the runner idle before
-stopping; stopping a busy runner interrupts its current job.
+`./runner/deploy.sh --count 3` registers and starts the runners; it is safe to
+run again and skips containers that already exist. For later sessions,
+`./runner/start.sh` and `./runner/stop.sh` act on every deployed runner. Use
+`./runner/start.sh --index 2` or `./runner/stop.sh --index 2` to act on one
+runner. Stopping preserves its GitHub registration and state volume. Wait until
+GitHub reports a runner idle before stopping; stopping a busy runner interrupts
+its current job.
 
 ## Trust and network boundary
 
@@ -60,18 +73,23 @@ status (tracked in #73).
 ## Operations
 
 Use `podman ps` and `podman logs -f assetto-corsa-github-runner` to check the
-container. The runner agent updates itself (it is not configured with
-`--disableupdate`). For image patching and security-baseline reviews, follow
-the [Maintenance routine](#maintenance-routine). To remove it, first remove the
-runner from
-**Settings > Actions > Runners**, then stop/remove the container and remove the
-`assetto-corsa-github-runner-state` volume with Podman. Removing that volume
-deletes the local runner registration.
+containers. The runner agents update themselves (they are not configured
+with `--disableupdate`). For image patching and security-baseline reviews,
+follow the [Maintenance routine](#maintenance-routine). To remove runner N, first remove it in
+**Settings > Actions > Runners**, or use
+`gh api --method DELETE repos/OWNER/REPO/actions/runners/ID` with that runner's
+ID. Then remove its container and volume with the corresponding names above:
+`podman rm -f assetto-corsa-github-runner-N` and
+`podman volume rm assetto-corsa-github-runner-state-N` (replace `N` with the
+runner's index). For runner 1, use
+`assetto-corsa-github-runner` and `assetto-corsa-github-runner-state` without
+the `-N` suffix. Removing the volume deletes its local runner configuration.
 
 ## Maintenance routine
 
-This is one persistent rootless-Podman runner labelled `self-hosted`, `linux`,
-`x64`, and `ac-ci`. Its container has no systemd or sudo.
+These are the persistent rootless-Podman runners described above (three on the
+maintainer's host), all labelled `self-hosted`, `linux`, `x64`, and `ac-ci`.
+Their containers have no systemd or sudo. Each task applies to every runner.
 
 | Task | Interval | Owner |
 | --- | --- | --- |
@@ -81,14 +99,16 @@ This is one persistent rootless-Podman runner labelled `self-hosted`, `linux`,
 | Re-check the fork-PR approval setting for all external contributors, active main ruleset and required checks, runner network isolation, and that pull_request jobs expose no secrets. | Monthly. | Maintainer (@zerosoul13) |
 | Bump `.go-version`, which Dependabot does not track. | Monthly, or immediately for a govulncheck finding. | Maintainer (@zerosoul13) |
 
-Existing commands: `./runner/deploy.sh` builds and deploys the runner on initial
-setup; `./runner/start.sh` and `./runner/stop.sh` manage it; `podman ps` and
-`podman logs -f assetto-corsa-github-runner` inspect it. CI checks include
+Existing commands: `./runner/deploy.sh --count 3` builds the image and deploys
+any missing runner; `./runner/start.sh` and `./runner/stop.sh` manage all of
+them, or one with `--index N`; `podman ps` and
+`podman logs -f assetto-corsa-github-runner` inspect them. CI checks include
 `go mod tidy -diff`,
 `go tool -modfile=tools/actionlint/go.mod actionlint`, and
 `go tool -modfile=tools/govulncheck/go.mod govulncheck -show verbose ./...`.
-`deploy.sh` refuses to run when the container already exists, so there is no
-existing one-command rebuild for a deployed runner. The current setup does not
+`deploy.sh` skips runners that already exist, so to rebuild runner N on a new
+image, remove it as described above and run `./runner/deploy.sh --count 3`
+again; rebuild one runner at a time so CI keeps capacity. The current setup does not
 restrict outbound traffic; network isolation is tracked in #70.
 
 Record the date of each weekly or monthly pass as a `### Changed` line in

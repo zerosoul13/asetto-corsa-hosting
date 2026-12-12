@@ -1,14 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    echo "Usage: $0 [--count N]" >&2
+}
+
+count=1
+if [[ $# -gt 0 ]]; then
+    if [[ $# -ne 2 ]]; then
+        usage
+        exit 2
+    fi
+    if [[ "$1" != "--count" || ! "$2" =~ ^[0-9]+$ ]] || (( 10#$2 < 1 )); then
+        usage
+        exit 2
+    fi
+    count=$((10#$2))
+fi
+
+if (( count > 1 )) && {
+    [[ -v RUNNER_NAME ]] || [[ -v RUNNER_CONTAINER_NAME ]] \
+        || [[ -v RUNNER_VOLUME_NAME ]] || [[ -v RUNNER_LABELS ]]
+}; then
+    echo "Runner environment overrides cannot be used with --count greater than 1." >&2
+    exit 2
+fi
+
 repository="zerosoul13/asetto-corsa-hosting"
 runner_name="${RUNNER_NAME:-assetto-corsa-podman-x64}"
 runner_labels="${RUNNER_LABELS:-ac-ci}"
 container_name="${RUNNER_CONTAINER_NAME:-assetto-corsa-github-runner}"
 volume_name="${RUNNER_VOLUME_NAME:-assetto-corsa-github-runner-state}"
 image="localhost/assetto-corsa-runner:2.339.0"
-secret_name="runner-registration-$$"
-preflight_volume="${volume_name}-preflight-$$-$(date +%s)"
 runner_uid="$(id -u)"
 runner_gid="$(id -g)"
 
@@ -30,14 +53,11 @@ if ! gh auth status --hostname github.com >/dev/null 2>&1; then
     echo "Authenticate gh with repository administration access before deploying." >&2
     exit 1
 fi
-if podman container exists "$container_name"; then
-    echo "Container '$container_name' already exists; inspect it instead of replacing it." >&2
-    exit 1
-fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 podman build --file "$script_dir/Containerfile" --tag "$image" "$script_dir"
 
+preflight_volume="${volume_name}-preflight-$$-$(date +%s)"
 podman volume create "$preflight_volume" >/dev/null
 cleanup_preflight_volume() {
     podman volume rm "$preflight_volume" >/dev/null 2>&1 || true
@@ -55,49 +75,81 @@ fi
 cleanup_preflight_volume
 trap - EXIT
 
-podman volume create "$volume_name" >/dev/null
-
-registration_token="$(gh api --method POST \
-    "repos/$repository/actions/runners/registration-token" --jq .token)"
-printf '%s' "$registration_token" | podman secret create "$secret_name" -
-unset registration_token
-
+# The registration secret being created, if any. Global so the EXIT trap can
+# still name it when a failure exits from inside deploy_runner.
+current_secret=""
 cleanup_secret() {
-    podman secret rm "$secret_name" >/dev/null 2>&1 || true
+    if [[ -n "$current_secret" ]]; then
+        podman secret rm "$current_secret" >/dev/null 2>&1 || true
+        current_secret=""
+    fi
 }
 trap cleanup_secret EXIT
 
-podman run --rm \
-    --name "${container_name}-configure" \
-    --userns=host \
-    --user "$runner_uid:$runner_gid" \
-    --security-opt=no-new-privileges \
-    --cap-drop=ALL \
-    --read-only \
-    --tmpfs /tmp:rw,exec,nosuid,nodev \
-    --volume "${volume_name}:/home/runner/actions-runner:Z" \
-    --secret "${secret_name},target=runner-registration-token" \
-    --env HOME=/tmp/home \
-    --env "REPOSITORY_URL=https://github.com/$repository" \
-    --env "RUNNER_NAME=$runner_name" \
-    --env "RUNNER_LABELS=$runner_labels" \
-    --entrypoint /usr/local/bin/configure-runner \
-    "$image"
+deploy_runner() {
+    local index="$1"
+    local indexed_runner_name="$runner_name"
+    local indexed_container_name="$container_name"
+    local indexed_volume_name="$volume_name"
+    local registration_token
 
-cleanup_secret
-trap - EXIT
+    if (( index > 1 )); then
+        indexed_runner_name="${runner_name}-$index"
+        indexed_container_name="${container_name}-$index"
+        indexed_volume_name="${volume_name}-$index"
+    fi
 
-podman run --detach \
-    --name "$container_name" \
-    --restart=unless-stopped \
-    --userns=host \
-    --user "$runner_uid:$runner_gid" \
-    --security-opt=no-new-privileges \
-    --cap-drop=ALL \
-    --read-only \
-    --tmpfs /tmp:rw,exec,nosuid,nodev \
-    --volume "${volume_name}:/home/runner/actions-runner:Z" \
-    --env HOME=/tmp/home \
-    "$image"
+    if podman container exists "$indexed_container_name"; then
+        echo "runner $index already deployed, skipping"
+        return
+    fi
 
-echo "Runner '$runner_name' deployed. Check it with: podman logs $container_name"
+    # A deploy that failed after this point left the volume behind; reuse it.
+    # configure-runner skips registration if the volume already holds one.
+    if ! podman volume exists "$indexed_volume_name"; then
+        podman volume create "$indexed_volume_name" >/dev/null
+    fi
+    registration_token="$(gh api --method POST \
+        "repos/$repository/actions/runners/registration-token" --jq .token)"
+    current_secret="runner-registration-$$-$index"
+    printf '%s' "$registration_token" | podman secret create "$current_secret" - >/dev/null
+    unset registration_token
+
+    podman run --rm \
+        --name "${indexed_container_name}-configure" \
+        --userns=host \
+        --user "$runner_uid:$runner_gid" \
+        --security-opt=no-new-privileges \
+        --cap-drop=ALL \
+        --read-only \
+        --tmpfs /tmp:rw,exec,nosuid,nodev \
+        --volume "${indexed_volume_name}:/home/runner/actions-runner:Z" \
+        --secret "${current_secret},target=runner-registration-token" \
+        --env HOME=/tmp/home \
+        --env "REPOSITORY_URL=https://github.com/$repository" \
+        --env "RUNNER_NAME=$indexed_runner_name" \
+        --env "RUNNER_LABELS=$runner_labels" \
+        --entrypoint /usr/local/bin/configure-runner \
+        "$image"
+
+    cleanup_secret
+
+    podman run --detach \
+        --name "$indexed_container_name" \
+        --restart=unless-stopped \
+        --userns=host \
+        --user "$runner_uid:$runner_gid" \
+        --security-opt=no-new-privileges \
+        --cap-drop=ALL \
+        --read-only \
+        --tmpfs /tmp:rw,exec,nosuid,nodev \
+        --volume "${indexed_volume_name}:/home/runner/actions-runner:Z" \
+        --env HOME=/tmp/home \
+        "$image"
+
+    echo "Runner '$indexed_runner_name' deployed. Check it with: podman logs $indexed_container_name"
+}
+
+for ((index = 1; index <= count; index++)); do
+    deploy_runner "$index"
+done
