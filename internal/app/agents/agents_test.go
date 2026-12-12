@@ -552,6 +552,9 @@ func TestSendReturnsOutcomeUnknownWhenConnectionDropsAfterWrite(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", status)
 	}
+	// appd answers 101 before it registers the session; a Send in that gap
+	// gets ErrNotConnected and this test would block on Read.
+	eventually(t, "connected", func() bool { return r.svc.Connected(r.id) })
 
 	done := make(chan error, 1)
 	go func() {
@@ -579,6 +582,9 @@ func TestSendReturnsOutcomeUnknownWhenContextExpiresAfterWrite(t *testing.T) {
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", status)
 	}
+	// appd answers 101 before it registers the session; a Send in that gap
+	// gets ErrNotConnected and this test would block on Read.
+	eventually(t, "connected", func() bool { return r.svc.Connected(r.id) })
 
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
