@@ -159,10 +159,21 @@ Approval is committed first, then one event goes to the provisioner. If the even
 With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card to partial updates.
 
 - Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
-- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Servers and Team are honest placeholders that name the issue that will fill them (issue #50 and issue #40).
+- The Overview shows hosting access (the state of the workspace's request) and, for owners and admins, the form to ask for it. Servers is an honest placeholder that names the issue that will fill it (issue #50). The Team page is described below.
+- A workspace switcher under the navigation lists every workspace you belong to, each linking to its Team page with `?tenant=<id>`. It appears only when you belong to more than one.
 - htmx 2.0.11 is vendored under `internal/app/portal/static/` and embedded in `appd`; it is never loaded from a CDN. Its SHA-256 is `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`, recorded in `htmx.min.js.sha256` and pinned by a test, so the file cannot change silently.
 - Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
-- Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, and everything reachable by keyboard.
+- Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, notices announced with `role="status"`/`aria-live`, and everything reachable by keyboard.
+
+#### Team page
+
+The Team page at `/portal/team` shows the workspace's team. It follows the same rule as every other page: the role is read from the database on each request, so the page only renders the controls that role may use, and the matching write is refused server-side anyway.
+
+- **Your personal workspace** has no member list and cannot be invited to. The page says so and offers a *Create a team* form; creating one redirects to the new team's Team page (`/portal/team?tenant=<id>`).
+- **A team** lists its members with their roles. Owners and admins also see a rename form and *Create invite link*. The invite link (`<public-url>/portal/invites/accept?token=<token>`, a read-only field you copy by hand) is shown on that one response only: it is never rendered again and never logged.
+- **Remove** appears only where the service would allow it: an owner may remove anyone but themselves, an admin only plain members. Owners additionally get a role select (admin/member) per non-owner member, *Transfer ownership* and *Delete team*; both irreversible actions need a confirmation checkbox that the server also checks. Everyone except the owner gets *Leave team*.
+- **Invitations** use `GET /portal/invites/accept?token=...`, which only shows a confirm form so that a mail scanner following the link cannot join; `POST` to the same path accepts the invite and redirects to the team. An expired, used or unknown token answers 404 with one message, *This invite link is not valid. Ask for a new one.*, and joining a team you are already in says *You are already in this team.* The token is echoed nowhere but the hidden field, is never logged, and the page is served with `Referrer-Policy: no-referrer`.
+- Forms work without JavaScript; htmx swaps the same panel in place, and a write that changes workspace (`create`, `delete`, `leave`) answers htmx with `HX-Redirect`. A non-member opening a team's page gets 404.
 
 ### Teams
 

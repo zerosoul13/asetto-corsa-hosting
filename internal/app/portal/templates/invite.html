@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1 id="page-title">Join a team</h1>
+<section class="card" aria-labelledby="invite-title">
+  <h2 id="invite-title" class="card-title">Team invitation</h2>
+  {{if .Invite.HasConfirm}}
+  <p>You have been invited to join a team. Accepting adds you to it as a member.</p>
+  <form class="form" method="post" action="/portal/invites/accept">
+    <input type="hidden" name="token" value="{{.Invite.Token}}">
+    <button class="btn btn-primary" type="submit">Accept invitation</button>
+  </form>
+  {{else}}
+  <p class="notice notice-bad" role="alert" aria-live="polite">{{.Invite.Message}}</p>
+  <p><a class="btn btn-ghost" href="/portal/">Back to the portal</a></p>
+  {{end}}
+</section>
+{{end}}

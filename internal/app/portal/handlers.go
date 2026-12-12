@@ -61,19 +61,41 @@ func roleLabel(r tenant.Role) string {
 
 // pageView is what every page template receives.
 type pageView struct {
-	Title   string
-	Account string
-	Tenant  tenant.Tenant
-	Role    string
-	Nav     []navItem
-	Hosting hostingView
+	Title      string
+	Account    string
+	Tenant     tenant.Tenant
+	Role       string
+	Nav        []navItem
+	Workspaces []navItem
+	Hosting    hostingView
+	Team       teamView
+	Invite     inviteView
 }
 
 func newPageView(c request, key, title string) pageView {
 	return pageView{
-		Title: title, Account: c.user.Name, Tenant: c.tenant,
-		Role: roleLabel(c.tenant.Role), Nav: navFor(c, key),
+		Title:      title,
+		Account:    c.user.Name,
+		Tenant:     c.tenant,
+		Role:       roleLabel(c.tenant.Role),
+		Nav:        navFor(c, key),
+		Workspaces: workspacesFor(c),
 	}
+}
+
+// workspacesFor lists every workspace the caller belongs to, for the
+// navigation's switcher. It comes from the tenant service, so a visitor sees
+// only their own teams.
+func workspacesFor(c request) []navItem {
+	items := make([]navItem, 0, len(c.all))
+	for _, t := range c.all {
+		items = append(items, navItem{
+			Label:   t.Name,
+			Href:    "/portal/team" + tenantQuery(t.ID),
+			Current: t.ID == c.tenant.ID,
+		})
+	}
+	return items
 }
 
 // page serves one full page to roles of at least min.
