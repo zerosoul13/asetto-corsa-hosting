@@ -313,6 +313,26 @@ if (start < 0 || end < 0 || end < start) {
   console.error(`✗ ${path.relative(root, pageFile)} has no ${DATA_START} … ${DATA_END} block to fill.`);
   process.exit(1);
 }
+// Keep the snapshot byte-identical when nothing but the clock moved. The scheduled workflow decides
+// whether to open a pull request by asking `git diff` if anything changed, so a timestamp that ticks
+// on every run would make it open one every day, forever.
+const canonical = (v) => JSON.stringify(v, (k, val) =>
+  val && typeof val === 'object' && !Array.isArray(val)
+    ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b)))
+    : val);
+const withoutClock = (v) => canonical({ ...v, generatedAt: null });
+
+const previous = (() => {
+  try {
+    const inner = html.slice(start, end);
+    const m = inner.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    return m ? JSON.parse(m[1]) : null;
+  } catch {
+    return null;
+  }
+})();
+if (previous && withoutClock(previous) === withoutClock(data)) data.generatedAt = previous.generatedAt;
+
 const json = JSON.stringify(data, null, 1).replace(/</g, '\\u003c');
 const block = `${DATA_START}\n<script id="shipyard-data" type="application/json">${json}</script>\n${DATA_END}`;
 const next = html.slice(0, start) + block + html.slice(end + DATA_END.length);
