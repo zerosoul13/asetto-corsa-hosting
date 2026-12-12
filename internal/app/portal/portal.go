@@ -82,6 +82,10 @@ type Portal struct {
 	static           http.Handler
 	publicURL        string
 	bootstrapLimiter *userLimiter
+	// localAccounts is set only when appd runs with -local-accounts. It then
+	// owns the anonymous first-account page; localAttempts limits it per address.
+	localAccounts LocalAccounts
+	localAttempts *attemptLimiter
 }
 
 // Option configures the optional parts of a Portal.
@@ -160,8 +164,12 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/invites/accept", p.protected(p.acceptInvite))
 	mux.Handle("GET /portal/admin/requests", p.protected(p.requestsPage))
 	mux.Handle("POST /portal/admin/requests/{id}/{decision}", p.protected(p.decideRequest))
-	mux.Handle("GET /portal/bootstrap", p.protected(p.bootstrapPage))
-	mux.Handle("POST /portal/bootstrap", p.protected(p.redeemBootstrap))
+	if p.localAccounts != nil {
+		p.registerLocalBootstrap(mux)
+	} else {
+		mux.Handle("GET /portal/bootstrap", p.protected(p.bootstrapPage))
+		mux.Handle("POST /portal/bootstrap", p.protected(p.redeemBootstrap))
+	}
 }
 
 // secure sets the headers every portal response carries. Cache-Control is

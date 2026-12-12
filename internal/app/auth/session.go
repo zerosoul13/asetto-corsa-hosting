@@ -112,6 +112,8 @@ func (s *Service) Require(next http.Handler) http.Handler {
 
 func (s *Service) writeAuthFailure(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errLocalNoTokens):
+		writeError(w, http.StatusUnauthorized, "local accounts do not issue API access tokens; use an OIDC provider")
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, errProviderUnavailable):
@@ -147,6 +149,11 @@ func (s *Service) RequirePage(next http.Handler) http.Handler {
 
 func (s *Service) requestUser(r *http.Request) (store.User, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
+		// Local accounts issue no access tokens, so no bearer token can be
+		// valid. Saying so beats a bare 401 that looks like a bad token.
+		if s.cfg.Local {
+			return store.User{}, errLocalNoTokens
+		}
 		scheme, token, ok := strings.Cut(h, " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
 			return store.User{}, errUnauthorized

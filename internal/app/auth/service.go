@@ -60,6 +60,9 @@ type Store interface {
 	TenantExists(ctx context.Context, tenantID int64) (bool, error)
 	PlatformAdminExists(ctx context.Context, userID int64) (bool, error)
 	CountPlatformAdmins(ctx context.Context) (int, error)
+	LocalCredential(ctx context.Context, username string) (store.User, string, error)
+	BootstrapTokenLive(ctx context.Context, tokenHash []byte, now time.Time) (bool, error)
+	CreateLocalUserFromBootstrap(ctx context.Context, username, passwordHash string, tokenHash []byte, now time.Time) (store.User, error)
 }
 
 // Service is appd's sign-in and API authentication.
@@ -74,7 +77,12 @@ type Service struct {
 	client  *http.Client
 	logins  *loginStates
 	limiter *ipLimiter
-	api     *http.ServeMux
+	// loginIPs and loginNames count failed local sign-ins by client address
+	// and by username, so neither one address nor one account is a free
+	// guessing oracle.
+	loginIPs   *ipLimiter
+	loginNames *ipLimiter
+	api        *http.ServeMux
 
 	mu      sync.Mutex
 	disc    *discovered
@@ -122,7 +130,9 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 		cfg: cfg, origin: o, store: st, log: log, now: time.Now,
 		client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect},
 		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
-		seen: map[string]seenUser{},
+		loginIPs:   newWindowLimiter(localLoginAttempts, localLoginWindow, maxTrackedAddrs),
+		loginNames: newWindowLimiter(localLoginAttempts, localLoginWindow, maxTrackedAddrs),
+		seen:       map[string]seenUser{},
 	}
 	// The tenant service reads through the same clock, so invitation expiry
 	// follows a clock a test injects here.
@@ -134,8 +144,42 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 // routes on it; every one runs behind Require.
 func (s *Service) API() *http.ServeMux { return s.api }
 
-// Register mounts sign-in, sign-out and the authenticated /api/ on mux.
+// Register mounts sign-in, sign-out and the authenticated /api/ on mux. In
+// local-account mode the sign-in half is the username and password form
+// instead of the OIDC redirect and callback.
 func (s *Service) Register(mux *http.ServeMux) {
+	s.registerAPI()
+	if s.cfg.Local {
+		s.registerLocalLogin(mux)
+		return
+	}
+	mux.HandleFunc("GET /login", s.handleLogin)
+	mux.HandleFunc("GET /auth/callback", s.handleCallback)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.Handle("/api/", s.Require(s.api))
+}
+
+// registerLocalLogin mounts the local-account sign-in routes in place of OIDC.
+// There is no callback: the form posts straight back to /login. The callback
+// path still answers, with a plain explanation, so a stale bookmark or a client
+// following the OIDC flow learns why it cannot work here.
+func (s *Service) registerLocalLogin(mux *http.ServeMux) {
+	mux.HandleFunc("GET /login", s.handleLocalLoginForm)
+	mux.HandleFunc("POST /login", s.handleLocalLoginSubmit)
+	mux.HandleFunc("GET /auth/callback", s.handleLocalNoOIDC)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.Handle("/api/", s.Require(s.api))
+}
+
+// handleLocalNoOIDC answers the OIDC callback in local mode. appd has no
+// provider to exchange a code with, and the device flow hostd -client login
+// uses is that same provider's, so both are unavailable by design.
+func (s *Service) handleLocalNoOIDC(w http.ResponseWriter, _ *http.Request) {
+	renderPage(w, http.StatusNotFound, localNoOIDCPage)
+}
+
+// registerAPI mounts the authenticated routes the API mux serves.
+func (s *Service) registerAPI() {
 	s.api.Handle("GET /api/me", http.HandlerFunc(s.handleMe))
 	s.api.Handle("GET /api/tenants", http.HandlerFunc(s.handleTenants))
 	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
@@ -156,10 +200,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("DELETE /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleRemoveMember))
 	s.api.Handle("PATCH /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleSetMemberRole))
 	s.api.Handle("POST /api/teams/{id}/transfer", http.HandlerFunc(s.handleTransferOwnership))
-	mux.HandleFunc("GET /login", s.handleLogin)
-	mux.HandleFunc("GET /auth/callback", s.handleCallback)
-	mux.HandleFunc("POST /logout", s.handleLogout)
-	mux.Handle("/api/", s.Require(s.api))
 }
 
 var errProviderUnavailable = errors.New("identity provider unavailable")
