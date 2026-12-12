@@ -205,6 +205,22 @@ func spendBootstrapToken(ctx context.Context, tx *sql.Tx, tokenHash []byte, secs
 	return nil
 }
 
+// BootstrapTokenLive reports whether tokenHash names an unused, unexpired
+// token. It is a cheap check before expensive work; redemption checks again
+// inside its own transaction.
+func (s *Store) BootstrapTokenLive(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, fmt.Errorf("begin bootstrap check: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	live, err := liveBootstrapHashes(ctx, tx, now)
+	if err != nil {
+		return false, err
+	}
+	return anyHashMatches(live, tokenHash), nil
+}
+
 // liveBootstrapHashes reads every unused, unexpired token hash. At most one
 // exists, but reading all of them lets the caller compare in constant time
 // without trusting a SQL equality test.

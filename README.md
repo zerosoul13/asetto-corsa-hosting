@@ -34,7 +34,7 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | --- | --- |
 | Portal | A signed-in web portal with Overview, Servers, Team and Settings. The Servers page shows each server's live state and lets owners and admins start and stop it. |
 | Server connection | Each server dials out to `appd` over an authenticated, encrypted channel (no inbound ports). `appd` sees its status and can start, stop and reconfigure it. Credentials are revocable. |
-| Sign-in | OpenID Connect sign-in, tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in and `hostd -client login` from a terminal. |
+| Sign-in | Either built-in username and password accounts, for a small install that needs no separate provider, or OpenID Connect sign-in tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in both ways; `hostd -client login` from a terminal needs OIDC. |
 | Backups | Online backup and safe restore of the `appd` database. |
 
 ## What's next
@@ -58,7 +58,7 @@ Design docs record decisions and why; they don't keep task lists. New ideas star
 - **Two programs.** `hostd` runs next to each game server and controls it. `appd` is the platform server: accounts, tenants, and the connection to every `hostd`.
 - **Private networking first.** Servers dial out to `appd`; nothing needs an inbound port.
 - **Tenant isolation on the server.** Ownership is always checked server-side, never taken from the request.
-- **No passwords stored.** Sign-in goes through a standard OpenID Connect provider you host.
+- **Passwords only with built-in accounts.** A one-group install signs in with usernames and passwords that `appd` hashes with argon2id and keeps itself. The hosted platform instead uses a standard OpenID Connect provider you host, and `appd` then stores no passwords at all.
 - **One solid piece at a time.** Each change ships working behaviour, tests and docs together.
 
 Self-hosting still means owning updates, networking, storage, backups and security. This project makes those visible and documented instead of pretending they don't exist.
@@ -156,9 +156,43 @@ curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim \
 - The hostname is the server's own word and is only a hint; the source address and time are what `appd` saw. Pairing is trust on first use: whoever holds the code and claims it gets the server's connection, so confirm the source address before claiming. Behind a trusted proxy the source address is the one the proxy appended to `X-Forwarded-For`.
 - The portal screen for this is a later change ([issue #132](https://github.com/zerosoul13/asetto-corsa-hosting/issues/132)); `appd agent mint` and the enroll endpoint above keep working for automation.
 
+### Sign-in: local accounts or OIDC
+
+`appd` signs people in one of two ways, never both at once:
+
+- **Local accounts** (default for a small, one-group install): `appd` keeps usernames and argon2id password hashes itself. No separate identity service to run. Turn it on with `-local-accounts` (issue #132).
+- **OpenID Connect**: sign-in goes through a provider you host, and `appd` keeps no passwords. Turn it on with `-oidc-issuer`. This is what the hosted platform uses, and the only mode that issues API access tokens.
+
+Either way the browser reaches `appd` over HTTPS: the session cookie is `__Host-`/`Secure`, so plain `http://` (except loopback, for development) does not work. `-public-url` is required in both modes.
+
+#### Local accounts
+
+```sh
+appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem \
+  -local-accounts -public-url https://appd.example.org
+```
+
+1. `appd` prints a one-time bootstrap token at startup, exactly as it does with OIDC. Open `<public-url>/portal/bootstrap` **without signing in**: the page is open to anyone while nobody is a platform admin, and it takes the token plus the username and password for the first account. One submission creates the account, makes it the platform admin and signs you in. The page then answers 404 forever.
+2. Add everyone else from the command line on the `appd` host (no email, no self sign-up):
+
+```sh
+sudo -u appd appd user add -db /var/lib/appd/appd.db -username alice   # prints a 20-character password once
+printf '%s' "$PASSWORD" | sudo -u appd appd user add -db /var/lib/appd/appd.db -username bob -password-stdin
+sudo -u appd appd user reset-password -db /var/lib/appd/appd.db -username alice
+sudo -u appd appd user list -db /var/lib/appd/appd.db
+```
+
+- Usernames are 3 to 32 characters of `a-z`, `0-9`, `_`, `.` and `-`, and are lower-cased, so `Alice` and `alice` are one account. Passwords are at least 12 characters. Neither is ever a command-line argument, so it does not show in `ps`.
+- Passwords are hashed with argon2id (64 MiB memory, 3 passes, 2 threads) and a 16-byte random salt, stored as a PHC string, so the cost can be raised later without a migration. Only the hash is stored; a generated password is printed once and cannot be recovered.
+- A local user is an ordinary user row with issuer `appd-local` and subject the lower-cased username, so tenants, teams, sessions, roles and platform admins work exactly as they do with OIDC.
+- `/login` shows a username and password form. A wrong username and a wrong password give the same message and take the same time (an unknown username still pays for a password hash), so the page never reveals which usernames exist. Failed attempts are limited to 10 per address and 10 per username in 15 minutes.
+- Signing out is `POST /logout`, as with OIDC.
+- **Local accounts issue no API access tokens**, so `/api/` is browser-session only, and `hostd -client login` (the OIDC device flow) does not work. `GET /auth/callback` answers 404 with an explanation. Use OIDC if a terminal client needs to sign in.
+- `-local-accounts` cannot be combined with `-oidc-*` or `-platform-admins-file`; `appd` refuses to start rather than guess which mode you meant. Grant platform admins with the bootstrap token, the bootstrap page's next step, or `appd admin grant`.
+
 ### Sign-in with OIDC
 
-`appd` signs users in with any standard OpenID Connect provider and keeps no passwords. The platform's provider is [Autentico](https://github.com/eugenioenko/autentico), self-hosted; switching providers changes the issuer URL and client settings, not code. Sign-in is off unless `-oidc-issuer` is set.
+`appd` can also sign users in with any standard OpenID Connect provider, and then keeps no passwords. The platform's provider is [Autentico](https://github.com/eugenioenko/autentico), self-hosted; switching providers changes the issuer URL and client settings, not code. Sign-in is off unless `-oidc-issuer` is set. For a small install that would rather not run a provider, use [local accounts](#local-accounts) instead.
 
 1. In Autentico, register a client for `appd` with the redirect URI `<public-url>/auth/callback`. Put its secret in an owner-only file.
 2. Register a second, public client for `hostd -client` (for example `hostd-cli`) with the `urn:ietf:params:oauth:grant-type:device_code` grant enabled and token endpoint auth method `none`.
@@ -203,7 +237,7 @@ Approval is committed first, then one event goes to the provisioner. If the even
 
 A platform admin can approve hosting requests, enroll and revoke servers, and open the portal's Requests page. There are two ways to become one, and neither needs a restart.
 
-**The first admin, from the bootstrap token (issue #132).** When `appd` starts with sign-in on and nobody is a platform admin yet (the table is empty and the old file is unset), it mints a one-time token, stores only its SHA-256 with a 24-hour expiry, and prints it once to stdout with the URL to redeem it:
+**The first admin, from the bootstrap token (issue #132).** When `appd` starts with sign-in on and nobody is a platform admin yet (the table is empty and the old file is unset), it mints a one-time token, stores only its SHA-256 with a 24-hour expiry, and prints it once to stdout with the URL to redeem it. With local accounts the same page creates the first account, as described in [Local accounts](#local-accounts).
 
 ```
 Bootstrap token (shown once, valid for 24h0m0s): <token>

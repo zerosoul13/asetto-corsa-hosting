@@ -163,7 +163,11 @@ type registrar interface {
 // authRoutes returns the sign-in routes, or none when sign-in is off. servers
 // is the live agent channel: the servers API reads its state and the portal's
 // Servers page reads it and sends Start and Stop through it; nil is allowed.
+// Local accounts and OIDC are exclusive: -local-accounts builds the former.
 func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.Logger) ([]registrar, error) {
+	if cfg.localAccounts {
+		return localRoutes(cfg, db, servers, log)
+	}
 	if !cfg.oidc.enabled() {
 		return nil, nil
 	}
