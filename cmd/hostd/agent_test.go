@@ -70,9 +70,8 @@ func TestParseConfigAgentFlags(t *testing.T) {
 		t.Fatalf("agent mode must be off by default: %+v, %v", c, err)
 	}
 	for name, args := range map[string][]string{
-		"no credential file": {"-agent", "https://appd.example.com"},
-		"credential only":    {"-agent-credential-file", credFile},
-		"plain http":         {"-agent", "http://appd.example.com", "-agent-credential-file", credFile},
+		"credential only": {"-agent-credential-file", credFile},
+		"plain http":      {"-agent", "http://appd.example.com", "-agent-credential-file", credFile},
 	} {
 		if _, err := parseConfig(append(base, args...), io.Discard); err == nil {
 			t.Errorf("%s: accepted", name)

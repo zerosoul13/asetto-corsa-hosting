@@ -52,6 +52,7 @@ const (
 type Client struct {
 	URL        string // appd base URL; https, or http only for a loopback host
 	Credential string // this VM's credential; never logged
+	Hostname   string // pairing only: the name shown to whoever claims the code
 	Controller Controller
 	Applier    ConfigApplier
 	Log        *slog.Logger
@@ -307,15 +308,22 @@ func (c *Client) dialPlain(ctx context.Context, network, addr string) (net.Conn,
 }
 
 func (c *Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+Path, nil)
+	return c.upgrade(ctx, Path, Protocol, http.Header{"Authorization": {"Bearer " + c.Credential}})
+}
+
+// upgrade opens a connection to path and switches it to protocol. A redirect
+// would resend anything in extra, and the connection's purpose, to wherever it
+// points, possibly over plain http, so it is surfaced as a refusal instead.
+func (c *Client) upgrade(ctx context.Context, path, protocol string, extra http.Header) (io.ReadWriteCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+path, nil)
 	if err != nil {
 		return nil, err
 	}
+	for k, v := range extra {
+		req.Header[k] = v
+	}
 	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", Protocol)
-	req.Header.Set("Authorization", "Bearer "+c.Credential)
-	// A redirect would resend the credential to wherever it points, possibly
-	// over plain http. Surface it as a refusal instead.
+	req.Header.Set("Upgrade", protocol)
 	hc := *c.HTTPClient
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := hc.Do(req)
@@ -325,7 +333,7 @@ func (c *Client) dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	rwc, ok := resp.Body.(io.ReadWriteCloser)
 	if resp.StatusCode != http.StatusSwitchingProtocols || !ok {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("appd refused the agent channel: %s", resp.Status)
+		return nil, fmt.Errorf("appd refused the connection: %s", resp.Status)
 	}
 	return rwc, nil
 }

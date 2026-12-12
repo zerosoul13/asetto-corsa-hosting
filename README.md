@@ -130,9 +130,14 @@ curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
 
 #### Pair a server with a code
 
-A server with no credential can join by code instead of having one copied to it. (The `hostd` side lands in the next change; until then only `appd` has the endpoints below.)
+Instead of copying a credential, run `hostd` with `-agent` and no `-agent-credential-file`:
 
-- `appd` serves `/agent/v1/pair` under the same transport rules as the agent channel. A dialling server gets a code and its connection is kept open; a claim mints a credential bound to the claimer's tenant and writes it down that connection, once.
+```sh
+hostd ... -agent https://appd.example.com
+# Pair this server: enter code ABCD-EFGH in the portal, valid 10 minutes
+```
+
+- `hostd` dials `appd`'s pairing endpoint (`/agent/v1/pair`) under the same transport rules as the agent channel, prints the code, and waits. When someone claims it, `appd` mints a credential bound to the claimer's tenant and writes it down that same connection, once. `hostd` saves it as `agent-credential` (mode 0600, in a 0700 directory) in `-agent-state-dir` (default `$STATE_DIRECTORY`, else `<server-dir>/.hostd`) and carries on as a normal agent; a restart uses the saved file. If the code expires, `hostd` asks for a new one. `hostd` checks that it can write the state directory before it pairs. To pair again, delete the file. `-agent-credential-file` still works exactly as before and skips pairing.
 - Codes are 8 characters of Crockford base32 (`ABCD-EFGH`; case, the dash, and `O`/`I`/`L` for `0`/`1` are forgiven), valid for 10 minutes, and good once. `appd` keeps pending pairs in memory only, as a keyed hash of the code, with at most 4 per source address and 64 in all (`429` beyond that). `appd` never lists them.
 - Claim from the API as a tenant owner (or any platform admin, for any tenant). Both calls take a JSON body and answer a wrong, expired or used code with the same `404 {"error":"invalid or expired code"}`; each user gets 20 attempts a minute across both. Non-members get 404 and members who are not the owner get 403.
 
@@ -149,7 +154,7 @@ curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim \
 ```
 
 - The hostname is the server's own word and is only a hint; the source address and time are what `appd` saw. Pairing is trust on first use: whoever holds the code and claims it gets the server's connection, so confirm the source address before claiming. Behind a trusted proxy the source address is the one the proxy appended to `X-Forwarded-For`.
-- `appd agent mint` and the enroll endpoint above keep working for automation.
+- The portal screen for this is a later change ([issue #132](https://github.com/zerosoul13/asetto-corsa-hosting/issues/132)); `appd agent mint` and the enroll endpoint above keep working for automation.
 
 ### Sign-in with OIDC
 
