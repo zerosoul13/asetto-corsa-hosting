@@ -2,7 +2,7 @@
 
 ## Summary
 
-Use GitHub Actions with one dedicated, long-lived private Linux VM runner that executes one job at a time. Protect `main` with a GitHub ruleset requiring named pull-request checks and disallow ordinary direct pushes. From the first Go component, require formatting, vet/lint, unit tests including race checks, service integration tests, bounded TLA+ lifecycle model checking, targeted mutation testing, vulnerability and dependency checks, and secret scanning. Require maintainer approval before code from forks or first-time contributors runs on this persistent runner, and provide no secrets to pull-request jobs by default. Keep the runner isolated from production with no inbound access and restricted outbound access. Set GitHub token permissions read-only by default and pin third-party Actions to full commit SHAs.
+Use GitHub Actions with three dedicated, long-lived private Linux runners on the maintainer's host, each executing one job at a time. Protect `main` with a GitHub ruleset requiring named pull-request checks and disallow ordinary direct pushes. From the first Go component, require formatting, vet/lint, unit tests including race checks, service integration tests, bounded TLA+ lifecycle model checking, targeted mutation testing, vulnerability and dependency checks, and secret scanning. Require maintainer approval before code from forks or first-time contributors runs on these persistent runners, and provide no secrets to pull-request jobs by default. Keep the runners isolated from production with no inbound access and restricted outbound access. Set GitHub token permissions read-only by default and pin third-party Actions to full commit SHAs.
 
 ## Terms
 
@@ -16,17 +16,17 @@ The goal is quality gates “from the get-go,” a self-hosted runner “so our 
 
 ## Locked Decisions
 
-### Persistent single-job runner
+### Persistent single-job runners
 
-Use one dedicated, long-lived private VM runner and run one job at a time with workspace cleanup. This keeps initial operations straightforward and avoids provisioning a VM for every workflow. The runner is persistent, so workspace cleanup alone must not be treated as a security boundary; maintainers must approve untrusted contributions and the VM must be isolated. For image and state maintenance, see the [runner maintenance routine](private-github-runner.md#maintenance-routine).
+The maintainer's host now runs three persistent runners (#105), each in its own container with its own state volume and `/tmp`, and each still running only one job at a time. This replaces the earlier one-runner decision because queue time dominated (#72). The runners share a host, so this increases capacity without providing separate VM-level host boundaries. Persistence means workspace cleanup alone is not a security boundary; maintainers must approve untrusted contributions, isolate the host, and maintain an explicit image and state rebuild policy. For image and state maintenance, see the [runner maintenance routine](private-github-runner.md#maintenance-routine).
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |
 | A. Disposable private VM per job | mixed | good | good | mixed |
-| **B. Dedicated persistent VM, one job at a time** | good | good | mixed | good |
-| C. Containers on a shared persistent host | good | mixed | poor | good |
+| B. Dedicated persistent VM, one job at a time | good | good | mixed | good |
+| **C. Three containers on a shared persistent host, one job each** | good | mixed | poor | good |
 
-A lost for the initial setup because per-job provisioning adds infrastructure and startup work. Its isolation is stronger and may be revisited if a practical VM lifecycle is available. C lost because containers on a shared persistent host do not provide the same clean host boundary and can leave cross-job residue.
+A lost for the initial setup because per-job provisioning adds infrastructure and startup work. Its isolation is stronger and may be revisited if a practical VM lifecycle is available. The shared-host container tradeoff in C is accepted to reduce queue time; containers do not provide the same clean host boundary as separate VMs and can leave cross-job residue.
 
 ### Persistent-runner trust boundary
 
@@ -96,7 +96,7 @@ B lost because default permissions can change and a mutable tag can point to dif
 - **Formal and mutation checks**: Run the bounded TLA+ lifecycle model and targeted mutation tests against the lifecycle state/command core as required checks from the first implementation. Keep the model state space and mutation scope bounded to maintain useful turnaround.
 - **Security checks**: Require Go vulnerability scanning (for example, `govulncheck`), dependency review, and secret scanning. Block new actionable findings; document and explicitly baseline any accepted existing finding rather than silently ignoring it.
 - **Windows and Linux smoke tests**: Keep the real game-server smoke test opt-in on Windows for the initial PoC. When Linux hosting feasibility is validated, add a Linux VM smoke test before serving hosted tenants from that runtime.
-- **Runner concurrency**: Start with one job at a time. Measure queue time and suite duration before deciding whether to add runner capacity or parallelism.
+- **Runner concurrency**: The maintainer's host runs three persistent runners (#105), each limited to one job at a time in its own container, state volume, and `/tmp`. This replaces the one-runner decision because queue time dominated (#72). Reassess capacity and suite duration before adding more runners or parallelism.
 - **Secrets**: No repository or environment secrets in ordinary pull-request checks. Any future secret-bearing trusted workflow must be separated, explicitly approved, and granted only the minimal secret and permission required.
 
 ## Releases
