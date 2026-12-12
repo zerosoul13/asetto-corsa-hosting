@@ -74,7 +74,7 @@ This repository contains a working host-side proof of concept alongside design d
 - Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in and `-admin-password-file`.
 - A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
-- `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown and a SQLite store with migrations. It has no product features yet, and release builds publish it for Linux only.
+- `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown, a SQLite store with migrations and optional OIDC sign-in. It has no other product features yet, and release builds publish it for Linux only.
 - `hostd -agent <appd url> -agent-credential-file <file>` dials out to `appd` and keeps one authenticated agent channel: status and heartbeats go up, start and stop commands come down and run through the lifecycle supervisor. See [Agent channel](#agent-channel).
 - Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
 
@@ -110,6 +110,36 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
 - Not yet: apply-config over the channel, and an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
+
+### Sign-in with OIDC
+
+`appd` signs users in with any standard OpenID Connect provider and keeps no passwords. The platform's provider is [Autentico](https://github.com/eugenioenko/autentico), self-hosted; switching providers changes the issuer URL and client settings, not code. Sign-in is off unless `-oidc-issuer` is set.
+
+1. In Autentico, register a client for `appd` with the redirect URI `<public-url>/auth/callback`. Put its secret in an owner-only file.
+2. Register a second, public client for `hostd -client` with the `urn:ietf:params:oauth:grant-type:device_code` grant enabled.
+3. Start `appd`:
+
+```sh
+install -m 600 /dev/null /etc/appd-oidc-secret
+printf '%s\n' 'the-client-secret' > /etc/appd-oidc-secret
+appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem \
+  -oidc-issuer https://auth.example.org -oidc-client-id appd \
+  -oidc-client-secret-file /etc/appd-oidc-secret \
+  -public-url https://appd.example.org
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-oidc-issuer` | Provider issuer URL. Must be https (plain http only for loopback). Setting it turns sign-in on and requires the three flags below. |
+| `-oidc-client-id` | The client registered for `appd`. |
+| `-oidc-client-secret-file` | File holding the client secret. On Unix it must not be accessible by group or others (like `-admin-password-file`). Never a flag or environment variable. |
+| `-public-url` | `appd`'s external https base URL. Used for the redirect URI and as the only `Origin` a browser write may come from. Serve `appd` over https at this address: either with `-tls-cert` and `-tls-key`, or through a TLS-terminating proxy (sign-in cookies are Secure, so plain http does not work). |
+| `-oidc-audience` | `aud` that API access tokens must carry. Defaults to the client ID. |
+
+- Browsers: open `/login`. A failed or interrupted sign-in shows a retry page, never a blank error. `POST /logout` ends the session and needs a same-origin `Origin` header.
+- Other programs: send `Authorization: Bearer <access token>` to `/api/`. `GET /api/me` returns the signed-in user's `id` and `name`.
+- Players run `hostd -client login -appd https://appd.example.org -oidc-issuer https://auth.example.org -oidc-client-id hostd`, which prints a verification URL and code, waits for approval, stores the token in the user config directory (mode 0600, or `-token-file`) and confirms it with `/api/me`. The access token the provider issues to that client must carry the `-oidc-audience` of `appd`.
+- Users are identified by the provider's issuer and subject. Email and name are display hints only.
 
 ### Design documents
 

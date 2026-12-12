@@ -154,7 +154,7 @@ Separate setup cards from read-only availability and session cards under explici
 - Approval notifications: #75.
 - Approval queue and moderation UI: #46.
 - Team workspace invitation, management and naming: #40.
-- OIDC provider and callback failures: #44.
+- OIDC provider and callback failures: #44 (implemented: a failed callback or provider outage shows a retry page with a link back to `/login`).
 - Visual framework: #58.
 - Host-enrollment steps, state machine and retry rules: #61.
 

@@ -95,6 +95,7 @@
 
 ### Added
 
+- Added OpenID Connect sign-in to `appd` (#44): browser sign-in with authorization code and PKCE, server-side sessions, bearer access tokens for `/api/`, `GET /api/me`, and `hostd -client login`, the OIDC device flow for players. It is off unless `-oidc-issuer` is set, works with any standard provider (the chosen one is self-hosted Autentico), and keeps no passwords. New `users` and `sessions` tables (migration 0003). See [the README](README.md#sign-in-with-oidc).
 - Added a runner maintenance routine with owner and intervals to docs/private-github-runner.md (#71).
 - Added runner/deploy.sh --count N to run several CI runners on one host, with start.sh and stop.sh acting on all of them (#105).
 - Added `-version` flags to hostd and appd (#98).
