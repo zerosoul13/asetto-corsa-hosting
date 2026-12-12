@@ -66,7 +66,13 @@ B lost because a bypass path weakens the requested quality bar. C lost because w
 
 ### Isolated runner network
 
-The runner has no inbound access, no production route, and only approved outbound access to GitHub and necessary dependency/artifact sources. It must not be able to reach live application services. If future deployment jobs are needed, design them separately with a dedicated trusted workflow and narrow short-lived credentials rather than expanding the general test runner's network access.
+The intended boundary is no inbound access, no production route, and outbound
+access limited to GitHub and necessary dependency/artifact sources. The current
+runner does not yet enforce outbound restrictions. See the [outbound allowlist
+design](private-github-runner.md#outbound-allowlist-design) for the proposal and
+rollout status. The runner must not reach live application services. Design any
+future deployment jobs separately, with a trusted workflow and narrow,
+short-lived credentials.
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |
