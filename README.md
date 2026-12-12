@@ -108,6 +108,7 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 
 - `appd` must serve TLS itself (`-tls-cert`, `-tls-key`). With those flags the whole listener is TLS, including `/healthz`,, so health checks against that appd must use `https://`. It refuses the channel over plain HTTP. `-agent-insecure-http` exists for local development only. A TLS-terminating proxy is not supported yet. `hostd` refuses a plain `http://` `-agent` URL unless the host is loopback.
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
+- If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
 - Not yet: apply-config over the channel, and an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
 
