@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -219,13 +218,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
-	if cfg.agentURL != "" {
-		ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Log: log}
-		agentCtx, endAgent := context.WithCancel(ctx)
-		agentDone := make(chan struct{})
-		go func() { _ = ag.Run(agentCtx); close(agentDone) }()
-		defer func() { endAgent(); <-agentDone }()
-	}
+	defer startAgent(ctx, cfg, sup, log)()
 
 	if cfg.autoStart {
 		log.Info("auto-start requested")

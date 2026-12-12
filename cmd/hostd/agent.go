@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"runtime"
 	"strings"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 )
 
 // validateAgentFlags checks -agent and loads its credential. The credential
@@ -57,3 +60,18 @@ func readAgentCredential(path string) (string, error) {
 	}
 	return cred, nil
 }
+
+// startAgent dials appd in the background when -agent is set and returns the
+// function that stops it and waits.
+func startAgent(ctx context.Context, cfg config, sup agent.Controller, log *slog.Logger) (stop func()) {
+	if cfg.agentURL == "" {
+		return func() {}
+	}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Log: log}
+	agentCtx, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = ag.Run(agentCtx); close(done) }()
+	return func() { end(); <-done }
+}
+
+var _ agent.Controller = (*lifecycle.Supervisor)(nil)
