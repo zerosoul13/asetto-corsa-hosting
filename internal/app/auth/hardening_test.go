@@ -17,9 +17,8 @@ func bearer(tok string) map[string]string { return map[string]string{"Authorizat
 
 func TestIDTokenClaimsDisqualifyABearerToken(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
-		"nonce":     {"nonce": "n"},
-		"at_hash":   {"at_hash": "abc"},
-		"auth_time": {"auth_time": 1},
+		"nonce":   {"nonce": "n"},
+		"at_hash": {"at_hash": "abc"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -32,6 +31,20 @@ func TestIDTokenClaimsDisqualifyABearerToken(t *testing.T) {
 	e := newEnv(t)
 	if code, _ := e.getMe(bearer(e.idp.AccessToken()), nil); code != http.StatusOK {
 		t.Fatalf("plain access token = %d", code)
+	}
+}
+
+// The access token a real Autentico 3.6 issues, by shape: it carries auth_time,
+// sid, azp, a "typ":"Bearer" claim and an audience list. auth_time is legal in
+// an access token (RFC 9068 section 2.2.1), so it must not disqualify one.
+func TestAnAutenticoShapedAccessTokenIsAccepted(t *testing.T) {
+	e := newEnv(t)
+	tok := e.idp.Sign(authtest.TokenSpec{Audience: authtest.AccessAudience, Extra: map[string]any{
+		"auth_time": time.Now().Unix(), "sid": "s1", "azp": authtest.AccessAudience,
+		"typ": "Bearer", "acr": "1", "jti": "j1", "scope": "openid profile",
+	}})
+	if code, _ := e.getMe(bearer(tok), nil); code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
 	}
 }
 

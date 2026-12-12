@@ -167,9 +167,10 @@ func (s *Service) bearerUser(ctx context.Context, raw string) (store.User, error
 // isIDToken reports whether the claims include any that only an ID token
 // carries. go-oidc verifies a token as an ID token and does not tell the two
 // kinds apart, so an ID token, which is meant for appd's own sign-in and not
-// for calling APIs, must be refused here.
+// for calling APIs, must be refused here. auth_time is not a marker: access
+// tokens may carry it too (RFC 9068), and Autentico's always do.
 func isIDToken(claims map[string]json.RawMessage) bool {
-	for _, k := range []string{"nonce", "at_hash", "auth_time"} {
+	for _, k := range []string{"nonce", "at_hash"} {
 		if _, ok := claims[k]; ok {
 			return true
 		}
