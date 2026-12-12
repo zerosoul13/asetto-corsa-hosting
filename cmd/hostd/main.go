@@ -49,16 +49,18 @@ func main() {
 
 type config struct {
 	process.Config
-	listen        string
-	showVersion   bool
-	allowTailnet  bool
-	autoStart     bool
-	tailnetHost   string
-	serverCfg     string // server_cfg.ini, for the game ports; empty turns reachability off
-	tailscale     string // tailscale CLI; empty searches the usual places
-	contentDir    string // the game's "content" folder, for the car and track inventory; empty skips the scan
-	discordVoice  string // Discord voice-channel invite added to the ready message
-	tailnetStatus func(context.Context) (reachability.Tailnet, error)
+	listen            string
+	showVersion       bool
+	allowTailnet      bool
+	adminPassword     string // read from adminPasswordFile; required off loopback
+	autoStart         bool
+	tailnetHost       string
+	adminPasswordFile string
+	serverCfg         string // server_cfg.ini, for the game ports; empty turns reachability off
+	tailscale         string // tailscale CLI; empty searches the usual places
+	contentDir        string // the game's "content" folder, for the car and track inventory; empty skips the scan
+	discordVoice      string // Discord voice-channel invite added to the ready message
+	tailnetStatus     func(context.Context) (reachability.Tailnet, error)
 }
 
 type stringsFlag []string
@@ -76,7 +78,8 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.Dir, "server-dir", "", "working directory of the server (default: the executable's directory)")
 	fs.Var(&serverArgs, "server-arg", "argument for the server; repeat for more")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "address of the admin screen (loopback by default; tailnet:PORT uses this host's Tailscale IPv4)")
-	fs.BoolVar(&c.allowTailnet, "allow-tailnet", false, "allow binding to a Tailscale IP; the screen has no login and anyone on your tailnet can control the server")
+	fs.BoolVar(&c.allowTailnet, "allow-tailnet", false, "allow binding to a Tailscale IP; requires -admin-password-file, because otherwise the screen has no login and anyone on your tailnet can control the server")
+	fs.StringVar(&c.adminPasswordFile, "admin-password-file", "", "file holding the admin screen password (at least 12 characters, mode 600), required off loopback; sign in over HTTP Basic auth with any username, e.g. admin")
 	fs.BoolVar(&c.autoStart, "auto-start", false, "start the game server when hostd starts")
 	fs.DurationVar(&c.StopGrace, "stop-grace", process.DefaultStopGrace, "how long Stop waits for a graceful exit before killing the server")
 	// AssettoServer logs this line once its TCP and UDP listeners are up, when
@@ -145,7 +148,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 			c.tailnetHost = ip.Unmap().String()
 		}
 	}
-	return c, nil
+	return c, c.loadAdminPassword()
 }
 
 func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer) error {
@@ -178,7 +181,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		return err
 	}
 	if cfg.tailnetHost != "" {
-		log.Warn("admin screen reachable from the tailnet; it has no login", "listen", cfg.listen)
+		log.Warn("admin screen reachable from the tailnet; it asks for the admin password", "listen", cfg.listen)
 	}
 
 	var contentState *contentHolder
@@ -214,7 +217,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		return fmt.Errorf("auto-start game server: %w", err)
 	}
 
-	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost}
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword}
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
 		return invite.URL, ok

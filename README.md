@@ -71,13 +71,30 @@ This repository contains a working host-side proof of concept alongside design d
 - Start, stop, and retry a server process; report `Running` only after its configured ready signal. `-auto-start` optionally starts the server when `hostd` starts.
 - A local admin screen with server and network reachability status, copyable internet and Tailscale join links, and installed car/track inventory classified as Kunos, third-party, or do not share.
 - Loopback-only `/metrics` endpoint with lifecycle transition counters and readiness/stop duration histograms.
-- Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in.
+- Optional admin-screen access over Tailscale with `-allow-tailnet`; `-listen tailnet:PORT` resolves this host's Tailscale IPv4 address and requires that opt-in and `-admin-password-file`.
 - A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
 - `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown and a SQLite store with migrations. It has no product features yet, and release builds publish it for Linux only.
 - Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
 
-The admin screen has no login and listens on loopback by default. Enabling Tailscale access allows users on that tailnet to control the server.
+### Admin screen over Tailscale
+
+> **Breaking change (#57):** earlier hostd builds accepted `-allow-tailnet` without a password. They now refuse to start until you add `-admin-password-file`. Loopback setups are unaffected.
+
+The admin screen has no login on loopback, its default. To reach it over Tailscale, hostd requires a password:
+
+```sh
+install -m 600 /dev/null /etc/hostd-admin-password        # owner-only file
+printf '%s\n' 'a-passphrase-of-12-or-more-characters' > /etc/hostd-admin-password
+hostd ... -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-admin-password
+```
+
+- Open `http://<tailscale-ip>:8080/` and sign in with any username (use `admin`) and that password. Connections that arrive on loopback, such as through `ssh -L`, never ask for it. hostd checks the address the connection arrived on, not the `Host` header, which a client can forge.
+- The file must not be readable by group or others (hostd refuses to start otherwise, like ssh), holds at least 12 characters, and one trailing newline is ignored. The password is never a flag or environment variable, so it does not appear in `ps` or unit files.
+- Without `-admin-password-file`, hostd refuses to start on any non-loopback `-listen`.
+- HTTP Basic auth sends the password unencrypted. That is safe only because the one non-loopback address hostd accepts is a Tailscale IP, which WireGuard encrypts; hostd still refuses LAN and public addresses. Everyone with the password can control the server, so share it like a key.
+
+### Design documents
 
 Relevant design documents:
 
