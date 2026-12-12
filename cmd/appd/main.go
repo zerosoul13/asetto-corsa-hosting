@@ -52,6 +52,7 @@ type config struct {
 	tlsCert       string
 	tlsKey        string
 	agentInsecure bool
+	oidc          oidcSettings
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -66,6 +67,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.tlsKey, "tls-key", "", "PEM private key for -tls-cert")
 	fs.BoolVar(&c.agentInsecure, "agent-insecure-http", false, "accept the agent channel over plain HTTP; local development only, because the VM credential would cross the network in clear text")
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
+	c.oidc.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -97,7 +99,7 @@ func (c *config) validate(level string) error {
 	if info, err := os.Stat(filepath.Dir(c.db)); err != nil || !info.IsDir() {
 		return fmt.Errorf("-db %q: parent directory must exist", c.db)
 	}
-	return nil
+	return c.oidc.validate()
 }
 
 // isPlainLevel rejects the offset forms ("info+2") that slog accepts.
@@ -152,6 +154,10 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		return err
 	}
 
+	routes, err := authRoutes(cfg, db, log)
+	if err != nil {
+		return err
+	}
 	ln, err := listen(ctx, log, cfg)
 	if err != nil {
 		return err
@@ -159,7 +165,7 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
 	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
 	srv := &http.Server{
-		Handler:           newHandler(db, agentSvc.Handler()),
+		Handler:           newHandler(db, agentSvc.Handler(), routes...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
