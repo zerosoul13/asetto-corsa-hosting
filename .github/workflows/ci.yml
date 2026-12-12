@@ -182,7 +182,7 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/tla2tools.jar" \
             "https://github.com/tlaplus/tlaplus/releases/download/${TLA_TOOLS_VERSION}/tla2tools.jar"
           echo "${TLA_TOOLS_SHA256}  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
-      - name: Model-check the lifecycle (bounded)
+      - name: Model-check the lifecycle and agent channel (bounded)
         working-directory: spec/tla
         # -deadlock: the bounded model halts once MaxGen attempts are used;
         # that halt is the bound, not a bug.
@@ -190,6 +190,24 @@ jobs:
           java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC
           -workers auto -deadlock -cleanup -metadir "$RUNNER_TEMP/tlc"
           -config Lifecycle.cfg Lifecycle.tla
+      # The seeded bug (appd resends a command after a reconnect) must fail
+      # with the named invariant. If the model stops catching it, the model
+      # has gone blind and this step fails.
+      - name: Model must catch the seeded replay bug
+        working-directory: spec/tla
+        run: |
+          if out=$(java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC \
+            -workers auto -deadlock -cleanup -metadir "$RUNNER_TEMP/tlc-bug" \
+            -config LifecycleReplayBug.cfg Lifecycle.tla 2>&1); then
+            echo "::error::TLC passed with the seeded replay bug; the model no longer catches it"
+            exit 1
+          fi
+          if ! grep -q 'Invariant CommandAppliedAtMostOnce is violated' <<<"$out"; then
+            echo "$out"
+            echo "::error::TLC failed, but not on CommandAppliedAtMostOnce"
+            exit 1
+          fi
+          echo "seeded bug caught: CommandAppliedAtMostOnce violated"
 
   mutation:
     name: mutation
