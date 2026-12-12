@@ -75,7 +75,7 @@ This repository contains a working host-side proof of concept alongside design d
 - A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
 - `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown, a SQLite store with migrations and optional OIDC sign-in. It has no other product features yet, and release builds publish it for Linux only.
-- `hostd -agent <appd url> -agent-credential-file <file>` dials out to `appd` and keeps one authenticated agent channel: status and heartbeats go up, start and stop commands come down and run through the lifecycle supervisor. See [Agent channel](#agent-channel).
+- `hostd -agent <appd url> -agent-credential-file <file>` dials out to `appd` and keeps one authenticated agent channel: status and heartbeats go up, start and stop commands run through the lifecycle supervisor, and apply commands update the match configuration. See [Agent channel](#agent-channel).
 - Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
 
 ### Admin screen over Tailscale
@@ -107,10 +107,11 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 ```
 
 - `appd` must serve TLS itself (`-tls-cert`, `-tls-key`). With those flags the whole listener is TLS, including `/healthz`,, so health checks against that appd must use `https://`. It refuses the channel over plain HTTP. `-agent-insecure-http` exists for local development only. A TLS-terminating proxy is not supported yet. `hostd` refuses a plain `http://` `-agent` URL unless the host is loopback.
+- `hostd` accepts `start`, `stop`, and `apply` commands. An apply command carries a `Match` JSON object with the `servercfg.Match` fields (`name`, `track`, `trackLayout`, `cars`, `maxClients`, `practice`, `qualify`, and `race`). hostd rejects unknown fields, more than 64 cars, or string values over 256 bytes, then uses the same config applier as the local `/config` form. Validation problems are returned without writing files; applying a valid match while the server is running stops and restarts it around the save. Apply is unavailable when hostd has no `-server-cfg`.
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: apply-config over the channel, and an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
+- Not yet: an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
 
 ### Sign-in with OIDC
 

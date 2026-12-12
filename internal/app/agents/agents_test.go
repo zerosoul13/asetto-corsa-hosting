@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,8 +19,10 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle/lifecycletest"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 const wait = 5 * time.Second
@@ -123,6 +126,49 @@ func (r *rig) connect(t *testing.T, mutate func(*agent.Client)) {
 
 func (r *rig) viewIs(state string) func() bool {
 	return func() bool { return r.svc.View(r.id).State == state }
+}
+
+func newTestApplier(t *testing.T, r *rig) (*configapply.Applier, string) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"server_cfg.ini", "entry_list.ini"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "servercfg", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applier := configapply.New(t.Context(), r.sup, configapply.Options{
+		Dir:  dir,
+		Skin: func(model string) string { return model + "_skin" },
+	})
+	t.Cleanup(applier.Wait)
+	return applier, dir
+}
+
+func matchFromApplier(t *testing.T, applier *configapply.Applier) servercfg.Match {
+	t.Helper()
+	match, err := applier.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	match.Track = "monza"
+	return match
+}
+
+func readConfigFiles(t *testing.T, dir string) ([][]byte, error) {
+	t.Helper()
+	files := make([][]byte, 0, 2)
+	for _, name := range []string{"server_cfg.ini", "entry_list.ini"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, data)
+	}
+	return files, nil
 }
 
 func TestMintStoresOnlyAHashAndShowsTheSecretOnce(t *testing.T) {
@@ -271,6 +317,121 @@ func TestStatusFlowsUpAndStartStopCommandsGoThroughTheSupervisor(t *testing.T) {
 	}
 	proc.Exit(lifecycle.ExitInfo{})
 	eventually(t, "Stopped", r.viewIs("Stopped"))
+}
+
+func TestApplyOverChannelSavesThroughConfigApplier(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	applier, dir := newTestApplier(t, r)
+	r.connect(t, func(c *agent.Client) { c.Applier = applier })
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+
+	res, err := r.svc.Apply(t.Context(), r.id, matchFromApplier(t, applier))
+	if err != nil || !res.OK || len(res.Problems) != 0 {
+		t.Fatalf("apply = %+v, %v; want a successful apply", res, err)
+	}
+	server, err := servercfg.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := server.Config().Track; got != "monza" {
+		t.Fatalf("TRACK = %q, want monza", got)
+	}
+	if got := server.Entries(); len(got) != server.Config().MaxClients || got[0].Model != "bmw_m3_e30" || got[len(got)-1].Model != "bmw_m3_e30" {
+		t.Fatalf("entries = %+v; want the updated entry list from the match", got)
+	}
+	if report := applier.Report(); report.Phase != configapply.Saved {
+		t.Fatalf("report = %+v, want Saved", report)
+	}
+}
+
+func TestApplyReturnsValidationProblemsWithoutWriting(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	applier, dir := newTestApplier(t, r)
+	before, err := readConfigFiles(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.connect(t, func(c *agent.Client) { c.Applier = applier })
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+
+	match := matchFromApplier(t, applier)
+	match.Cars = nil
+	res, err := r.svc.Apply(t.Context(), r.id, match)
+	if err != nil || res.OK || len(res.Problems) == 0 {
+		t.Fatalf("apply = %+v, %v; want validation problems", res, err)
+	}
+	after, err := readConfigFiles(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before[0], after[0]) || !bytes.Equal(before[1], after[1]) {
+		t.Fatal("invalid apply changed config files")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server_cfg.ini.bak")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup stat error = %v; want no backup", err)
+	}
+}
+
+func TestApplyWhileRestartIsInFlightReturnsBusy(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	applier, _ := newTestApplier(t, r)
+	r.connect(t, func(c *agent.Client) { c.Applier = applier })
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+
+	if _, err := r.sup.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	old := r.adapter.NextLaunch(t).Succeed()
+	old.ReportReady()
+	eventually(t, "Running", r.viewIs("Running"))
+
+	res, err := r.svc.Apply(t.Context(), r.id, matchFromApplier(t, applier))
+	if err != nil || !res.OK || !applier.Busy() {
+		t.Fatalf("first apply = %+v, %v; busy = %t", res, err, applier.Busy())
+	}
+	second, err := r.svc.Apply(t.Context(), r.id, matchFromApplier(t, applier))
+	if err != nil || !strings.Contains(second.Error, "in progress") {
+		t.Fatalf("second apply = %+v, %v; want busy error", second, err)
+	}
+
+	select {
+	case <-old.Terminated():
+	case <-time.After(wait):
+		t.Fatal("server was not stopped for the apply")
+	}
+	old.Exit(lifecycle.ExitInfo{})
+	restarted := r.adapter.NextLaunch(t).Succeed()
+	restarted.ReportReady()
+	eventually(t, "restart completed", func() bool { return !applier.Busy() })
+}
+
+func TestApplyRefusesRevokedVMAndClosesChannel(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	applier, dir := newTestApplier(t, r)
+	before, err := readConfigFiles(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.connect(t, func(c *agent.Client) { c.Applier = applier })
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+	if revokeErr := r.st.RevokeAgent(context.Background(), r.id, time.Now()); revokeErr != nil {
+		t.Fatal(revokeErr)
+	}
+
+	_, applyErr := r.svc.Apply(t.Context(), r.id, matchFromApplier(t, applier))
+	if !errors.Is(applyErr, agents.ErrRevoked) {
+		t.Fatalf("apply after revoke: err = %v, want ErrRevoked", applyErr)
+	}
+	if r.svc.Connected(r.id) {
+		t.Fatal("revoked VM still has a channel")
+	}
+	after, err := readConfigFiles(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before[0], after[0]) || !bytes.Equal(before[1], after[1]) {
+		t.Fatal("revoked apply changed config files")
+	}
 }
 
 func TestRemoteCommandIsSerializedWithALocalOne(t *testing.T) {
@@ -576,5 +737,22 @@ func TestSendFailsClosedOnACredentialLookupError(t *testing.T) {
 	}
 	if !svc.Connected(id) {
 		t.Fatal("one lookup error must not drop the channel")
+	}
+}
+
+// appd refuses a match hostd would fail to decode, before sending it: an
+// undecodable frame would otherwise end the VM's channel.
+func TestApplyRefusesAnOversizedMatchAndKeepsTheChannel(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	applier, _ := newTestApplier(t, r)
+	r.connect(t, func(c *agent.Client) { c.Applier = applier })
+	eventually(t, "Stopped", r.viewIs("Stopped"))
+	m := matchFromApplier(t, applier)
+	m.Name = strings.Repeat("x", agent.MaxMatchStringBytes+1)
+	if _, err := r.svc.Apply(t.Context(), r.id, m); !errors.Is(err, agents.ErrBadMatch) {
+		t.Fatalf("err = %v, want ErrBadMatch", err)
+	}
+	if !r.svc.Connected(r.id) {
+		t.Fatal("refused apply ended the channel")
 	}
 }

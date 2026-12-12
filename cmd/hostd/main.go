@@ -224,7 +224,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
-	defer startAgent(ctx, cfg, sup, log)()
+	applier := newConfigApplier(ctx, cfg, sup, log)
+	defer startAgent(ctx, cfg, sup, applier, log)()
 
 	if cfg.autoStart {
 		log.Info("auto-start requested")
@@ -233,16 +234,6 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		return fmt.Errorf("auto-start game server: %w", err)
 	}
 
-	var applier *configapply.Applier
-	if cfg.serverCfg != "" {
-		applier = configapply.New(ctx, sup, configapply.Options{
-			Dir:       filepath.Dir(cfg.serverCfg),
-			Skin:      func(model string) string { return firstSkin(cfg.contentDir, model) },
-			StopWait:  cfg.StopGrace + 10*time.Second,
-			StartWait: cfg.ReadyTimeout + 10*time.Second,
-			Log:       log,
-		})
-	}
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
 	if checker == nil {
@@ -360,6 +351,19 @@ func autoStartServer(ctx context.Context, enabled bool, sup *lifecycle.Superviso
 	}
 	_, err := sup.Start(ctx)
 	return err
+}
+
+func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor, log *slog.Logger) *configapply.Applier {
+	if cfg.serverCfg == "" {
+		return nil
+	}
+	return configapply.New(ctx, sup, configapply.Options{
+		Dir:       filepath.Dir(cfg.serverCfg),
+		Skin:      func(model string) string { return firstSkin(cfg.contentDir, model) },
+		StopWait:  cfg.StopGrace + 10*time.Second,
+		StartWait: cfg.ReadyTimeout + 10*time.Second,
+		Log:       log,
+	})
 }
 
 // stopServer stops the game server before hostd exits. Nothing adopts an

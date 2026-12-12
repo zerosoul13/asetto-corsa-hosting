@@ -10,11 +10,14 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 const (
@@ -26,6 +29,10 @@ const (
 	MaxFrameBytes = 64 << 10
 	// MaxIDLen bounds a command id.
 	MaxIDLen = 64
+	// MaxApplyCars bounds cars in an apply command.
+	MaxApplyCars = 64
+	// MaxMatchStringBytes bounds each string in an apply match.
+	MaxMatchStringBytes = 256
 )
 
 // Frame types. Up (hostd to appd): heartbeat, status, result. Down: command, ack.
@@ -41,17 +48,85 @@ const (
 const (
 	ActionStart = "start"
 	ActionStop  = "stop"
+	ActionApply = "apply"
 )
 
 // Frame is the one message shape; Type decides which fields matter.
 type Frame struct {
-	Type    string `json:"type"`
-	ID      string `json:"id,omitempty"`      // command and result: correlates the two
-	Action  string `json:"action,omitempty"`  // command
-	State   string `json:"state,omitempty"`   // status: the lifecycle state name
-	OK      bool   `json:"ok,omitempty"`      // result: the supervisor accepted the command
-	Outcome string `json:"outcome,omitempty"` // result: Applied, NoOp or Rejected
-	Error   string `json:"error,omitempty"`   // result: why it was not accepted
+	Type     string           `json:"type"`
+	ID       string           `json:"id,omitempty"`       // command and result: correlates the two
+	Action   string           `json:"action,omitempty"`   // command
+	State    string           `json:"state,omitempty"`    // status: the lifecycle state name
+	OK       bool             `json:"ok,omitempty"`       // result: the supervisor accepted the command
+	Outcome  string           `json:"outcome,omitempty"`  // result: Applied, NoOp or Rejected
+	Error    string           `json:"error,omitempty"`    // result: why it was not accepted
+	Match    *servercfg.Match `json:"match,omitempty"`    // command: apply payload
+	Problems []string         `json:"problems,omitempty"` // result: match validation problems
+}
+
+// UnmarshalJSON decodes apply matches strictly so a misspelled field or an
+// oversized value cannot reach the config applier.
+func (f *Frame) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Type     string          `json:"type"`
+		ID       string          `json:"id"`
+		Action   string          `json:"action"`
+		State    string          `json:"state"`
+		OK       bool            `json:"ok"`
+		Outcome  string          `json:"outcome"`
+		Error    string          `json:"error"`
+		Match    json.RawMessage `json:"match"`
+		Problems []string        `json:"problems"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*f = Frame{
+		Type: wire.Type, ID: wire.ID, Action: wire.Action, State: wire.State,
+		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
+	}
+	if len(wire.Match) == 0 || bytes.Equal(bytes.TrimSpace(wire.Match), []byte("null")) {
+		return nil
+	}
+	if trimmed := bytes.TrimSpace(wire.Match); len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("agent: apply match must be a JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(wire.Match))
+	decoder.DisallowUnknownFields()
+	var match servercfg.Match
+	if err := decoder.Decode(&match); err != nil {
+		return fmt.Errorf("agent: invalid apply match: %w", err)
+	}
+	if err := ValidateMatch(match); err != nil {
+		return err
+	}
+	f.Match = &match
+	return nil
+}
+
+// ValidateMatch enforces the size bounds an apply match must meet to cross the
+// channel; hostd refuses a frame that breaks them.
+func ValidateMatch(match servercfg.Match) error {
+	if len(match.Cars) > MaxApplyCars {
+		return fmt.Errorf("agent: apply match has more than %d cars", MaxApplyCars)
+	}
+	stringsToCheck := []string{match.Name, match.Track, match.TrackLayout}
+	stringsToCheck = append(stringsToCheck, match.Cars...)
+	if match.Practice != nil {
+		stringsToCheck = append(stringsToCheck, match.Practice.Name)
+	}
+	if match.Qualify != nil {
+		stringsToCheck = append(stringsToCheck, match.Qualify.Name)
+	}
+	if match.Race != nil {
+		stringsToCheck = append(stringsToCheck, match.Race.Name)
+	}
+	for _, value := range stringsToCheck {
+		if len(value) > MaxMatchStringBytes {
+			return fmt.Errorf("agent: apply match string exceeds %d bytes", MaxMatchStringBytes)
+		}
+	}
+	return nil
 }
 
 // ErrFrameTooLarge means a peer sent a frame over MaxFrameBytes.

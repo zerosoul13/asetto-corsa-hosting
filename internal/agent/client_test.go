@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 func TestBackoffGrowsCapsAndJitters(t *testing.T) {
@@ -183,5 +185,15 @@ func TestValidateURLDoesNotEchoUserinfo(t *testing.T) {
 		if err := ValidateURL(raw); err == nil || strings.Contains(err.Error(), pw) {
 			t.Errorf("ValidateURL(%q) = %v; must fail without echoing the password", raw, err)
 		}
+	}
+}
+
+func TestApplyWithoutApplierReturnsClearError(t *testing.T) {
+	c := &Client{Controller: nopController{}}
+	got := c.execute(context.Background(), Frame{
+		Type: TypeCommand, ID: "apply-1", Action: ActionApply, Match: &servercfg.Match{},
+	})
+	if got.OK || !strings.Contains(got.Error, "-server-cfg") {
+		t.Fatalf("apply result = %+v; want a clear missing -server-cfg error", got)
 	}
 }
