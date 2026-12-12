@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
@@ -26,6 +28,7 @@ func UserFrom(ctx context.Context) (store.User, bool) {
 var (
 	errUnauthorized = errors.New("unauthorized")
 	errForbidden    = errors.New("forbidden")
+	errInternal     = errors.New("internal error")
 )
 
 // sessionHash is the only form of a session id the database holds.
@@ -99,18 +102,26 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.requestUser(r)
-		switch {
-		case err == nil:
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
-		case errors.Is(err, errForbidden):
-			writeError(w, http.StatusForbidden, "forbidden")
-		case errors.Is(err, errProviderUnavailable):
-			writeError(w, http.StatusServiceUnavailable, "identity provider unavailable")
-		default:
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeError(w, http.StatusUnauthorized, "unauthorized")
+		if err != nil {
+			s.writeAuthFailure(w, err)
+			return
 		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
+}
+
+func (s *Service) writeAuthFailure(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errForbidden):
+		writeError(w, http.StatusForbidden, "forbidden")
+	case errors.Is(err, errProviderUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "identity provider unavailable")
+	case errors.Is(err, errInternal):
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	default:
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	}
 }
 
 func (s *Service) requestUser(r *http.Request) (store.User, error) {
@@ -129,8 +140,15 @@ func (s *Service) requestUser(r *http.Request) (store.User, error) {
 	if err != nil {
 		return store.User{}, errUnauthorized
 	}
+	return s.sessionUser(r, u)
+}
+
+func (s *Service) sessionUser(r *http.Request, u store.User) (store.User, error) {
 	if !safeMethod(r.Method) && !s.sameOrigin(r) {
 		return store.User{}, errForbidden
+	}
+	if err := s.ensurePersonal(r.Context(), u); err != nil {
+		return store.User{}, err
 	}
 	return u, nil
 }
@@ -182,16 +200,32 @@ func isIDToken(claims map[string]json.RawMessage) bool {
 // lastSeenInterval for each subject.
 func (s *Service) userFor(ctx context.Context, subject string, c idClaims) (store.User, error) {
 	now := s.now()
-	s.seenMu.Lock()
-	if e, ok := s.seen[subject]; ok && now.Sub(e.at) < lastSeenInterval {
-		s.seenMu.Unlock()
-		return e.user, nil
+	if user, ok := s.cachedUser(subject, now); ok {
+		if err := s.ensurePersonal(ctx, user); err != nil {
+			return store.User{}, err
+		}
+		return user, nil
 	}
-	s.seenMu.Unlock()
+	return s.resolveBearerUser(ctx, subject, c, now)
+}
+
+func (s *Service) cachedUser(subject string, now time.Time) (store.User, bool) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if e, ok := s.seen[subject]; ok && now.Sub(e.at) < lastSeenInterval {
+		return e.user, true
+	}
+	return store.User{}, false
+}
+
+func (s *Service) resolveBearerUser(ctx context.Context, subject string, c idClaims, now time.Time) (store.User, error) {
 	u, err := s.store.ResolveUser(ctx, s.cfg.Issuer, subject, c.Email, c.displayName(), now)
 	if err != nil {
 		s.log.Warn("resolve user for bearer token", "error", err)
 		return store.User{}, errUnauthorized
+	}
+	if err = s.ensurePersonal(ctx, u); err != nil {
+		return store.User{}, err
 	}
 	s.seenMu.Lock()
 	if len(s.seen) >= maxSeenUsers {
@@ -202,6 +236,14 @@ func (s *Service) userFor(ctx context.Context, subject string, c idClaims) (stor
 	return u, nil
 }
 
+func (s *Service) ensurePersonal(ctx context.Context, user store.User) error {
+	if err := s.tenants.EnsurePersonal(ctx, user); err != nil {
+		s.log.Warn("ensure personal tenant", "user", user.ID, "error", err)
+		return errInternal
+	}
+	return nil
+}
+
 func (s *Service) handleMe(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFrom(r.Context())
 	w.Header().Set("Content-Type", "application/json")
@@ -210,6 +252,41 @@ func (s *Service) handleMe(w http.ResponseWriter, r *http.Request) {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	}{u.ID, u.Name})
+}
+
+func (s *Service) handleTenants(w http.ResponseWriter, r *http.Request) {
+	user, _ := UserFrom(r.Context())
+	tenants, err := s.tenants.List(r.Context(), user)
+	if err != nil {
+		s.log.Warn("list user tenants", "user", user.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(tenants)
+}
+
+func (s *Service) handleTenant(w http.ResponseWriter, r *http.Request) {
+	user, _ := UserFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	item, err := s.tenants.Get(r.Context(), user, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.log.Warn("get user tenant", "user", user.ID, "tenant", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(item)
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

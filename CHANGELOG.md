@@ -96,6 +96,7 @@
 
 ### Added
 
+- Added personal tenants to `appd` (#45): the first authenticated request creates one personal tenant with its user as owner; `/api/tenants` lists only the caller's memberships, and non-members receive 404 for tenant details.
 - Added OpenID Connect sign-in to `appd` (#44): browser sign-in with authorization code and PKCE, server-side sessions, bearer access tokens for `/api/`, `GET /api/me`, and `hostd -client login`, the OIDC device flow for players. It is off unless `-oidc-issuer` is set, works with any standard provider (the chosen one is self-hosted Autentico), and keeps no passwords. New `users` and `sessions` tables (migration 0003). See [the README](README.md#sign-in-with-oidc).
 - Added an `apply` action to the agent channel: appd can send a bounded, strictly decoded match to hostd, which uses the local config applier and returns validation problems without writing invalid configuration.
 - Added a runner maintenance routine with owner and intervals to docs/private-github-runner.md (#71).

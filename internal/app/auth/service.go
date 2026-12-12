@@ -21,6 +21,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 )
 
 const (
@@ -44,6 +45,7 @@ const (
 
 // Store is the persistence Service needs; *store.Store implements it.
 type Store interface {
+	tenant.Store
 	ResolveUser(ctx context.Context, issuer, subject, email, name string, now time.Time) (store.User, error)
 	CreateSession(ctx context.Context, tokenHash []byte, userID int64, now, expires time.Time) error
 	SessionUser(ctx context.Context, tokenHash []byte, now time.Time) (store.User, error)
@@ -52,11 +54,12 @@ type Store interface {
 
 // Service is appd's sign-in and API authentication.
 type Service struct {
-	cfg    Config
-	origin string
-	store  Store
-	log    *slog.Logger
-	now    func() time.Time
+	cfg     Config
+	origin  string
+	store   Store
+	tenants *tenant.Service
+	log     *slog.Logger
+	now     func() time.Time
 
 	client  *http.Client
 	logins  *loginStates
@@ -106,7 +109,7 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 	o, _ := canonicalOrigin(cfg.PublicURL)
 	cfg.PublicURL = o
 	return &Service{
-		cfg: cfg, origin: o, store: st, log: log, now: time.Now,
+		cfg: cfg, origin: o, store: st, tenants: tenant.New(st), log: log, now: time.Now,
 		client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect},
 		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
 		seen: map[string]seenUser{},
@@ -120,6 +123,8 @@ func (s *Service) API() *http.ServeMux { return s.api }
 // Register mounts sign-in, sign-out and the authenticated /api/ on mux.
 func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("GET /api/me", http.HandlerFunc(s.handleMe))
+	s.api.Handle("GET /api/tenants", http.HandlerFunc(s.handleTenants))
+	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.HandleFunc("POST /logout", s.handleLogout)
