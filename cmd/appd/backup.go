@@ -35,22 +35,16 @@ func parseBackupConfig(args []string, usage io.Writer) (backupConfig, error) {
 	fs.StringVar(&c.db, "db", "", "path of the SQLite database file to back up (required)")
 	fs.StringVar(&c.dir, "dir", "", "existing directory to write backups to (required)")
 	fs.IntVar(&c.keep, "keep", defaultKeepCopies, "number of newest backups to keep")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return c, err
 	}
-	if fs.NArg() > 0 {
-		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	if err := requireFlags(fs, "db", "dir"); err != nil {
+		return c, err
 	}
 	return c, c.validate()
 }
 
 func (c *backupConfig) validate() error {
-	if c.db == "" {
-		return errors.New("-db is required")
-	}
-	if c.dir == "" {
-		return errors.New("-dir is required")
-	}
 	if info, err := os.Stat(c.dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("-dir %q must be an existing directory", c.dir)
 	}
@@ -135,17 +129,11 @@ func parseRestoreConfig(args []string, usage io.Writer) (restoreConfig, error) {
 	fs.SetOutput(usage)
 	fs.StringVar(&c.backup, "backup", "", "backup file to restore (required)")
 	fs.StringVar(&c.db, "db", "", "path to restore the database to; must not exist (required)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return c, err
 	}
-	if fs.NArg() > 0 {
-		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	switch {
-	case c.backup == "":
-		return c, errors.New("-backup is required")
-	case c.db == "":
-		return c, errors.New("-db is required")
+	if err := requireFlags(fs, "backup", "db"); err != nil {
+		return c, err
 	}
 	if info, err := os.Stat(filepath.Dir(c.db)); err != nil || !info.IsDir() {
 		return c, fmt.Errorf("-db %q: parent directory must exist", c.db)
