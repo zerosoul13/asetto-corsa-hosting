@@ -74,7 +74,9 @@ type Service struct {
 	client  *http.Client
 	logins  *loginStates
 	limiter *ipLimiter
-	api     *http.ServeMux
+	// pairLimiter bounds pairing-code attempts per user.
+	pairLimiter *ipLimiter
+	api         *http.ServeMux
 
 	mu      sync.Mutex
 	disc    *discovered
@@ -121,7 +123,7 @@ func New(cfg Config, st Store, log *slog.Logger) (*Service, error) {
 	svc := &Service{
 		cfg: cfg, origin: o, store: st, log: log, now: time.Now,
 		client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect},
-		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
+		logins: newLoginStates(), limiter: newIPLimiter(maxTrackedAddrs), pairLimiter: newIPLimiter(maxTrackedAddrs), api: http.NewServeMux(),
 		seen: map[string]seenUser{},
 	}
 	// The tenant service reads through the same clock, so invitation expiry
@@ -144,6 +146,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("POST /api/admin/tenants/{id}/servers", http.HandlerFunc(s.handleEnrollServer))
 	s.api.Handle("DELETE /api/admin/servers/{agentID}", http.HandlerFunc(s.handleRevokeServer))
 	s.api.Handle("GET /api/tenants/{id}/servers", http.HandlerFunc(s.handleTenantServers))
+	s.api.Handle("POST /api/tenants/{id}/servers/claim/lookup", http.HandlerFunc(s.handleLookupPair))
+	s.api.Handle("POST /api/tenants/{id}/servers/claim", http.HandlerFunc(s.handleClaimPair))
 	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
 	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))

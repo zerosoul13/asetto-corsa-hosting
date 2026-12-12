@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
 )
 
@@ -145,5 +146,16 @@ func TestAuthRoutesRejectsBadConfig(t *testing.T) {
 	_, err := authRoutes(config{oidc: oidcSettings{issuer: "http://idp.example"}}, nil, nil, nil)
 	if err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestPairingChannelIsNilWithoutAnAgentService(t *testing.T) {
+	if pairingChannel(nil) != nil {
+		t.Fatal("a nil service must stay a nil interface")
+	}
+	svc := agents.New(openMigrated(t), agents.Options{})
+	t.Cleanup(svc.Close)
+	if pairingChannel(svc) == nil {
+		t.Fatal("a live service must be wired to the claim API")
 	}
 }

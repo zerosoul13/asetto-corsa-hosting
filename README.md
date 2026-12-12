@@ -128,6 +128,29 @@ curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
 - Tenant members read their own servers with `GET /api/tenants/{id}/servers`; anyone who is not a member gets 404. Each entry has `id`, `name`, `connected`, `state` (`Unknown` when the server is not reporting), `last_seen` when known, and staged enrollment `checks`: `connected` (pass when a channel is open), `ready` (pass when `Running`, otherwise `retry` with the reason), and `reachable` (reported as `retry`, "not reported over the channel yet", until hostd reports it). A revoked server leaves the list.
 - To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL must be `https://` (plain `http://` only for `127.` or `localhost`; `install.sh` does not yet accept tailnet hosts, so add `-agent http://<tailnet-host>:<port>` to `hostd` by hand for that case). Re-running without the flags leaves an existing drop-in alone.
 
+#### Pair a server with a code
+
+A server with no credential can join by code instead of having one copied to it. (The `hostd` side lands in the next change; until then only `appd` has the endpoints below.)
+
+- `appd` serves `/agent/v1/pair` under the same transport rules as the agent channel. A dialling server gets a code and its connection is kept open; a claim mints a credential bound to the claimer's tenant and writes it down that connection, once.
+- Codes are 8 characters of Crockford base32 (`ABCD-EFGH`; case, the dash, and `O`/`I`/`L` for `0`/`1` are forgiven), valid for 10 minutes, and good once. `appd` keeps pending pairs in memory only, as a keyed hash of the code, with at most 4 per source address and 64 in all (`429` beyond that). `appd` never lists them.
+- Claim from the API as a tenant owner (or any platform admin, for any tenant). Both calls take a JSON body and answer a wrong, expired or used code with the same `404 {"error":"invalid or expired code"}`; each user gets 20 attempts a minute across both. Non-members get 404 and members who are not the owner get 403.
+
+```sh
+# 1. Confirm what is waiting (does not spend the code)
+curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim/lookup \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"code":"ABCD-EFGH"}'
+# {"hostname":"gamebox","source_ip":"203.0.113.5","dialled_at":"2026-12-12T09:00:00Z"}
+
+# 2. Claim it into the tenant
+curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"code":"ABCD-EFGH","name":"vm-1"}'
+# {"id":"…","name":"vm-1"}   (the credential goes to the server, not to you)
+```
+
+- The hostname is the server's own word and is only a hint; the source address and time are what `appd` saw. Pairing is trust on first use: whoever holds the code and claims it gets the server's connection, so confirm the source address before claiming. Behind a trusted proxy the source address is the one the proxy appended to `X-Forwarded-For`.
+- `appd agent mint` and the enroll endpoint above keep working for automation.
+
 ### Sign-in with OIDC
 
 `appd` signs users in with any standard OpenID Connect provider and keeps no passwords. The platform's provider is [Autentico](https://github.com/eugenioenko/autentico), self-hosted; switching providers changes the issuer URL and client settings, not code. Sign-in is off unless `-oidc-issuer` is set.
