@@ -49,7 +49,7 @@ type serverCheck struct {
 // handleEnrollServer mints a credential bound to the tenant. Only platform
 // admins may call it; the tenant must already exist.
 func (s *Service) handleEnrollServer(w http.ResponseWriter, r *http.Request) {
-	if user, _ := UserFrom(r.Context()); !s.IsPlatformAdmin(user) {
+	if user, _ := UserFrom(r.Context()); !s.IsPlatformAdmin(r.Context(), user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -119,7 +119,7 @@ func (s *Service) installCommand() string {
 // handleRevokeServer revokes an enrolled server's credential. Only platform
 // admins may call it.
 func (s *Service) handleRevokeServer(w http.ResponseWriter, r *http.Request) {
-	if user, _ := UserFrom(r.Context()); !s.IsPlatformAdmin(user) {
+	if user, _ := UserFrom(r.Context()); !s.IsPlatformAdmin(r.Context(), user) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}

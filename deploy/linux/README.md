@@ -226,15 +226,35 @@ Point a DNS name at the host and get a certificate for it, for example with cert
 
 ### 4. First platform admin
 
-Platform admins come only from a file. Sign in once at `<public-url>/login`. Find your subject in Autentico (the user's ID). Then:
+appd sets up its first platform admin with a one-time token, so there is no file to write and no restart. Start appd with sign-in configured (step 3), then watch its log:
 
 ```bash
-echo 'https://<issuer>|<your-subject>' | sudo tee /etc/appd/platform-admins
-sudo chown appd:appd /etc/appd/platform-admins && sudo chmod 600 /etc/appd/platform-admins
-sudo systemctl restart appd
+sudo journalctl -u appd -n 20 --no-pager     # the token was printed to stdout at startup
 ```
 
-The issuer must match `-oidc-issuer` exactly. `-platform-admins-file /etc/appd/platform-admins` is already in the example `appd.env`.
+It prints a line like:
+
+```
+Bootstrap token (shown once, valid for 24h0m0s): <token>
+Redeem it at: https://<public-host>:8443/portal/bootstrap
+```
+
+The token appears once and is stored only as its SHA-256; the log keeps the URL, never the token. Then:
+
+1. Sign in at `<public-url>/login` with the account that should run the platform.
+2. Open `<public-url>/portal/bootstrap` and paste the token. Your account becomes a platform admin, and the Requests page appears in the navigation.
+3. The page then answers 404, and the token cannot be used again. A token is valid for 24 hours and only the newest one works; restarting appd before anyone redeems it mints a new one.
+
+Add everyone else from the command line, on the appd host:
+
+```bash
+sudo -u appd appd admin list  -db /var/lib/appd/appd.db           # id, name, granted_at, granted_by
+sudo -u appd appd admin grant -db /var/lib/appd/appd.db -user 7  # refuses an unknown id
+```
+
+Find a user id with `GET /api/me` after they sign in once. `appd admin revoke -db ... -user 7` removes a grant. Both work whether or not appd is running; the change takes effect on the next request.
+
+`-platform-admins-file` is deprecated. It still works read-only for this release, and appd logs a warning at startup when it is set, but you no longer need it to bootstrap. If you used it, list its identities, grant them with `appd admin grant`, then remove the flag from `appd.env` and the file. It will be removed in a future release, so do not set it in a new install.
 
 ### 5. Connect an existing hostd
 

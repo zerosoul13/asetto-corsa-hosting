@@ -68,11 +68,16 @@ func TestAppdEnvExample(t *testing.T) {
 	env := string(b)
 	for _, flag := range []string{
 		"-db ", "-listen ", "-tls-cert ", "-tls-key ", "-oidc-issuer ", "-oidc-client-id ",
-		"-oidc-client-secret-file ", "-oidc-audience ", "-public-url ", "-platform-admins-file ",
+		"-oidc-client-secret-file ", "-oidc-audience ", "-public-url ",
 	} {
 		if !strings.Contains(env, "\n"+flag) {
 			t.Errorf("appd.env.example does not set %q", flag)
 		}
+	}
+	// Platform admins come from the bootstrap token and `appd admin grant`; the
+	// file flag is deprecated and must not be set in a new install.
+	if strings.Contains(env, "\n-platform-admins-file ") {
+		t.Error("appd.env.example still sets the deprecated -platform-admins-file")
 	}
 	if strings.Contains(env, "-oidc-client-secret ") {
 		t.Error("appd.env.example must pass the secret as a file, never a value")

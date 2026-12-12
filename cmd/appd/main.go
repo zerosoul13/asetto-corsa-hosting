@@ -173,8 +173,10 @@ func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []str
 		return runRestore(ctx, log, args[1:])
 	case "agent":
 		return runAgent(ctx, log, time.Now, args[1:], stdout)
+	case "admin":
+		return runAdmin(ctx, log, time.Now, args[1:], stdout)
 	}
-	return fmt.Errorf("unknown command %q (want serve, backup, restore or agent)", args[0])
+	return fmt.Errorf("unknown command %q (want serve, backup, restore, agent or admin)", args[0])
 }
 
 func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
@@ -188,7 +190,7 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 	}
 	level.Set(cfg.level)
 
-	db, err := store.Open(ctx, cfg.db)
+	db, err := openDatabase(ctx, cfg.db)
 	if err != nil {
 		return err
 	}
@@ -197,7 +199,7 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 			log.Warn("close database", "error", cerr)
 		}
 	}()
-	if err = db.Migrate(ctx); err != nil {
+	if err = prepareAdmins(ctx, log, db, cfg, stdout); err != nil {
 		return err
 	}
 
@@ -222,6 +224,30 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	return serve(ctx, log, srv, ln)
+}
+
+// openDatabase opens the database and applies pending migrations.
+func openDatabase(ctx context.Context, path string) (*store.Store, error) {
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err = db.Migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// prepareAdmins warns about the deprecated admins file and, while nobody is a
+// platform admin, prints a one-time bootstrap token.
+func prepareAdmins(ctx context.Context, log *slog.Logger, db *store.Store, cfg config, stdout io.Writer) error {
+	if cfg.platformAdminsFile != "" {
+		log.Warn("-platform-admins-file is deprecated and will be removed in a future release; "+
+			"use \"appd admin grant -db PATH -user ID\" and the portal's bootstrap page instead",
+			"file", cfg.platformAdminsFile)
+	}
+	return maybePrintBootstrapToken(ctx, log, db, cfg, stdout)
 }
 
 // listen opens cfg.listen, wrapped in TLS when -tls-cert is set. Without TLS
