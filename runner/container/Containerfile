@@ -1,0 +1,41 @@
+# Runner image variant that can build and run containers (label ac-ci-container).
+#
+# Built on top of the standard runner image (../Containerfile), so the pinned,
+# sha256-verified Actions runner archive is not repeated here. runner/deploy.sh
+# builds the base first:
+#   podman build -f runner/Containerfile -t localhost/assetto-corsa-runner:2.339.0 runner
+#   podman build -f runner/container/Containerfile -t localhost/assetto-corsa-runner-container:2.339.0 runner
+#
+# Nested rootless Podman: a non-root user ("ci", UID 1000) with its own subuid
+# range, which must fit inside the range the host gives the outer container.
+ARG BASE_IMAGE=localhost/assetto-corsa-runner:2.339.0
+FROM ${BASE_IMAGE}
+
+# Size of the inner subuid/subgid range. The image under test runs as UID 10001
+# (deploy/container/Containerfile), so the range must cover at least 10001 IDs;
+# the host account must have a subuid range of at least INNER_SUBID_START +
+# INNER_SUBID_SIZE (see runner/deploy.sh preflight and docs/private-github-runner.md).
+ARG INNER_SUBID_START=1001
+ARG INNER_SUBID_SIZE=20000
+
+USER root
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        podman uidmap fuse-overlayfs slirp4netns passt catatonit \
+        iptables netavark aardvark-dns \
+    && rm -rf /var/lib/apt/lists/* \
+    && (userdel --remove ubuntu 2>/dev/null || true) \
+    && useradd --uid 1000 --no-create-home --home-dir /tmp/home --shell /usr/sbin/nologin ci \
+    && printf 'ci:%s:%s\n' "$INNER_SUBID_START" "$INNER_SUBID_SIZE" > /etc/subuid \
+    && printf 'ci:%s:%s\n' "$INNER_SUBID_START" "$INNER_SUBID_SIZE" > /etc/subgid \
+    && install -d -m 755 /ci /ci/runner /ci/storage
+
+COPY container/containers.conf /etc/containers/containers.conf
+COPY container/storage.conf /etc/containers/storage.conf
+COPY container/entrypoint.sh /usr/local/bin/runner-entrypoint-container
+RUN chmod 755 /usr/local/bin/runner-entrypoint-container
+ENV RUNNER_HOME=/ci/runner \
+    XDG_RUNTIME_DIR=/tmp/run
+USER 1000:1000
+WORKDIR /tmp
+ENTRYPOINT ["/usr/local/bin/runner-entrypoint-container"]

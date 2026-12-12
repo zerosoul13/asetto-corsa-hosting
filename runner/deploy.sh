@@ -2,20 +2,57 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 [--count N]" >&2
+    cat >&2 <<'MSG'
+Usage: deploy.sh [--kind standard|container] [--count N] [--self-test]
+
+  --kind       standard (default, label ac-ci) or container (ephemeral,
+               label ac-ci-container, can build and run containers).
+               RUNNER_KIND sets the default.
+  --count N    number of runners to deploy
+  --self-test  container kind only: build the image and prove nested Podman
+               works with the job flags, without contacting GitHub; deploys nothing
+MSG
 }
 
+kind="${RUNNER_KIND:-standard}"
 count=1
-if [[ $# -gt 0 ]]; then
-    if [[ $# -ne 2 ]]; then
-        usage
-        exit 2
-    fi
-    if [[ "$1" != "--count" || ! "$2" =~ ^[0-9]+$ ]] || (( 10#$2 < 1 )); then
-        usage
-        exit 2
-    fi
-    count=$((10#$2))
+self_test=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --count)
+            if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+$ ]] || (( 10#$2 < 1 )); then
+                usage
+                exit 2
+            fi
+            count=$((10#$2))
+            shift 2
+            ;;
+        --kind)
+            if [[ $# -lt 2 ]]; then
+                usage
+                exit 2
+            fi
+            kind="$2"
+            shift 2
+            ;;
+        --self-test)
+            self_test=true
+            shift
+            ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+done
+if [[ "$kind" != "standard" && "$kind" != "container" ]]; then
+    echo "Unknown runner kind '$kind'; use standard or container." >&2
+    usage
+    exit 2
+fi
+if $self_test && [[ "$kind" != "container" ]]; then
+    echo "--self-test applies to --kind container only." >&2
+    exit 2
 fi
 
 if (( count > 1 )) && {
@@ -25,8 +62,16 @@ if (( count > 1 )) && {
     echo "Runner environment overrides cannot be used with --count greater than 1." >&2
     exit 2
 fi
+if [[ "$kind" == "container" && -v RUNNER_LABELS ]]; then
+    echo "The container runner's label is fixed (ac-ci-container); RUNNER_LABELS cannot be set." >&2
+    exit 2
+fi
 
-repository="zerosoul13/asetto-corsa-hosting"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+source "$script_dir/lib.sh"
+
+repository="$RUNNER_REPOSITORY"
 runner_name="${RUNNER_NAME:-assetto-corsa-podman-x64}"
 runner_labels="${RUNNER_LABELS:-ac-ci}"
 container_name="${RUNNER_CONTAINER_NAME:-assetto-corsa-github-runner}"
@@ -49,12 +94,41 @@ for command in gh podman; do
         exit 1
     fi
 done
-if ! gh auth status --hostname github.com >/dev/null 2>&1; then
+if ! $self_test && ! gh auth status --hostname github.com >/dev/null 2>&1; then
     echo "Authenticate gh with repository administration access before deploying." >&2
     exit 1
 fi
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$kind" == "container" ]]; then
+    check_container_host_ids
+    if [[ ! -c /dev/fuse ]]; then
+        echo "/dev/fuse is missing; nested rootless Podman needs it for fuse-overlayfs." >&2
+        exit 1
+    fi
+    # The variant image is built on the standard runner image, so the pinned
+    # and checksummed Actions runner archive is verified in one place. It gets
+    # its own tag so this never replaces the image the standard runners use.
+    podman build --file "$script_dir/Containerfile" --tag "$CONTAINER_BASE_IMAGE" "$script_dir"
+    podman build --file "$script_dir/container/Containerfile" \
+        --build-arg "BASE_IMAGE=$CONTAINER_BASE_IMAGE" \
+        --build-arg "INNER_SUBID_START=$INNER_SUBID_START" \
+        --build-arg "INNER_SUBID_SIZE=$INNER_SUBID_SIZE" \
+        --tag "$CONTAINER_RUNNER_IMAGE" "$script_dir"
+    if ! container_self_test "$CONTAINER_RUNNER_IMAGE"; then
+        echo "Nested Podman did not work under the container runner's flags (see above)." >&2
+        echo "An error from the UID 10001 step (setgroups, setresuid, lchown: invalid argument) means the subuid/subgid range is too small." >&2
+        exit 1
+    fi
+    if $self_test; then
+        echo "Self-test passed; nothing was deployed."
+        exit 0
+    fi
+    for ((index = 1; index <= count; index++)); do
+        supervisor_start "$index"
+    done
+    exit 0
+fi
+
 podman build --file "$script_dir/Containerfile" --tag "$image" "$script_dir"
 
 preflight_volume="${volume_name}-preflight-$$-$(date +%s)"

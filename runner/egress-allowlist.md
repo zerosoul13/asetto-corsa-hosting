@@ -24,6 +24,26 @@ Inventory from the checked-in workflow, runner image, and scripts; no traffic wa
 | `archive.ubuntu.com` | 80 | Runner image build: `apt-get update` and install packages | `runner/Containerfile:10-11`; default Ubuntu 24.04 apt source behavior; **documented behaviour, not verified from repo** | Required for a fresh image build |
 | `security.ubuntu.com` | 80 | Runner image build: Ubuntu security package index | `runner/Containerfile:10-11`; default Ubuntu 24.04 apt source behavior; **documented behaviour, not verified from repo** | Required for a fresh image build |
 
+## Container runner only (label `ac-ci-container`)
+
+The ephemeral container runner (see `docs/private-github-runner.md`) runs the `container-smoke` job, which builds `deploy/container/Containerfile` and starts the image. These destinations are needed **only by that runner** (container runner only); the standard `ac-ci` runners do not use them. The hosts already listed above for the runner agent, checkout, Go modules and the Docker Hub registry also apply to it. Same evidence conventions as above; the build files are those of PR #140 (issue #129).
+
+| Host | Port | Needed by (job or step) | Evidence | Required or optional |
+|---|---:|---|---|---|
+| `pkgs.tailscale.com` | 443 | `container-smoke`: image build downloads the pinned Tailscale CLI tarball | `deploy/container/Containerfile` `tailscale-cli` stage (PR #140), sha256-checked after download | Required for the image build |
+| `raw.githubusercontent.com` | 443 | `container-smoke`: image build downloads `data_track_params.ini` at a pinned commit | `deploy/container/Containerfile` `fetch` stage (PR #140), sha256-checked after download | Required for the image build |
+| `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 443 | `container-smoke`: image build downloads the AssettoServer release named by `AS_URL` in `deploy/linux/assettoserver.env` (already listed above for `linux-smoke`; the release host is `github.com`, redirecting to the asset hosts) | `deploy/linux/assettoserver.env:3`; `deploy/container/Containerfile` `fetch` stage (PR #140), sha256-checked after download | Required for the image build |
+| `registry-1.docker.io`, `auth.docker.io` | 443 | `container-smoke`: pull `golang:<version>-bookworm` and `ubuntu:24.04` as base images; runner image self-test pulls `alpine:3.20` (listed above for the runner image build) | `deploy/container/Containerfile` `FROM` lines (PR #140); `runner/lib.sh` self-test | Required if base images are not in the nested image store (they never are: its storage is wiped for every job) |
+| `production.cloudflare.docker.com` | 443 | `container-smoke` and the self-test: Docker Hub serves image layers (blobs) from this CDN host | Docker Hub registry behaviour; **documented behaviour, not verified from repo** | Required with the Docker Hub pulls above |
+| `archive.ubuntu.com`, `security.ubuntu.com` | 80 | `container-smoke`: `apt-get` inside the `ubuntu:24.04` build stages (`ca-certificates`, `curl`, `libicu74`); runner image variant build: `podman`, `uidmap`, `fuse-overlayfs` and related packages (listed above for the standard runner image) | `deploy/container/Containerfile` `apt-get` lines (PR #140); `runner/container/Containerfile` | Required for a fresh build |
+| `proxy.golang.org`, `sum.golang.org` | 443 | `container-smoke`: `go mod download` inside the `golang` build stage (listed above for the Go jobs) | `deploy/container/Containerfile` `go mod download` (PR #140) | Required on module-cache miss; the nested build has no module cache, so every run |
+
+Notes for the allowlist implementation (issue #70):
+
+- The nested containers share the runner container's network, so one egress policy applies to the runner agent and to the builds alike. Podman forwards the proxy variables of its own environment into `RUN` steps (`--http-proxy`, on by default; documented behaviour, not verified here), so a proxy set on the runner container should cover the builds; check this when enforcement is rolled out.
+- The Debian `bookworm` mirror (`deb.debian.org`) is not needed: the `golang` stage runs no `apt-get`.
+- No traffic was observed for these rows; they come from reading the Containerfiles.
+
 ## Likely avoidable or not currently used
 
 - The `tla` job downloads `tla2tools.jar` on each run (`.github/workflows/ci.yml:163-165`); it could be cached in the runner image, retaining the SHA-256 check.

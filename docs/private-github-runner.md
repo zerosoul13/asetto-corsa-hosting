@@ -49,6 +49,123 @@ runner. Stopping preserves its GitHub registration and state volume. Wait until
 GitHub reports a runner idle before stopping; stopping a busy runner interrupts
 its current job.
 
+## Two runners: `ac-ci` and `ac-ci-container`
+
+| | Standard runner | Container runner |
+| --- | --- | --- |
+| Label | `ac-ci` | `ac-ci-container` |
+| Used by | every CI job except `container-smoke` | `container-smoke` only (issue #129) |
+| Lifetime | persistent, reused for many jobs | ephemeral: one job, then removed and recreated |
+| Can build or run containers | no | yes, with rootless Podman inside the runner container |
+| User namespace | host (job code runs as the host account) | private: job code runs as a subordinate UID, never as the host account |
+| Deploy | `./runner/deploy.sh --count 3` | `./runner/deploy.sh --kind container` |
+
+They are separate on purpose. Building and running images needs a user
+namespace, `/dev/fuse` and a few capabilities (`SETUID`, `SETGID`, `SYS_CHROOT`)
+that the standard runner must not have, and the standard runner is persistent,
+which is the wrong property for a runner that executes `docker build` steps. So
+the container runner gets its own image, its own label, and a life of exactly
+one job. The standard runner is unchanged.
+
+### Threat model of the container runner
+
+- Only `container-smoke` should use the label. A workflow that names
+  `ac-ci-container` can run arbitrary code on the runner, so treat a change to
+  `runs-on` as executable code in review, and keep **Fork pull request
+  workflows** set to require maintainer approval (issue #73).
+- No secrets reach it. The job needs none; the workflow gives it a read-only
+  `contents` token. The registration token is a Podman secret that exists only
+  while the one-time configuration container runs, and is removed before the
+  job container starts. It is never an argument, an environment variable or a
+  log line (it travels from `gh` to `podman secret create` over a pipe).
+- Ephemeral: the runner registers with `--ephemeral`, takes one job and exits.
+  The supervisor then removes the container and wipes its runner state and its
+  container storage (images, layers, volumes) before registering a fresh one.
+  Nothing a job leaves behind survives it.
+- Least privilege: no `--privileged`, no host Podman or Docker socket, no
+  published ports, read-only root filesystem, `no-new-privileges` kept (verified
+  to work with nested Podman), all capabilities dropped except `SETUID`,
+  `SETGID` and `SYS_CHROOT`, the default seccomp profile, and only `/dev/fuse`
+  from the host. Nested containers share the runner container's network and
+  UTS namespaces; they get no devices or capabilities of their own.
+- What it does not do: it is still the maintainer's host. A job can use the
+  network (outbound is not restricted yet, issue #70; the runner's hosts are in
+  [`runner/egress-allowlist.md`](../runner/egress-allowlist.md), marked
+  "container runner only") and can burn CPU, memory and disk until it ends.
+  Use a dedicated account, and do not expose a route to production services.
+  A kernel or runtime escape from an unprivileged user namespace is the
+  residual risk; keep the host kernel, Podman and crun patched.
+
+### Host requirement: subordinate ID range
+
+The image `container-smoke` builds runs as UID 10001. Inside the runner
+container, nested Podman needs a user namespace of its own that covers that UID,
+and it has to fit inside the namespace the host gives the runner container. The
+runner image therefore gives its `ci` user the inner range `1001`..`21000`
+(`INNER_SUBID_START` and `INNER_SUBID_SIZE` in `runner/lib.sh` and
+`runner/container/Containerfile`), so **the host account needs at least 21001
+mapped UIDs and GIDs**: a `/etc/subuid` and `/etc/subgid` range of at least
+21000. A host range of 5000 (a common default on some distributions) is too small.
+
+`deploy.sh --kind container` reads `podman unshare cat /proc/self/uid_map` and
+`gid_map` and stops with a message if the range is too small. To fix it, as root:
+
+```bash
+# /etc/subuid and /etc/subgid, one line for the runner account:
+runner:100000:65536
+podman system migrate   # as the runner account
+```
+
+Changing the range changes how the account's existing rootless images and
+containers are owned, so give the container runner a dedicated account rather
+than editing the one the standard runners use.
+
+### Deploy the container runner
+
+As the dedicated, unprivileged account (the same prerequisites as above: rootless
+Podman, `gh` authenticated with administration access to this repository, and
+`/dev/fuse`):
+
+1. Widen `/etc/subuid` and `/etc/subgid` as described above.
+2. `./runner/deploy.sh --kind container --self-test` builds the image and proves
+   that nested Podman works under the exact job flags (it pulls and runs
+   `alpine`, runs a container as UID 10001 and builds a trivial image). It does
+   not contact GitHub's runner APIs and registers nothing.
+3. `./runner/deploy.sh --kind container` does the same and then starts the
+   supervisor (`runner/container/supervisor.sh`), which registers one ephemeral
+   runner, waits for a job, recreates it, and repeats. Confirm
+   `assetto-corsa-podman-container-x64` is online under **Settings > Actions >
+   Runners** with the `ac-ci-container` label.
+4. Change `container-smoke` in `.github/workflows/ci.yml` to
+   `runs-on: [self-hosted, linux, x64, ac-ci-container]` (a separate PR).
+
+`./runner/start.sh --kind container` and `./runner/stop.sh --kind container`
+(or `--index N`) start and stop the supervisors; stopping while a job runs
+interrupts it, so wait until the runner is idle. The supervisor log is
+`~/.local/state/ac-container-runner/assetto-corsa-container-runner.log`.
+`RUNNER_KIND=container` can replace `--kind container`. The supervisor needs the
+account's `gh` login to stay valid, since it requests a new registration token
+for every job.
+
+The supervisor is a plain background process (the existing runners' host has no
+systemd either), so it does not come back after a reboot. On a host with systemd
+user services, this unit does, with `loginctl enable-linger` for the account:
+
+```ini
+[Unit]
+Description=Ephemeral container CI runner %i
+[Service]
+ExecStart=%h/asetto-corsa-hosting/runner/container/supervisor.sh --index %i
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target
+```
+
+A runner stopped before it received a job leaves an offline entry in GitHub; the
+next registration replaces it (`--replace`), and GitHub removes stale ephemeral
+entries by itself.
+
 ## Trust and network boundary
 
 A persistent runner executes workflow code with access to its container and

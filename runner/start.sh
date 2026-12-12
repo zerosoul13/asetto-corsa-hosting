@@ -2,26 +2,52 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 [--index N]" >&2
+    echo "Usage: $0 [--kind standard|container] [--index N]" >&2
 }
 
-if [[ $# -gt 0 ]]; then
-    if [[ $# -ne 2 ]]; then
-        usage
-        exit 2
-    fi
-    if [[ "$1" != "--index" || ! "$2" =~ ^[0-9]+$ ]] || (( 10#$2 < 1 )); then
-        usage
-        exit 2
-    fi
-    index=$((10#$2))
-else
-    index=0
+kind="${RUNNER_KIND:-standard}"
+index=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --index)
+            if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+$ ]] || (( 10#$2 < 1 )); then
+                usage
+                exit 2
+            fi
+            index=$((10#$2))
+            shift 2
+            ;;
+        --kind)
+            if [[ $# -lt 2 ]]; then
+                usage
+                exit 2
+            fi
+            kind="$2"
+            shift 2
+            ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+done
+if [[ "$kind" != "standard" && "$kind" != "container" ]]; then
+    echo "Unknown runner kind '$kind'; use standard or container." >&2
+    usage
+    exit 2
 fi
 
 if ! command -v podman >/dev/null 2>&1; then
     echo "Podman is required to start the runner." >&2
     exit 1
+fi
+
+if [[ "$kind" == "container" ]]; then
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    # shellcheck source=lib.sh
+    source "$script_dir/lib.sh"
+    container_each_index "$index" supervisor_start
+    exit 0
 fi
 
 container_names=()

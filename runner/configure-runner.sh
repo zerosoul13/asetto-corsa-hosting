@@ -23,6 +23,13 @@ if [[ -z "$registration_token" ]]; then
     exit 1
 fi
 
+# RUNNER_EPHEMERAL=1: the runner takes one job, then GitHub removes it. --replace
+# takes over the name of an earlier instance that was stopped before it got a job.
+extra_args=()
+if [[ "${RUNNER_EPHEMERAL:-}" == "1" ]]; then
+    extra_args+=(--ephemeral --replace)
+fi
+
 mkdir -p /tmp/home /tmp/_work
 ./config.sh \
     --url "$REPOSITORY_URL" \
@@ -30,5 +37,6 @@ mkdir -p /tmp/home /tmp/_work
     --name "$RUNNER_NAME" \
     --labels "$RUNNER_LABELS" \
     --work /tmp/_work \
-    --unattended
+    --unattended \
+    "${extra_args[@]}"
 unset registration_token
