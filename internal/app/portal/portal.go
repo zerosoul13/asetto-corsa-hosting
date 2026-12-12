@@ -1,7 +1,7 @@
 // Package portal serves appd's signed-in web portal: a persistent shell with
 // Overview, Servers, Team and Settings, rendered on the server from the
-// caller's role in the current tenant, plus the platform admins' Requests page
-// for deciding hosting requests.
+// caller's role in the current tenant. With WithHostingRequests it also serves
+// the hosting-access request form and the platform admins' Requests page.
 //
 // Pages are html/template output that works without JavaScript. htmx, vendored
 // under static/, upgrades forms and refresh links to partial updates; an htmx
@@ -82,6 +82,7 @@ type Portal struct {
 	static           http.Handler
 	publicURL        string
 	bootstrapLimiter *userLimiter
+	hostingRequests  bool
 }
 
 // Option configures the optional parts of a Portal.
@@ -92,6 +93,14 @@ type Option func(*Portal)
 // every server reads as Unknown and disconnected and commands are refused.
 func WithServers(ch ServerChannel) Option {
 	return func(p *Portal) { p.servers = ch }
+}
+
+// WithHostingRequests turns on the hosting-access request step: the request
+// form on the Overview, and the platform admins' Requests page with its
+// navigation link. It is off by default until provisioning exists (issue #47,
+// issue #49); without it those routes are not registered and answer 404.
+func WithHostingRequests() Option {
+	return func(p *Portal) { p.hostingRequests = true }
 }
 
 // New returns a Portal that authenticates with service and reads st. Without a
@@ -145,9 +154,7 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/settings", p.page("settings", tenant.Admin))
 	mux.Handle("GET /portal/servers/status", p.protected(p.serversStatus))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
-	mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
-	mux.Handle("POST /portal/hosting-requests", p.protected(p.requestHosting))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
 	mux.Handle("POST /portal/team/rename", p.protected(p.renameTeam))
 	mux.Handle("POST /portal/team/invites", p.protected(p.inviteTeam))
@@ -158,8 +165,12 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/team/leave", p.protected(p.leaveTeam))
 	mux.Handle("GET /portal/invites/accept", p.protected(p.inviteAcceptPage))
 	mux.Handle("POST /portal/invites/accept", p.protected(p.acceptInvite))
-	mux.Handle("GET /portal/admin/requests", p.protected(p.requestsPage))
-	mux.Handle("POST /portal/admin/requests/{id}/{decision}", p.protected(p.decideRequest))
+	if p.hostingRequests {
+		mux.Handle("GET /portal/fragments/hosting-access", p.protected(p.hostingFragment))
+		mux.Handle("POST /portal/hosting-requests", p.protected(p.requestHosting))
+		mux.Handle("GET /portal/admin/requests", p.protected(p.requestsPage))
+		mux.Handle("POST /portal/admin/requests/{id}/{decision}", p.protected(p.decideRequest))
+	}
 	mux.Handle("GET /portal/bootstrap", p.protected(p.bootstrapPage))
 	mux.Handle("POST /portal/bootstrap", p.protected(p.redeemBootstrap))
 }
@@ -187,6 +198,8 @@ type request struct {
 	tenant tenant.Tenant
 	all    []tenant.Tenant
 	admin  bool
+	// hosting is whether the request step is on (-hosting-requests).
+	hosting bool
 }
 
 func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) http.Handler {
@@ -204,7 +217,7 @@ func (p *Portal) protected(h func(http.ResponseWriter, *http.Request, request)) 
 			p.log.Warn("resolve portal tenant", "user", user.ID, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		default:
-			h(w, r, request{user: user, tenant: t, all: all, admin: p.service.IsPlatformAdmin(r.Context(), user)})
+			h(w, r, request{user: user, tenant: t, all: all, admin: p.service.IsPlatformAdmin(r.Context(), user), hosting: p.hostingRequests})
 		}
 	})))
 }

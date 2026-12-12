@@ -48,6 +48,9 @@ type Config struct {
 	// servers API. Nil means no channel is wired (every server reads as
 	// Unknown and disconnected).
 	Servers AgentChannel
+	// HostingRequests mounts the hosting-request API. Off by default: the
+	// request step is paused until provisioning exists.
+	HostingRequests bool
 }
 
 // Validate checks the configuration without touching the network. URLs must

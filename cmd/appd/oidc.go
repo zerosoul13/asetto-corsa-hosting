@@ -170,13 +170,18 @@ func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.
 	ac := cfg.oidc.authConfig()
 	ac.PlatformAdmins = cfg.adminIdentities
 	ac.Events = loggingApprovalEvents{log: log}
+	ac.HostingRequests = cfg.hostingRequests
 	ach, pch := serverChannels(servers)
 	ac.Servers = ach
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
 	}
-	return []registrar{svc, portal.NewWithPublicURL(svc, db, log, ac.PublicURL, portal.WithServers(pch))}, nil
+	opts := []portal.Option{portal.WithServers(pch)}
+	if cfg.hostingRequests {
+		opts = append(opts, portal.WithHostingRequests())
+	}
+	return []registrar{svc, portal.NewWithPublicURL(svc, db, log, ac.PublicURL, opts...)}, nil
 }
 
 // serverChannels adapts the agent service to each consumer's interface. A nil

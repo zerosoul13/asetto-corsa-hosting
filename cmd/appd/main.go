@@ -50,6 +50,9 @@ func (c *config) validateAuth() error {
 	if err := c.oidc.validate(); err != nil {
 		return err
 	}
+	if c.hostingRequests && !c.oidc.enabled() {
+		return errors.New("-hosting-requests requires -oidc-issuer")
+	}
 	return c.validatePlatformAdmins()
 }
 
@@ -82,6 +85,7 @@ type config struct {
 	oidc               oidcSettings
 	platformAdminsFile string
 	adminIdentities    map[string]struct{}
+	hostingRequests    bool
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -98,6 +102,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.Func("trusted-proxy", "CIDR of a TLS-terminating reverse proxy (repeatable, or comma separated); the agent channel then accepts plain HTTP from that peer when it sends X-Forwarded-Proto: https. The proxy must pass Upgrade headers through", c.addTrustedProxies)
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	fs.StringVar(&c.platformAdminsFile, "platform-admins-file", "", "owner-only file with one issuer|subject platform admin identity per line")
+	fs.BoolVar(&c.hostingRequests, "hosting-requests", false, "turn on the hosting-access request step (portal form and Requests page, and the /api/**/hosting-requests API); off until provisioning exists. Requires -oidc-issuer")
 	c.oidc.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return c, err

@@ -2,6 +2,10 @@
 
 ## 2026-12-12
 
+### Changed
+
+- Paused the hosting-access request step until provisioning exists (issue #133, issue #47, issue #49). It is now off by default and turned on with the new `appd -hosting-requests` flag (which requires `-oidc-issuer`). Without the flag, the portal's `POST /portal/hosting-requests`, `GET /portal/admin/requests` and `POST /portal/admin/requests/{id}/{decision}` routes and the hosting-request JSON API (`/api/tenants/{id}/hosting-requests` and `/api/admin/hosting-requests...`) are not registered and answer 404, and the Overview's request card and the admin Requests link are not rendered. The `hosting_requests` table, store and approval code are unchanged (no migration), and the flag restores today's behaviour.
+
 ### Added
 
 - Added platform-admin bootstrap and management (issue #132), so the first admin no longer needs the `-platform-admins-file` and a restart. `appd` now stores platform admins in a `platform_admins` table (migration 0008, `granted_by` is `bootstrap` or `cli`) and, on startup with no admin present, mints a one-time 32-byte token, stores only its SHA-256 with a 24-hour expiry, and prints it once to stdout with `<public-url>/portal/bootstrap`. Redeeming it there makes the signed-in user an admin in one transaction and spends the token; expired, used and wrong tokens give one generic error, each user is limited to 5 attempts per 10 minutes, and the page answers 404 once any admin exists. `appd admin grant|revoke|list -db PATH [-user ID]` manages admins directly in the database, refuses unknown users, and works without `appd` running. `-platform-admins-file` keeps working read-only for one release and logs a deprecation warning when set.
