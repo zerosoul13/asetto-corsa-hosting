@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -97,7 +98,24 @@ func isPlainLevel(s string) bool {
 	return false
 }
 
+// run picks the command from args. Flags with no subcommand mean "serve", so
+// existing invocations keep working.
 func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return runServe(ctx, log, level, args, stdout)
+	}
+	switch args[0] {
+	case "serve":
+		return runServe(ctx, log, level, args[1:], stdout)
+	case "backup":
+		return runBackup(ctx, log, time.Now, args[1:])
+	case "restore":
+		return runRestore(ctx, log, args[1:])
+	}
+	return fmt.Errorf("unknown command %q (want serve, backup or restore)", args[0])
+}
+
+func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
 	cfg, err := parseConfig(args, os.Stderr)
 	if err != nil {
 		return err

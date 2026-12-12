@@ -1,0 +1,22 @@
+# Example systemd unit that takes one online backup of appd's SQLite database
+# and prunes old copies (issue #59). Run by appd-backup.timer; see README.md.
+#
+# Expects:
+#   /usr/local/bin/appd     the appd binary
+#   /var/lib/appd/appd.db   the database appd serves
+#   /var/backups/appd/      backup directory, ideally on a second disk or mount
+#   appd                    system user that owns both
+[Unit]
+Description=appd - back up the SQLite database
+
+[Service]
+Type=oneshot
+User=appd
+Group=appd
+ExecStart=/usr/local/bin/appd backup -db /var/lib/appd/appd.db -dir /var/backups/appd -keep 14
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/appd /var/backups/appd
+ProtectHome=true
+PrivateTmp=true
