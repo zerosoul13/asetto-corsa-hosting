@@ -1,0 +1,196 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
+)
+
+type hostingRequestForm struct {
+	Purpose string `json:"purpose"`
+	Region  string `json:"region"`
+}
+
+func (s *Service) handleCreateHostingRequest(w http.ResponseWriter, r *http.Request) {
+	user, _ := UserFrom(r.Context())
+	tenantID, ok := hostingTenantID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.tenants.Authorize(r.Context(), user, tenantID, tenant.Admin); err != nil {
+		s.writeTenantAuthorization(w, r, err)
+		return
+	}
+	var form hostingRequestForm
+	if err := decodeStrict(r, &form); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	request, err := s.store.CreateHostingRequest(r.Context(), tenantID, user.ID, form.Purpose, form.Region)
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "a pending hosting request already exists")
+		return
+	}
+	if errors.Is(err, store.ErrInvalid) {
+		writeError(w, http.StatusBadRequest, "invalid purpose or region")
+		return
+	}
+	if err != nil {
+		s.log.Warn("create hosting request", "tenant", tenantID, "user", user.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusCreated, request)
+}
+
+func (s *Service) handleTenantHostingRequests(w http.ResponseWriter, r *http.Request) {
+	user, _ := UserFrom(r.Context())
+	tenantID, ok := hostingTenantID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.tenants.Authorize(r.Context(), user, tenantID, tenant.Member); err != nil {
+		s.writeTenantAuthorization(w, r, err)
+		return
+	}
+	requests, err := s.store.ListTenantHostingRequests(r.Context(), tenantID)
+	if err != nil {
+		s.log.Warn("list tenant hosting requests", "tenant", tenantID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, requests)
+}
+
+// hostingTenantID parses the {id} path value, answering 404 for anything
+// that is not a positive integer.
+func hostingTenantID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *Service) writeTenantAuthorization(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if errors.Is(err, tenant.ErrForbidden) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	s.log.Warn("authorize tenant", "error", err)
+	writeError(w, http.StatusInternalServerError, "internal server error")
+}
+
+func decodeStrict(r *http.Request, dst any) error {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return errors.New("request body must contain one JSON object")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (s *Service) isPlatformAdmin(user store.User) bool {
+	_, ok := s.cfg.PlatformAdmins[user.Issuer+"|"+user.Subject]
+	return ok
+}
+
+func (s *Service) handleAdminHostingRequests(w http.ResponseWriter, r *http.Request) {
+	user, _ := UserFrom(r.Context())
+	if !s.isPlatformAdmin(user) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	state := r.URL.Query().Get("state")
+	if state == "" {
+		state = store.StatePending
+	}
+	if !store.ValidHostingState(state) {
+		writeError(w, http.StatusBadRequest, "invalid state")
+		return
+	}
+	requests, err := s.store.ListHostingRequests(r.Context(), state)
+	if err != nil {
+		s.log.Warn("list admin hosting requests", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, requests)
+}
+
+func (s *Service) handleApproveHostingRequest(w http.ResponseWriter, r *http.Request) {
+	s.handleDecision(w, r, store.StateApproved)
+}
+
+func (s *Service) handleDenyHostingRequest(w http.ResponseWriter, r *http.Request) {
+	s.handleDecision(w, r, store.StateDenied)
+}
+
+func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state string) {
+	user, _ := UserFrom(r.Context())
+	if !s.isPlatformAdmin(user) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	id, ok := hostingTenantID(w, r)
+	if !ok {
+		return
+	}
+	request, err := s.store.DecideHostingRequest(r.Context(), id, user.ID, state, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "hosting request is no longer pending")
+	case err != nil:
+		s.log.Warn("decide hosting request", "id", id, "state", state, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	default:
+		if state == store.StateApproved {
+			s.emitApproved(r.Context(), request)
+		}
+		writeJSON(w, http.StatusOK, request)
+	}
+}
+
+// approvalEventTimeout bounds how long an approval waits on the provisioner.
+const approvalEventTimeout = 10 * time.Second
+
+// emitApproved tells the provisioner about a decision that is already
+// committed. A failure is logged and never undoes the approval: the human
+// decision stands, and the provisioner can reconcile from approved requests.
+func (s *Service) emitApproved(ctx context.Context, request store.HostingRequest) {
+	if s.cfg.Events == nil {
+		return
+	}
+	// Detach from the request: the decision is committed, so a client that
+	// disconnects now must not cancel the event. Keep a bound on it instead.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalEventTimeout)
+	defer cancel()
+	if err := s.cfg.Events.HostingApproved(ctx, request); err != nil {
+		s.log.Warn("hosting approval event failed", "id", request.ID, "error", err)
+	}
+}

@@ -50,6 +50,10 @@ type Store interface {
 	CreateSession(ctx context.Context, tokenHash []byte, userID int64, now, expires time.Time) error
 	SessionUser(ctx context.Context, tokenHash []byte, now time.Time) (store.User, error)
 	DeleteSession(ctx context.Context, tokenHash []byte) error
+	CreateHostingRequest(ctx context.Context, tenantID, requestedBy int64, purpose, region string) (store.HostingRequest, error)
+	ListTenantHostingRequests(ctx context.Context, tenantID int64) ([]store.HostingRequest, error)
+	ListHostingRequests(ctx context.Context, state string) ([]store.HostingRequest, error)
+	DecideHostingRequest(ctx context.Context, id, decidedBy int64, state string, now time.Time) (store.HostingRequest, error)
 }
 
 // Service is appd's sign-in and API authentication.
@@ -125,6 +129,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.api.Handle("GET /api/me", http.HandlerFunc(s.handleMe))
 	s.api.Handle("GET /api/tenants", http.HandlerFunc(s.handleTenants))
 	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
+	s.api.Handle("POST /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleCreateHostingRequest))
+	s.api.Handle("GET /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleTenantHostingRequests))
+	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
+	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
+	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.HandleFunc("POST /logout", s.handleLogout)

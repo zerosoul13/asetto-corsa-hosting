@@ -44,15 +44,42 @@ func main() {
 	}
 }
 
+// validateAuth checks the sign-in flags, then loads the platform admin list.
+func (c *config) validateAuth() error {
+	if err := c.oidc.validate(); err != nil {
+		return err
+	}
+	return c.validatePlatformAdmins()
+}
+
+// validatePlatformAdmins loads the platform admin list. Without the flag
+// nobody is a platform admin.
+func (c *config) validatePlatformAdmins() error {
+	if c.platformAdminsFile == "" {
+		return nil
+	}
+	if !c.oidc.enabled() {
+		return errors.New("-platform-admins-file requires -oidc-issuer")
+	}
+	admins, err := parsePlatformAdminsFile(c.platformAdminsFile)
+	if err != nil {
+		return err
+	}
+	c.adminIdentities = admins
+	return nil
+}
+
 type config struct {
-	listen        string
-	db            string
-	level         slog.Level
-	showVersion   bool
-	tlsCert       string
-	tlsKey        string
-	agentInsecure bool
-	oidc          oidcSettings
+	listen             string
+	db                 string
+	level              slog.Level
+	showVersion        bool
+	tlsCert            string
+	tlsKey             string
+	agentInsecure      bool
+	oidc               oidcSettings
+	platformAdminsFile string
+	adminIdentities    map[string]struct{}
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -67,6 +94,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.tlsKey, "tls-key", "", "PEM private key for -tls-cert")
 	fs.BoolVar(&c.agentInsecure, "agent-insecure-http", false, "accept the agent channel over plain HTTP; local development only, because the VM credential would cross the network in clear text")
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
+	fs.StringVar(&c.platformAdminsFile, "platform-admins-file", "", "owner-only file with one issuer|subject platform admin identity per line")
 	c.oidc.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -99,7 +127,7 @@ func (c *config) validate(level string) error {
 	if info, err := os.Stat(filepath.Dir(c.db)); err != nil || !info.IsDir() {
 		return fmt.Errorf("-db %q: parent directory must exist", c.db)
 	}
-	return c.oidc.validate()
+	return c.validateAuth()
 }
 
 // isPlainLevel rejects the offset forms ("info+2") that slog accepts.

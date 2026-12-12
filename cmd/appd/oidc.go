@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -76,6 +77,18 @@ func (o oidcSettings) requireNothing() error {
 // readSecretFile returns the trimmed contents of path. On Unix the file must
 // not be accessible by group or others, as ssh requires of private keys.
 func readSecretFile(path string) (string, error) {
+	body, err := readOwnerOnlyFile(path)
+	if err != nil {
+		return "", err
+	}
+	secret := strings.TrimSpace(body)
+	if secret == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return secret, nil
+}
+
+func readOwnerOnlyFile(path string) (string, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: the operator names this file
 	if err != nil {
 		return "", err
@@ -92,11 +105,52 @@ func readSecretFile(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	secret := strings.TrimSpace(string(b))
-	if secret == "" {
-		return "", fmt.Errorf("%s is empty", path)
+	return string(b), nil
+}
+
+// parsePlatformAdminsFile reads the operator-owned list of platform admins:
+// one "issuer|subject" per line, blank lines and "#" comments ignored. Like
+// the client secret, the file must be owner-only on Unix.
+func parsePlatformAdminsFile(path string) (map[string]struct{}, error) {
+	body, err := readOwnerOnlyFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("-platform-admins-file: %w", err)
 	}
-	return secret, nil
+	admins := make(map[string]struct{})
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		identity, ok := normalizeIdentity(line)
+		if !ok {
+			return nil, errors.New("-platform-admins-file: each line must be issuer|subject")
+		}
+		admins[identity] = struct{}{}
+	}
+	if len(admins) == 0 {
+		return nil, fmt.Errorf("-platform-admins-file: %s lists no identities", path)
+	}
+	return admins, nil
+}
+
+// normalizeIdentity returns "issuer|subject" without stray spaces, or false
+// when either half is missing.
+func normalizeIdentity(line string) (string, bool) {
+	issuer, subject, ok := strings.Cut(line, "|")
+	issuer, subject = strings.TrimSpace(issuer), strings.TrimSpace(subject)
+	return issuer + "|" + subject, ok && issuer != "" && subject != ""
+}
+
+// loggingApprovalEvents is the placeholder provisioner: it records the
+// approval. A real consumer replaces it when provisioning exists.
+type loggingApprovalEvents struct {
+	log *slog.Logger
+}
+
+func (e loggingApprovalEvents) HostingApproved(_ context.Context, request store.HostingRequest) error {
+	e.log.Info("hosting request approved", "id", request.ID, "tenant_id", request.TenantID)
+	return nil
 }
 
 // registrar adds routes to appd's mux.
@@ -109,7 +163,10 @@ func authRoutes(cfg config, db *store.Store, log *slog.Logger) ([]registrar, err
 	if !cfg.oidc.enabled() {
 		return nil, nil
 	}
-	svc, err := auth.New(cfg.oidc.authConfig(), db, log)
+	ac := cfg.oidc.authConfig()
+	ac.PlatformAdmins = cfg.adminIdentities
+	ac.Events = loggingApprovalEvents{log: log}
+	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
 	}

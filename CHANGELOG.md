@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11
+
+### Added
+
+- Added hosting-access requests (issue #46): tenant owners and admins submit a purpose and region, members read their tenant's requests, and platform admins listed in `-platform-admins-file` list, approve or deny them. Approval emits an event after the database commit; an event failure is logged and the approval stays committed.
+
 ## 2026-12-09
 
 ### Added
