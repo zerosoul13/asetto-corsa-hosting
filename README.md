@@ -132,6 +132,22 @@ appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/k
 - Bearer access tokens are verified offline against the provider's keys, so appd cannot revoke one before it expires (signing out ends only the browser session). Keep the provider's access-token lifetime short. Token expiry allows 30 s of clock skew.
 - `/login` is limited to 20 requests a minute per client address (the connection's address; `X-Forwarded-For` is ignored, so behind a proxy all clients share the proxy's limit). The provider's key set is refetched at most every 30 s, so a key rotated at the provider can take that long to be accepted.
 
+### Hosting requests
+
+A tenant owner or admin asks for hosting access with `POST /api/tenants/{id}/hosting-requests` and a JSON body of exactly `purpose` (1 to 500 characters) and `region` (one of `us-east`, `us-west`, `eu-west`, `eu-central`, `ap-southeast`); unknown fields are rejected. A tenant has at most one pending request (409 otherwise). Tenant members read their tenant's requests with `GET /api/tenants/{id}/hosting-requests`; anyone else gets 404.
+
+Platform admins list requests with `GET /api/admin/hosting-requests?state=pending` and decide them with `POST /api/admin/hosting-requests/{id}/approve` or `/deny`. Deciding a request that is no longer pending is 409. Signed-in users who are not platform admins get 403.
+
+Platform admins are only the identities in the file named by `-platform-admins-file`: one `issuer|subject` per line, mode 0600 on Unix like the other secret files, and it requires `-oidc-issuer`. They are never taken from a token claim or a request. Without the flag nobody is a platform admin.
+
+```sh
+install -m 600 /dev/null /etc/appd-platform-admins
+printf '%s\n' 'https://auth.example.org|operator-subject' > /etc/appd-platform-admins
+appd ... -platform-admins-file /etc/appd-platform-admins
+```
+
+Approval is committed first, then one event goes to the provisioner. If the event fails, appd logs it and the approval stays committed: undoing a human decision because a downstream consumer was down would be worse, and the provisioner can reconcile from the approved requests.
+
 ### Design documents
 
 Relevant design documents:

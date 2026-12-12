@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/approval"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/secureurl"
 )
 
@@ -26,6 +27,11 @@ type Config struct {
 	// PublicURL + "/auth/callback", and it is the only Origin a browser
 	// write is allowed from.
 	PublicURL string
+	// PlatformAdmins maps verified "issuer|subject" identities to platform
+	// administrator status. It is populated only from appd configuration.
+	PlatformAdmins map[string]struct{}
+	// Events receives committed approval decisions.
+	Events approval.Events
 }
 
 // Validate checks the configuration without touching the network. URLs must
