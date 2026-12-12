@@ -48,6 +48,9 @@ type Config struct {
 	// servers API. Nil means no channel is wired (every server reads as
 	// Unknown and disconnected).
 	Servers AgentChannel
+	// Pairing is the servers waiting to be claimed by code. Nil turns the
+	// claim API off (it answers 404).
+	Pairing PairingChannel
 }
 
 // Validate checks the configuration without touching the network. URLs must
