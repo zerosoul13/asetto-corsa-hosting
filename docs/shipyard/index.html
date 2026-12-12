@@ -1,0 +1,3668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipyard · Assetto Corsa Hosting</title>
+<!--
+  The shipyard: the project as a spaceship under construction in a retro arcade dock.
+
+  Every band, fin and pod on the ship is a real part of this repository, taken from the floorplan
+  architecture map. Its colour is that part's criticality, computed by tools/shipyard/build.mjs from
+  how many files depend on it, how big it is and how well it is covered by tests. Open GitHub issues
+  map to the parts they touch: a damaged part loses chunks, smokes, and gets a technician welding on
+  the nearest service arm. Clear every open issue and the ship launches.
+
+  Rebuild the numbers with: node tools/shipyard/build.mjs
+  Open this file directly, or serve the folder: npx serve docs
+-->
+<style>
+  :root {
+    --void: #07090f;
+    --panel: #12161f;
+    --panel-2: #0d1118;
+    --line: #2a3242;
+    --line-hi: #465268;
+    --ink: #e6e1cf;
+    --ink-dim: #8b93a5;
+    --amber: #e8b53a;
+    --cyan: #58d6c8;
+    --red: #e8443a;
+    --critical: #e8443a;
+    --high: #e8892a;
+    --medium: #d8c23a;
+    --low: #3f9d8f;
+    --external: #8b8f9e;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--void);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 13px;
+    overflow: hidden;
+  }
+
+  body {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    background:
+      radial-gradient(120% 80% at 50% -10%, #151d33 0%, #07090f 60%),
+      var(--void);
+  }
+
+  /* ---------- header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 10px 16px;
+    border-bottom: 2px solid var(--line);
+    background: linear-gradient(#161b26, #0e1219);
+    box-shadow: inset 0 -1px 0 #000, 0 2px 0 #000;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 17px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--amber);
+    text-shadow: 2px 2px 0 #3a2400, 0 0 18px rgba(232, 181, 58, .28);
+    white-space: nowrap;
+  }
+  .brand .sub {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    white-space: nowrap;
+  }
+  .spacer { flex: 1 1 auto; }
+
+  .gauge { display: flex; flex-direction: column; gap: 4px; min-width: 190px; }
+  .gauge .cap {
+    display: flex; justify-content: space-between;
+    font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--ink-dim);
+  }
+  .gauge .cap b { color: var(--ink); letter-spacing: 1px; }
+  .segs { display: flex; gap: 2px; }
+  .segs i {
+    flex: 1 1 0;
+    height: 8px;
+    background: #1b212c;
+    box-shadow: inset 0 1px 0 #000;
+  }
+  .segs i.on { background: var(--cyan); box-shadow: 0 0 6px rgba(88, 214, 200, .55); }
+  .segs i.on.warn { background: var(--amber); box-shadow: 0 0 6px rgba(232, 181, 58, .5); }
+  .segs i.on.bad { background: var(--red); box-shadow: 0 0 6px rgba(232, 68, 58, .55); }
+
+  .counts {
+    display: flex; gap: 14px; font-size: 10px; letter-spacing: 1px;
+    text-transform: uppercase; color: var(--ink-dim);
+  }
+  .counts b { display: block; font-size: 16px; letter-spacing: 0; color: var(--ink); }
+  .counts .open b { color: var(--amber); }
+
+  /* ---------- buttons ---------- */
+  button {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink);
+    background: linear-gradient(#232a38, #151a24);
+    border: 2px solid var(--line-hi);
+    padding: 6px 10px;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 2px 0 #000;
+  }
+  button:hover { background: linear-gradient(#2c3546, #1a202c); border-color: #6b7a94; }
+  button:active { transform: translateY(2px); box-shadow: none; }
+  button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  button.primary {
+    color: #2a1a00;
+    background: linear-gradient(#f0c552, #c9962a);
+    border-color: #ffe08a;
+    text-shadow: none;
+    font-weight: bold;
+  }
+  button.primary:hover { background: linear-gradient(#ffd873, #d9a63a); }
+
+  /* ---------- main ---------- */
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 306px;
+    min-height: 0;
+  }
+
+  #stage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    padding: 14px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  #screen {
+    position: relative;
+    line-height: 0;
+    border: 3px solid #333c4f;
+    box-shadow:
+      0 0 0 2px #05070b,
+      0 0 0 5px #1b2230,
+      0 14px 40px rgba(0, 0, 0, .8),
+      0 0 60px rgba(60, 90, 140, .12);
+    background: #05070b;
+  }
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  /* CRT flavour: scanlines and a soft vignette, kept faint so the art stays readable. */
+  #screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(to bottom, rgba(0, 0, 0, .18) 0 1px, transparent 1px 3px),
+      radial-gradient(120% 100% at 50% 50%, transparent 55%, rgba(0, 0, 0, .45) 100%);
+    mix-blend-mode: multiply;
+  }
+
+  .overlay-title {
+    position: absolute;
+    left: 14px;
+    top: 12px;
+    font-size: 10px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: rgba(230, 225, 207, .55);
+    pointer-events: none;
+    text-shadow: 1px 1px 0 #000;
+  }
+
+  #banner {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    gap: 10px;
+    background: rgba(4, 6, 11, .82);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .28s ease;
+    padding: 24px;
+  }
+  #banner.show { opacity: 1; pointer-events: auto; }
+  #banner h2 {
+    margin: 0;
+    font-size: clamp(22px, 4vw, 44px);
+    letter-spacing: 6px;
+    text-transform: uppercase;
+    color: var(--amber);
+    text-shadow: 3px 3px 0 #000, 0 0 30px rgba(232, 181, 58, .5);
+  }
+  #banner h2.bad { color: var(--red); text-shadow: 3px 3px 0 #000, 0 0 30px rgba(232, 68, 58, .5); }
+  #banner p { margin: 0 auto; max-width: 52ch; color: var(--ink-dim); line-height: 1.6; }
+
+  /* ---------- rail ---------- */
+  aside {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 2px solid var(--line);
+    background: linear-gradient(#10141d, #0a0d13);
+  }
+  .rail-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 9px 12px;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    border-bottom: 2px solid var(--line);
+    background: #12161f;
+  }
+  .rail-head b { color: var(--amber); letter-spacing: 1px; }
+
+  #part-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #2f3849 transparent;
+    padding: 6px 0;
+  }
+  #part-list::-webkit-scrollbar { width: 8px; }
+  #part-list::-webkit-scrollbar-thumb { background: #2f3849; }
+
+  .group-cap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px 4px;
+    font-size: 9px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+  }
+  .group-cap::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .part {
+    display: grid;
+    grid-template-columns: 10px 1fr auto;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    padding: 5px 12px;
+    border: 0;
+    border-left: 3px solid transparent;
+    background: none;
+    box-shadow: none;
+    text-align: left;
+    letter-spacing: 0;
+    text-transform: none;
+    font-size: 11px;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .part:hover { background: #1a2029; border-color: var(--line-hi); }
+  .part.sel { background: #1d2430; border-left-color: var(--cyan); }
+  .part .chip { width: 10px; height: 10px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .6); }
+  .part .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .part .name em { font-style: normal; color: var(--ink-dim); font-size: 10px; }
+  .part .open {
+    font-size: 10px;
+    min-width: 18px;
+    text-align: center;
+    padding: 1px 4px;
+    color: #2a1a00;
+    background: var(--amber);
+  }
+  .part .open.zero { color: var(--ink-dim); background: #1b212c; }
+
+  #detail {
+    border-top: 2px solid var(--line);
+    background: #0b0e15;
+    padding: 10px 12px 12px;
+    max-height: 46%;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #2f3849 transparent;
+  }
+  #detail h3 {
+    margin: 0 0 6px;
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: var(--ink);
+  }
+  #detail .muted { color: var(--ink-dim); font-size: 10px; line-height: 1.6; }
+  #detail dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    margin: 8px 0;
+    font-size: 10px;
+  }
+  #detail dt { color: var(--ink-dim); text-transform: uppercase; letter-spacing: 1px; }
+  #detail dd { margin: 0; text-align: right; }
+  #detail ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+  #detail li { font-size: 10px; line-height: 1.45; }
+  #detail li a { color: var(--cyan); text-decoration: none; display: grid; grid-template-columns: auto 1fr; gap: 6px; }
+  #detail li a:hover { color: #9ff7ec; text-decoration: underline; }
+  #detail li .num { color: var(--ink-dim); }
+  #detail .dot-open { color: var(--amber); }
+
+  /* ---------- footer ---------- */
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 34px;
+    padding: 0 12px;
+    border-top: 2px solid var(--line);
+    background: #0b0e15;
+    font-size: 11px;
+    overflow: hidden;
+  }
+  #ticker {
+    flex: 1 1 auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-dim);
+  }
+  #ticker .tag {
+    display: inline-block;
+    margin-right: 8px;
+    padding: 1px 6px;
+    font-size: 9px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #2a1a00;
+    background: var(--amber);
+  }
+  #ticker .tag.bad { color: #2b0000; background: var(--red); }
+  #ticker .tag.ok { color: #00231f; background: var(--cyan); }
+  #ticker b { color: var(--ink); font-weight: normal; }
+
+  .hint { color: #4e5666; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 232px; }
+    aside { border-left: 0; border-top: 2px solid var(--line); }
+    .counts, .gauge { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>Shipyard</h1>
+    <div class="sub" id="subline">loading…</div>
+  </div>
+
+  <div class="spacer"></div>
+
+  <div class="gauge">
+    <div class="cap"><span>Integrity</span><b id="ready-pct">—</b></div>
+    <div class="segs" id="segs"></div>
+  </div>
+
+  <div class="counts">
+    <div class="open">Open<b id="c-open">—</b></div>
+    <div>Closed<b id="c-closed">—</b></div>
+    <div>Critical hit<b id="c-crit">—</b></div>
+  </div>
+
+  <button id="btn-launch" class="primary" title="Run the pre-flight check over every critical part">Launch check</button>
+  <button id="btn-replay" title="Rewind every part to pristine, then replay the real issues arriving one at a time">Replay issues</button>
+  <button id="btn-mode" title="Switch between criticality paint and the plain olive livery">Livery</button>
+</header>
+
+<main>
+  <div id="stage">
+    <div id="screen">
+      <canvas id="cv" width="400" height="225" aria-label="A spaceship under construction in a dock. Each section is coloured by how critical that part of the codebase is; damaged sections lose chunks and are worked on by technicians." role="img"></canvas>
+      <div class="overlay-title" id="overlay-title">Assembly bay 07</div>
+      <div id="banner" role="alertdialog" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <aside>
+    <div class="rail-head"><span>Ship parts</span><b id="rail-count">—</b></div>
+    <div id="part-list" role="listbox" aria-label="Ship parts by criticality"></div>
+    <div id="detail"></div>
+  </aside>
+</main>
+
+<footer>
+  <span class="hint" id="source">snapshot</span>
+  <span id="ticker">Booting the yard…</span>
+</footer>
+
+<!-- SHIPYARD:DATA:START -->
+<script id="shipyard-data" type="application/json">{
+ "schema": "shipyard/1",
+ "generatedAt": "2026-12-12T18:14:27.323Z",
+ "project": {
+  "name": "Assetto Corsa Hosting",
+  "summary": "A self-hosted platform for running private Assetto Corsa matches. One program sits on each machine that hosts a game server and runs it; the account server holds sign-in, workspaces and hosting requests, and every game machine keeps an outbound connection to it, so none needs an open port. A set of tools checks code quality and cuts releases."
+ },
+ "repo": "zerosoul13/asetto-corsa-hosting",
+ "branch": "main",
+ "counts": {
+  "open": 41,
+  "closed": 38,
+  "issues": 79
+ },
+ "readiness": 0.778,
+ "criticalOpen": 2,
+ "launchReady": false,
+ "stages": [
+  {
+   "title": "Delivery pipeline",
+   "open": 6,
+   "closed": 4,
+   "done": 0.4,
+   "parts": [
+    "platform-app.shell",
+    "deployment",
+    "quality-tools"
+   ]
+  },
+  {
+   "title": "M1 · Your group's Linux server",
+   "open": 4,
+   "closed": 6,
+   "done": 0.6,
+   "parts": [
+    "host-app",
+    "platform-app",
+    "deployment"
+   ]
+  },
+  {
+   "title": "M2 · Accounts, tenants and teams",
+   "open": 1,
+   "closed": 8,
+   "done": 0.889,
+   "parts": [
+    "platform-app.shell",
+    "platform-app"
+   ]
+  },
+  {
+   "title": "M3 · One-click server per tenant",
+   "open": 8,
+   "closed": 3,
+   "done": 0.273,
+   "parts": [
+    "platform-app",
+    "quality-tools",
+    "deployment",
+    "platform-app.shell"
+   ]
+  },
+  {
+   "title": "M4 · Play together",
+   "open": 4,
+   "closed": 0,
+   "done": 0,
+   "parts": [
+    "platform-app"
+   ]
+  },
+  {
+   "title": "M5 · Operate the platform",
+   "open": 6,
+   "closed": 0,
+   "done": 0,
+   "parts": [
+    "runner",
+    "platform-app.shell",
+    "deployment",
+    "platform-app"
+   ]
+  },
+  {
+   "title": "M6 · Race results and improvement",
+   "open": 4,
+   "closed": 0,
+   "done": 0,
+   "parts": [
+    "platform-app",
+    "platform-app.shell"
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "id": "host-app",
+   "label": "Host app",
+   "kind": "service",
+   "summary": "Runs the local control screen for one game server, changes its match settings, and reports what content is installed.",
+   "files": 38,
+   "loc": 6507,
+   "dependents": 65,
+   "coverage": 69.11,
+   "score": 1,
+   "crit": "critical",
+   "issues": [
+    {
+     "number": 129,
+     "title": "Run hostd and AssettoServer as a Docker or Podman container",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/129",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "approved",
+      "roadmap",
+      "type:feature",
+      "area:hostd",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 79,
+     "title": "Guided setup and server install on Windows hosts",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/79",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:hostd",
+      "later"
+     ]
+    },
+    {
+     "number": 77,
+     "title": "Apply match changes without a restart using VotingPresetPlugin",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/77",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:hostd",
+      "later"
+     ]
+    },
+    {
+     "number": 74,
+     "title": "Run several game servers on one host",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/74",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:hostd",
+      "later"
+     ]
+    },
+    {
+     "number": 34,
+     "title": "collect application logs",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/34",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:ops",
+      "area:hostd",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 57,
+     "title": "Require a login for the hostd admin screen when it listens beyond loopback",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/57",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:security",
+      "area:hostd"
+     ]
+    },
+    {
+     "number": 55,
+     "title": "Expose lifecycle metrics from hostd",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/55",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:hostd",
+      "area:observability"
+     ]
+    }
+   ],
+   "open": 5,
+   "closed": 2
+  },
+  {
+   "id": "platform-app",
+   "label": "Account server",
+   "kind": "service",
+   "summary": "The platform service for accounts, tenants, teams and the link to every game server; it has no inbound port for game machines.",
+   "files": 41,
+   "loc": 4258,
+   "dependents": 28,
+   "coverage": 83.67,
+   "score": 0.967,
+   "crit": "critical",
+   "issues": [
+    {
+     "number": 132,
+     "title": "Decide: simplify connecting a server to appd (pairing instead of manual enrollment)",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/132",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "approved",
+      "type:decision",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 91,
+     "title": "Containerize tenant servers for true multi-tenancy and per-team domains",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/91",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:appd",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 86,
+     "title": "Offer opt-in AI reviews of a player's driving",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/86",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 84,
+     "title": "Export a player's driving data in a documented format",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/84",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 76,
+     "title": "Review licensing before offering hosting outside the operator's community",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/76",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "approved",
+      "type:decision"
+     ]
+    },
+    {
+     "number": 75,
+     "title": "Notify users when their hosting request is decided",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/75",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd",
+      "later"
+     ]
+    },
+    {
+     "number": 67,
+     "title": "Record race results per session",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/67",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 66,
+     "title": "Decide where the monitoring catalog lives",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/66",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:appd",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 64,
+     "title": "Link a team's voice channel to its server",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/64",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 63,
+     "title": "Back up and restore each tenant's server configuration",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/63",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 61,
+     "title": "Enroll an existing server into appd",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/61",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:appd",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 49,
+     "title": "Provision tenant VMs through the Proxmox API",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/49",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd",
+      "area:deploy",
+      "later"
+     ]
+    },
+    {
+     "number": 20,
+     "title": "pull in other maps from sources",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/20",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 18,
+     "title": "Enable a server to also act as a client an publish cars and maps available",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/18",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 11,
+     "title": "group matchmaking",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/11",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 110,
+     "title": "Apply match config over the agent channel",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/110",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 98,
+     "title": "Add a -version flag to hostd and appd",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/98",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 59,
+     "title": "Back up and restore the appd database",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/59",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 51,
+     "title": "Roadmap: multi-tenant Linux VM platform",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/51",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap"
+     ]
+    },
+    {
+     "number": 48,
+     "title": "Connect hostd to appd over an outbound agent channel",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/48",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:hostd",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 45,
+     "title": "Create personal tenants with server-side ownership",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/45",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 44,
+     "title": "Sign users in to appd with OIDC",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/44",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 43,
+     "title": "Add the appd application server skeleton",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/43",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:infra",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 40,
+     "title": "Support team creation",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/40",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd"
+     ]
+    },
+    {
+     "number": 33,
+     "title": "i want a code quality scorecard",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/33",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 30,
+     "title": "docs: keep README and changelog aligned with shipped features",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/30",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "enhancement",
+      "approved"
+     ]
+    },
+    {
+     "number": 27,
+     "title": "ci: enforce quality gates on the private runner",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/27",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "enhancement",
+      "status:needs-review"
+     ]
+    },
+    {
+     "number": 26,
+     "title": "feat(hostd): manage server lifecycle with readiness-aware controls",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/26",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "enhancement",
+      "status:needs-review"
+     ]
+    },
+    {
+     "number": 25,
+     "title": "ci: add an on-demand Podman runner",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/25",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "enhancement",
+      "status:needs-review"
+     ]
+    },
+    {
+     "number": 24,
+     "title": "feat(web): report hosting reachability and provide join links",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/24",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "enhancement",
+      "status:needs-review"
+     ]
+    },
+    {
+     "number": 21,
+     "title": "how to share missing content for user to download instead of blocking access to a match?",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/21",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 19,
+     "title": "publish a release and artifacts",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/19",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 16,
+     "title": "identify NON-kunos maps",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/16",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 15,
+     "title": "list players maps for matchmaking",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/15",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 13,
+     "title": "detect tailscale ip automatically",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/13",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 12,
+     "title": "plan for discord integration",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/12",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 10,
+     "title": "i want a a way to manage configurations files on the go",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/10",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 9,
+     "title": "option to auto-start server",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/9",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 8,
+     "title": "hot-reload configuration files",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/8",
+     "open": false,
+     "recent": true,
+     "labels": []
+    },
+    {
+     "number": 7,
+     "title": "allow users on network to connect to app and read the cars available on their setup.",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/7",
+     "open": false,
+     "recent": true,
+     "labels": []
+    }
+   ],
+   "open": 15,
+   "closed": 25
+  },
+  {
+   "id": "platform-app.data",
+   "label": "Platform database",
+   "kind": "data",
+   "summary": "Stores accounts, sessions, tenants, hosting requests, server credentials and their recorded state.",
+   "files": 12,
+   "loc": 752,
+   "dependents": 26,
+   "coverage": 86.05,
+   "score": 0.887,
+   "crit": "critical",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.config",
+   "label": "Match settings",
+   "kind": "feature",
+   "summary": "Edits the server's match configuration files and restarts the server so a change takes effect.",
+   "files": 3,
+   "loc": 860,
+   "dependents": 18,
+   "coverage": 85.96,
+   "score": 0.816,
+   "crit": "critical",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.content",
+   "label": "Installed content",
+   "kind": "feature",
+   "summary": "Lists the cars and tracks in the game's content folder and offers download links for the mods a joining player is missing.",
+   "files": 3,
+   "loc": 658,
+   "dependents": 16,
+   "coverage": 90.75,
+   "score": 0.807,
+   "crit": "critical",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.lifecycle",
+   "label": "Server control",
+   "kind": "feature",
+   "summary": "Tracks whether the game server is starting, running, stopping, or has failed.",
+   "files": 5,
+   "loc": 613,
+   "dependents": 38,
+   "coverage": 96.48,
+   "score": 0.805,
+   "crit": "critical",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "platform-app.signin",
+   "label": "Sign-in",
+   "kind": "feature",
+   "summary": "Signs people in through an outside identity provider, keeps their session, and issues credentials for programs without a browser.",
+   "files": 9,
+   "loc": 1466,
+   "dependents": 11,
+   "coverage": null,
+   "score": 0.795,
+   "crit": "high",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.web",
+   "label": "Admin screen",
+   "kind": "ui",
+   "summary": "Shows server controls and status in a local browser screen.",
+   "files": 9,
+   "loc": 2311,
+   "dependents": 8,
+   "coverage": 92.14,
+   "score": 0.697,
+   "crit": "high",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.process",
+   "label": "Game process",
+   "kind": "feature",
+   "summary": "Starts and stops the configured game server executable and reports its output.",
+   "files": 3,
+   "loc": 233,
+   "dependents": 8,
+   "coverage": 100,
+   "score": 0.624,
+   "crit": "high",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.reachability",
+   "label": "Connection checks",
+   "kind": "feature",
+   "summary": "Checks the game server's network ports and reads the computer's Tailscale status.",
+   "files": 4,
+   "loc": 391,
+   "dependents": 7,
+   "coverage": 78.74,
+   "score": 0.606,
+   "crit": "high",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "agent",
+   "label": "Server link",
+   "kind": "library",
+   "summary": "The outbound connection a game machine keeps to the account server, so it needs no open inbound port.",
+   "files": 5,
+   "loc": 765,
+   "dependents": 5,
+   "coverage": null,
+   "score": 0.587,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "platform-app.shell",
+   "label": "Player portal",
+   "kind": "ui",
+   "summary": "The signed-in web screens where a player sees their servers, team, settings, and hosting access.",
+   "files": 9,
+   "loc": 716,
+   "dependents": 6,
+   "coverage": null,
+   "score": 0.585,
+   "crit": "medium",
+   "issues": [
+    {
+     "number": 133,
+     "title": "Review: is the hosting-access request step worth its friction?",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/133",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "area:appd",
+      "area:portal"
+     ]
+    },
+    {
+     "number": 131,
+     "title": "Run the whole stack locally with make dev",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/131",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:portal",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 83,
+     "title": "Show team and tenant leaderboards",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/83",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:portal"
+     ]
+    },
+    {
+     "number": 82,
+     "title": "Show tenants safe summaries of their server's health",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/82",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:security",
+      "area:portal",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 50,
+     "title": "Show and run the tenant's server from the portal",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/50",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:portal"
+     ]
+    },
+    {
+     "number": 80,
+     "title": "Build the portal shell with role-aware navigation",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/80",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:portal"
+     ]
+    },
+    {
+     "number": 58,
+     "title": "Choose the portal's rendering approach and visual system",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/58",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:portal"
+     ]
+    },
+    {
+     "number": 46,
+     "title": "Request and approve hosting access",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/46",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:feature",
+      "area:appd",
+      "area:portal"
+     ]
+    }
+   ],
+   "open": 5,
+   "closed": 3
+  },
+  {
+   "id": "platform-app.tenants",
+   "label": "Tenants and teams",
+   "kind": "feature",
+   "summary": "Creates each person's own space, tracks who may see or change it, and handles requests for hosting access.",
+   "files": 2,
+   "loc": 144,
+   "dependents": 7,
+   "coverage": null,
+   "score": 0.571,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "agent.hostd",
+   "label": "Host side",
+   "kind": "feature",
+   "summary": "Dials out, reconnects with backoff, reports status and heartbeats, and runs start and stop commands.",
+   "files": 5,
+   "loc": 765,
+   "dependents": 5,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "assetto-server",
+   "label": "Assetto Corsa server",
+   "kind": "external",
+   "summary": "The game server process that the host app starts and monitors.",
+   "files": 0,
+   "loc": 0,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "external",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "tailscale",
+   "label": "Tailscale",
+   "kind": "external",
+   "summary": "Reports whether this computer is connected to its private Tailscale network.",
+   "files": 0,
+   "loc": 0,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "external",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "github-actions",
+   "label": "GitHub Actions",
+   "kind": "external",
+   "summary": "Runs repository jobs on the private runner when it is online.",
+   "files": 0,
+   "loc": 0,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "external",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "github-releases",
+   "label": "GitHub releases",
+   "kind": "external",
+   "summary": "Holds the published release files that the release tool uploads and the installer downloads.",
+   "files": 0,
+   "loc": 0,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "external",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "discord",
+   "label": "Discord",
+   "kind": "external",
+   "summary": "Receives the voice-channel notices the host app posts when the server changes state.",
+   "files": 0,
+   "loc": 0,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.55,
+   "crit": "external",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "platform-app.agents",
+   "label": "Server connections",
+   "kind": "feature",
+   "summary": "Accepts the outbound connections game servers open, keeps their last reported state, and sends start and stop commands down.",
+   "files": 3,
+   "loc": 467,
+   "dependents": 4,
+   "coverage": null,
+   "score": 0.496,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.identity",
+   "label": "Host sign-in",
+   "kind": "feature",
+   "summary": "Lets the host program sign a person in through the account server without a browser, keeping the sign-in in the user's own folder.",
+   "files": 2,
+   "loc": 250,
+   "dependents": 4,
+   "coverage": null,
+   "score": 0.476,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "tests",
+   "label": "Automatic checks",
+   "kind": "test",
+   "summary": "Checks that server control, match settings, content listing, the admin screen, the account server, and the release tooling behave as expected.",
+   "files": 62,
+   "loc": 11294,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.423,
+   "crit": "medium",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "host-app.startup",
+   "label": "Host daemon",
+   "kind": "feature",
+   "summary": "Starts the control screen and the server controls, and adds the extra jobs: downloads, invites, voice-chat notices, the admin password, and the link to the account server.",
+   "files": 9,
+   "loc": 1191,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.376,
+   "crit": "low",
+   "issues": [],
+   "open": 0,
+   "closed": 0
+  },
+  {
+   "id": "quality-tools",
+   "label": "Quality and release tools",
+   "kind": "script",
+   "summary": "Measures test coverage, complexity, and mutation results against a stored baseline, and builds the downloadable release.",
+   "files": 4,
+   "loc": 856,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.328,
+   "crit": "low",
+   "issues": [
+    {
+     "number": 101,
+     "title": "test(ci): prove required pipeline checks execute and report correctly",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/101",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "status:needs-review",
+      "type:feature",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 90,
+     "title": "Make the repository public so the main ruleset is enforced",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/90",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:security",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 78,
+     "title": "Revisit CI isolation: per-job VMs, a Windows runner, a deploy workflow",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/78",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:ci",
+      "later"
+     ]
+    },
+    {
+     "number": 73,
+     "title": "Decide review approvals, fork-PR approval and emergency bypass",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/73",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:ci",
+      "needs-decision"
+     ]
+    },
+    {
+     "number": 72,
+     "title": "Measure CI queue time and duration before adding runners",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/72",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 70,
+     "title": "Restrict the CI runner's outbound traffic",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/70",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:security",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 105,
+     "title": "Run three CI runners from one script",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/105",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "approved",
+      "type:infra",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 71,
+     "title": "Set a rebuild and patch routine for the CI runner",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/71",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 69,
+     "title": "Skip heavy CI gates on docs-only changes",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/69",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 68,
+     "title": "Turn on the quality scorecard gate",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/68",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:ci"
+     ]
+    },
+    {
+     "number": 62,
+     "title": "Model agent-channel commands in the TLA+ lifecycle spec",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/62",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:ci"
+     ]
+    }
+   ],
+   "open": 6,
+   "closed": 5
+  },
+  {
+   "id": "deployment",
+   "label": "Linux install",
+   "kind": "infra",
+   "summary": "Installs the host app on a Linux machine as a background service and ships example server settings.",
+   "files": 4,
+   "loc": 465,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.321,
+   "crit": "low",
+   "issues": [
+    {
+     "number": 130,
+     "title": "Deliver secrets from a self-hosted secret manager or systemd credentials",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/130",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:security",
+      "area:deploy",
+      "needs-decision"
+     ]
+    },
+    {
+     "number": 81,
+     "title": "Ship logs and metrics from every server with Alloy",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/81",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:deploy",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 60,
+     "title": "Decide how players reach tenant VMs over Tailscale",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/60",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 53,
+     "title": "Decide how car checksums are enforced on Linux servers",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/53",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:decision",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 47,
+     "title": "Build the tenant VM template from a repo recipe",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/47",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:infra",
+      "area:deploy",
+      "later"
+     ]
+    },
+    {
+     "number": 42,
+     "title": "Prove AssettoServer and hostd on a Linux Proxmox VM",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/42",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "roadmap",
+      "type:infra",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 96,
+     "title": "Release v0.2.0 and deploy it to the Linux test node",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/96",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 56,
+     "title": "Show which ports and firewall rules a Linux server needs",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/56",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:deploy"
+     ]
+    },
+    {
+     "number": 54,
+     "title": "Run a Linux smoke test of hostd and AssettoServer in CI",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/54",
+     "open": false,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:deploy",
+      "area:ci"
+     ]
+    }
+   ],
+   "open": 6,
+   "closed": 3
+  },
+  {
+   "id": "runner",
+   "label": "Runner tools",
+   "kind": "script",
+   "summary": "Builds, registers, and starts or stops the private GitHub Actions runner on demand.",
+   "files": 5,
+   "loc": 295,
+   "dependents": 0,
+   "coverage": null,
+   "score": 0.294,
+   "crit": "low",
+   "issues": [
+    {
+     "number": 108,
+     "title": "Overall infrastructure visibility",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/108",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 107,
+     "title": "Game quality measurement",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/107",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:feature",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 85,
+     "title": "Alert on server failures and host health",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/85",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:ops",
+      "area:observability"
+     ]
+    },
+    {
+     "number": 65,
+     "title": "Run private VictoriaLogs and VictoriaMetrics",
+     "url": "https://github.com/zerosoul13/asetto-corsa-hosting/issues/65",
+     "open": true,
+     "recent": true,
+     "labels": [
+      "type:infra",
+      "area:observability"
+     ]
+    }
+   ],
+   "open": 4,
+   "closed": 0
+  }
+ ]
+}</script>
+<!-- SHIPYARD:DATA:END -->
+
+<script>
+(() => {
+  "use strict";
+
+  // ════════════════════════════════════════════════════════════════════════
+  // data
+  // ════════════════════════════════════════════════════════════════════════
+  const DATA = (() => {
+    try { return JSON.parse(document.getElementById("shipyard-data").textContent); }
+    catch { return { parts: [], counts: {}, stages: [] }; }
+  })();
+
+  const RANK = { critical: 4, high: 3, medium: 2, low: 1, external: 0 };
+  const PAINT = {
+    critical: { fill: "#b8322a", lite: "#e8604a", dk: "#5e1512", ink: "#ff8b7a", stripe: "#f2c14a" },
+    high:     { fill: "#c4681e", lite: "#f0a04a", dk: "#6b3310", ink: "#ffc06a", stripe: "#ffd98a" },
+    medium:   { fill: "#a08a1f", lite: "#e0c04a", dk: "#4e4210", ink: "#ffe97a", stripe: "#fff2a8" },
+    low:      { fill: "#2f7d72", lite: "#5fc0ac", dk: "#123b36", ink: "#7fd8c8", stripe: "#a8f0e2" },
+    external: { fill: "#4d5262", lite: "#828899", dk: "#24272f", ink: "#b8bcc9", stripe: "#a6acbd" },
+  };
+  // Plain livery: everything is olive drab, and only a tag carries the criticality colour.
+  const OLIVE = { fill: "#7d8438", lite: "#a8ae63", dk: "#41461a", ink: "#d2d89a", stripe: "#c9cf8e" };
+
+  const SCENE_COL = {
+    void0: "#05070d", void1: "#0a0e19", void2: "#111728",
+    neb: "#161f36", neb2: "#1d1830",
+    star: "#eef3ff", starDim: "#93a2c4", starFar: "#5b6a8c",
+    deck: "#22262e", deckLt: "#31363f", deckDk: "#14171c", plate: "#3d434e",
+    steel: "#59606e", steelLt: "#828c9e", steelDk: "#2b303a", rivet: "#12141a",
+    warn: "#e0b23a", warnDk: "#6d5313",
+    glass: "#59d7e0", glassDk: "#1d5a63",
+    fire1: "#fff6c0", fire2: "#ffbe4a", fire3: "#e2582a", fire4: "#8f2a18",
+    smoke1: "#767d8a", smoke2: "#3a404a", smoke3: "#22262e",
+    field: "#7a6ad8", fieldLt: "#c0b6ff",
+    hull: "#1a1d16",
+  };
+
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // ════════════════════════════════════════════════════════════════════════
+  // canvas plumbing
+  // ════════════════════════════════════════════════════════════════════════
+  const W = 400, H = 225;
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d", { alpha: false });
+  ctx.imageSmoothingEnabled = false;
+
+  let scale = 3;
+  function fit() {
+    const stage = document.getElementById("stage");
+    const pad = 28;
+    const availW = stage.clientWidth - pad;
+    const availH = stage.clientHeight - pad;
+    const s = Math.min(availW / W, availH / H);
+    scale = s >= 1 ? Math.max(1, Math.floor(s * 2) / 2) : s;
+    cv.style.width = Math.round(W * scale) + "px";
+    cv.style.height = Math.round(H * scale) + "px";
+    cv.style.maxWidth = "100%";
+  }
+
+  // Drawing primitives. Everything lands on whole pixels so the upscale stays hard-edged.
+  const rect = (x, y, w, h, c) => {
+    if (w <= 0 || h <= 0) return;
+    ctx.fillStyle = c;
+    ctx.fillRect(x | 0, y | 0, Math.max(1, w | 0), Math.max(1, h | 0));
+  };
+  // One horizontal run of pixels.
+  const span = (y, x0, x1, c) => {
+    const a = Math.round(x0), b = Math.round(x1);
+    if (b < a) return;
+    ctx.fillStyle = c;
+    ctx.fillRect(a, y | 0, b - a + 1, 1);
+  };
+  // Checkerboard band, the old way of shading between two colours.
+  const dither = (y, x0, x1, c, phase = 0) => {
+    const a = Math.round(x0), b = Math.round(x1);
+    ctx.fillStyle = c;
+    for (let x = a; x <= b; x++) {
+      if ((x + y + phase) & 1) continue;
+      ctx.fillRect(x, y | 0, 1, 1);
+    }
+  };
+  // Fill between two edge functions, one row at a time.
+  const shape = (y0, y1, left, right, c, every = 1) => {
+    for (let y = y0; y < y1; y += every) {
+      const a = typeof left === "function" ? left(y) : left;
+      const b = typeof right === "function" ? right(y) : right;
+      span(y, a, b, c);
+    }
+  };
+
+  // Deterministic noise so damage looks the same on every frame.
+  const hash32 = (s) => {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    return h >>> 0;
+  };
+  const seeded = (n) => {
+    let s = n >>> 0;
+    return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  };
+
+  // ════════════════════════════════════════════════════════════════════════
+  // state
+  // ════════════════════════════════════════════════════════════════════════
+  const CX = 200;          // ship centreline
+  const DECK = 168;        // top of the dock floor
+
+  const state = {
+    t: 0,
+    livery: "critical",     // or "olive"
+    shake: 0,
+    flash: 0,
+    liftY: 0,               // how far the ship has risen
+    phase: "build",         // build | countdown | launch | away
+    selected: null,
+    hovered: null,
+    parts: new Map(),
+    debris: [],
+    rubble: [],
+    sparks: [],
+    puffs: [],
+    blasts: [],
+    shards: [],
+    techs: [],
+    streaks: [],
+    queue: [],
+    tickerFlash: 0,
+  };
+
+  // Ship bands, top to bottom. Each is a real part of the codebase.
+  const BANDS = [
+    { id: "platform-app.shell",  y0: 18,  y1: 40,  shape: "nose"   },
+    { id: "platform-app.signin", y0: 40,  y1: 54,  shape: "glass"  },
+    { id: "platform-app.agents", y0: 54,  y1: 72,  shape: "band"   },
+    { id: "platform-app",        y0: 72,  y1: 96,  shape: "emblem" },
+    { id: "platform-app.tenants",y0: 96,  y1: 112, shape: "band"   },
+    { id: "platform-app.data",   y0: 112, y1: 132, shape: "band"   },
+    { id: "host-app.startup",    y0: 132, y1: 150, shape: "base"   },
+  ];
+
+  const BAND_OF = new Map(BANDS.map((b) => [b.id, b]));
+
+  // Half-width of the hull at a given row: a cone, a shoulder, a straight barrel, a taper to the base.
+  function bodyHW(y) {
+    if (y < 18 || y > 150) return 0;
+    if (y < 40) { const t = (y - 18) / 22; return 1.6 + t * t * 14.4; }         // nose cone
+    if (y < 70) { const t = (y - 40) / 30; return 16 + Math.min(1, t * 1.7) * 6; } // shoulder
+    if (y < 118) return 22;                                                     // barrel
+    const t = (y - 118) / 32; return 22 - t * 3;                                // base taper
+  }
+
+  // Service arms the technicians stand on, left and right of the hull.
+  const ARMS = [
+    { y: 62,  x0: 132, x1: 172, side: -1 },
+    { y: 62,  x0: 228, x1: 268, side: 1 },
+    { y: 100, x0: 132, x1: 172, side: -1 },
+    { y: 100, x0: 228, x1: 268, side: 1 },
+    { y: 138, x0: 132, x1: 172, side: -1 },
+    { y: 138, x0: 228, x1: 268, side: 1 },
+  ];
+
+  // Yard fittings: things on the ground that are also real parts.
+  const YARD = {
+    deployment:      { x: 96,  y: 56,  w: 38, h: 112, tag: "gantry tower" },
+    "quality-tools": { x: 266, y: 56,  w: 38, h: 112, tag: "scaffold rig" },
+    "agent":         { x: 172, y: 94,  w: 30, h: 12,  tag: "service arm" },
+    "agent.hostd":   { x: 198, y: 128, w: 74, h: 12,  tag: "service arm" },
+    tests:           { x: 22,  y: 182, w: 70, h: 32,  tag: "test crates" },
+    runner:          { x: 310, y: 172, w: 82, h: 42,  tag: "fuel rig" },
+    "github-actions":{ x: 26,  y: 116, w: 46, h: 52,  tag: "radar dish" },
+    "github-releases":{x: 148, y: 190, w: 104, h: 22, tag: "launch rail" },
+    discord:         { x: 344, y: 104, w: 14, h: 64,  tag: "comms mast" },
+    "assetto-server":{ x: 326, y: 24,  w: 40, h: 34,  tag: "target beacon" },
+    tailscale:       { x: 132, y: 58,  w: 136, h: 110, tag: "private field" },
+  };
+
+  const hits = [];   // rebuilt each frame: {id, x, y, w, h}
+  const hit = (id, x, y, w, h) => hits.push({ id, x, y, w, h });
+
+  // ════════════════════════════════════════════════════════════════════════
+  // part state helpers
+  // ════════════════════════════════════════════════════════════════════════
+  function baseState(p) {
+    return {
+      id: p.id,
+      label: p.label,
+      kind: p.kind,
+      summary: p.summary,
+      score: p.score,
+      crit: p.crit,
+      loc: p.loc,
+      dependents: p.dependents,
+      coverage: p.coverage,
+      open: p.open,
+      closed: p.closed,
+      issues: p.issues || [],
+      holes: [],
+      scorch: false,
+      since: 0,
+    };
+  }
+
+  // Chunks blown out of a part, as rects. Stable per part id and damage level.
+  function carveDamage(part) {
+    part.holes = [];
+    part.scorch = false;
+    const n = Math.min(4, Math.max(0, part.open));
+    if (!n) return;
+    part.scorch = true;
+    const r = seeded(hash32(part.id + ":" + part.open));
+    const box = partBox(part.id);
+    if (!box) return;
+    for (let i = 0; i < n; i++) {
+      const w = 4 + Math.floor(r() * 7);
+      const h = 3 + Math.floor(r() * 5);
+      const fromLeft = r() < 0.5;
+      // Deep damage also breaks through the middle of a section.
+      const middle = part.open >= 3 && r() < 0.45;
+      const x = middle
+        ? box.x + 6 + r() * Math.max(1, box.w - w - 12)
+        : fromLeft ? box.x - 1 + r() * 4 : box.x + box.w - w - r() * 4;
+      const y = box.y + r() * Math.max(1, box.h - h);
+      part.holes.push({ x, y, w, h });
+    }
+  }
+
+  // Bounding box of a part in scene space, used for hit testing and damage carving.
+  function partBox(id) {
+    const band = BAND_OF.get(id);
+    if (band) {
+      const hw = Math.max(bodyHW((band.y0 + band.y1) / 2), bodyHW(band.y1 - 1));
+      return { x: CX - hw, y: band.y0, w: hw * 2, h: band.y1 - band.y0 };
+    }
+    if (id === "host-app") return { x: CX - 46, y: 104, w: 24, h: 34 };
+    if (id === "host-app.web") return { x: CX + 22, y: 104, w: 24, h: 34 };
+    if (id === "host-app.lifecycle") return { x: CX - 19, y: 150, w: 17, h: 15 };
+    if (id === "host-app.process") return { x: CX + 2, y: 150, w: 17, h: 15 };
+    if (id === "host-app.content") return { x: CX - 38, y: 120, w: 16, h: 14 };
+    if (id === "host-app.reachability") return { x: CX - 54, y: 94, w: 20, h: 10 };
+    if (id === "host-app.config") return { x: CX + 34, y: 94, w: 20, h: 10 };
+    if (id === "host-app.identity") return { x: CX - 20, y: 22, w: 8, h: 22 };
+    const y = YARD[id];
+    return y ? { x: y.x, y: y.y, w: y.w, h: y.h } : null;
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // damage, debris, technicians
+  // ════════════════════════════════════════════════════════════════════════
+  const palette = (part) =>
+    state.livery === "olive" ? OLIVE : PAINT[part.crit] || PAINT.low;
+
+  function spawnDebris(x, y, n, part) {
+    const col = palette(part);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 0.35 + Math.random() * 1.1;
+      state.debris.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 0.5,
+        s: 1 + Math.floor(Math.random() * 3),
+        col: Math.random() < 0.25 ? col.lite : Math.random() < 0.5 ? col.fill : col.dk,
+        spin: Math.random() < 0.4,
+      });
+    }
+    for (let i = 0; i < Math.max(2, n / 3); i++) {
+      state.puffs.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 0.14,
+        vy: -0.16 - Math.random() * 0.2,
+        r: 2 + Math.random() * 3,
+        life: 1,
+        hot: false,
+      });
+    }
+    // A chunky arcade burst: white core, then a fireball, then a shockwave ring and flying shards.
+    if (n >= 8) {
+      state.blasts.push({
+        x, y,
+        t: 0,
+        r: 1,
+        max: 9 + Math.min(13, n * 0.7),
+        done: false,
+      });
+      for (let i = 0; i < 6 + n / 2; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.5 + Math.random() * 1.9;
+        state.shards.push({
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 0.35,
+          len: 2 + Math.floor(Math.random() * 5),
+          life: 1,
+          c: Math.random() < 0.5 ? SCENE_COL.fire2 : SCENE_COL.fire3,
+        });
+      }
+    }
+  }
+
+  function spawnSparks(x, y, n, hot = false) {
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+      const sp = 0.4 + Math.random() * 1.5;
+      state.sparks.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 1,
+        c: hot ? "#fff6c0" : Math.random() < 0.5 ? "#ffd66a" : "#fff3b0",
+      });
+    }
+  }
+
+  function rebuildTechs() {
+    // One technician per damaged part, on the nearest service arm.
+    const hurt = [...state.parts.values()]
+      .filter((p) => p.open > 0 && RANK[p.crit] > 0)
+      .sort((a, b) => RANK[b.crit] - RANK[a.crit] || b.score - a.score)
+      .slice(0, 6);
+
+    state.techs = hurt.map((p, i) => {
+      const box = partBox(p.id) || { x: CX, y: 110, w: 20, h: 10 };
+      const mid = box.y + box.h / 2;
+      let best = ARMS[0], bd = 1e9;
+      for (const a of ARMS) {
+        const d = Math.abs(a.y - mid);
+        if (d < bd) { bd = d; best = a; }
+      }
+      const side = (hash32(p.id) % 2) ? 1 : -1;
+      const arm = ARMS.find((a) => a.y === best.y && a.side === side) || best;
+      const r = seeded(hash32(p.id + "tech"));
+      return {
+        part: p.id,
+        y: arm.y,
+        x0: arm.x0 + 4,
+        x1: arm.x1 - 4,
+        x: arm.x0 + 6 + r() * (arm.x1 - arm.x0 - 12),
+        dir: r() < 0.5 ? -1 : 1,
+        frame: 0,
+        phase: r() * 6,
+        side: arm.side,
+      };
+    });
+  }
+
+  function setOpen(part, open, burst = false) {
+    const was = part.open;
+    part.open = open;
+    carveDamage(part);
+    if (burst && open > was) {
+      const box = partBox(part.id);
+      if (box) {
+        const x = box.x + box.w * (0.3 + Math.random() * 0.4);
+        const y = box.y + box.h * (0.3 + Math.random() * 0.4);
+        spawnDebris(x, y, 10 + Math.min(12, open * 3), part);
+        spawnSparks(x, y, 8, true);
+        state.shake = Math.min(3.2, state.shake + 1.4);
+        state.flash = 0.5;
+      }
+    }
+    rebuildTechs();
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // scene: sky, with parallax layers
+  // ════════════════════════════════════════════════════════════════════════
+  const stars = Array.from({ length: 110 }, (_, i) => {
+    const r = seeded(hash32("star" + i));
+    return { x: r() * W, y: r() * (DECK - 20), z: 0.15 + r() * 0.85, tw: r() * 6.28, c: r() < 0.2 ? SCENE_COL.starDim : SCENE_COL.star };
+  });
+
+  // A far skyline of dead stations and a nearer row of dock sheds. Both are silhouettes, so they
+  // read as depth without competing with the ship for attention.
+  const farRidge = (() => {
+    const out = [];
+    const r = seeded(hash32("far"));
+    let x = -20;
+    while (x < W + 40) {
+      const w = 10 + Math.floor(r() * 26);
+      const h = 8 + Math.floor(r() * 34);
+      out.push({ x, w, h, mast: r() < 0.4 ? 4 + Math.floor(r() * 12) : 0 });
+      x += w + 3 + Math.floor(r() * 9);
+    }
+    return out;
+  })();
+
+  const nearRidge = (() => {
+    const out = [];
+    const r = seeded(hash32("near"));
+    let x = -30;
+    while (x < W + 50) {
+      const w = 16 + Math.floor(r() * 34);
+      const h = 14 + Math.floor(r() * 30);
+      out.push({ x, w, h, tank: r() < 0.5 });
+      x += w + 6 + Math.floor(r() * 16);
+    }
+    return out;
+  })();
+
+  function drawSky(t) {
+    for (let y = 0; y < DECK + 8; y++) {
+      const k = y / (DECK + 8);
+      const c = k < 0.55 ? SCENE_COL.void0 : k < 0.85 ? SCENE_COL.void1 : SCENE_COL.void2;
+      span(y, 0, W, c);
+    }
+    // Two soft nebula smears, dithered so they read as pixel art rather than a gradient.
+    for (let y = 0; y < 96; y++) {
+      const w = Math.max(0, 150 - Math.abs(y - 40) * 2.2);
+      if (w < 2) continue;
+      dither(y, 30 - w * 0.1, 30 + w * 0.55, SCENE_COL.neb, 0);
+      if (y % 2 === 0) dither(y, W - 120, W - 20, SCENE_COL.neb2, 1);
+    }
+
+    const drift = state.phase === "launch" || state.phase === "away";
+    const speed = drift ? 6 : 1;
+
+    for (const s of stars) {
+      const px = (s.x - t * 0.02 * s.z * speed + W * 4) % W;
+      const y = s.y;
+      if (drift) {
+        const len = 2 + Math.floor(s.z * 14);
+        span(y, px, px + len, s.z > 0.7 ? SCENE_COL.star : SCENE_COL.starDim);
+      } else {
+        const tw = 0.55 + 0.45 * Math.sin(t * 2 + s.tw);
+        if (tw < 0.5) continue;
+        rect(px, y, 1, 1, s.c);
+        if (s.z > 0.85 && tw > 0.85) rect(px - 1, y, 3, 1, "#6f7fa4");
+      }
+    }
+
+    // far layer: slowest, dimmest
+    const farOff = (t * (drift ? 10 : 1.6)) % (W + 60);
+    for (const b of farRidge) {
+      const x = b.x - farOff;
+      if (x > W + 30 || x + b.w < -30) continue;
+      const base = DECK - 46;
+      span(base - b.h, x, x + b.w - 1, "#1a2236");
+      for (let yy = base - b.h; yy < base; yy++) span(yy, x, x + b.w - 1, yy % 3 ? "#151c2d" : "#1a2236");
+      if (b.mast) {
+        rect(x + (b.w >> 1), base - b.h - b.mast, 1, b.mast, "#1a2236");
+        const blink = Math.sin(t * 2 + b.x) > 0.6;
+        if (blink) rect(x + (b.w >> 1), base - b.h - b.mast, 1, 1, "#4a5a7e");
+      }
+      // a few lit windows
+      for (let wy = base - b.h + 3; wy < base - 3; wy += 5) {
+        for (let wx = x + 3; wx < x + b.w - 3; wx += 6) {
+          if ((wx + wy) % 3 === 0) rect(wx, wy, 1, 1, "#2b3856");
+        }
+      }
+    }
+
+    // near layer: a row of dock sheds along the horizon
+    const nearOff = (t * (drift ? 18 : 3.2)) % (W + 80);
+    for (const b of nearRidge) {
+      const x = b.x - nearOff;
+      if (x > W + 30 || x + b.w < -30) continue;
+      const base = DECK - 12;
+      span(base - b.h, x, x + b.w - 1, "#0f1421");
+      for (let yy = base - b.h; yy < base; yy++) span(yy, x, x + b.w - 1, "#0f1421");
+      // roof edge highlight
+      span(base - b.h, x, x + b.w - 1, "#1b2334");
+      if (b.tank) {
+        const cx = x + (b.w >> 1), cy = base - b.h + 4;
+        for (let yy = -4; yy <= 4; yy++) {
+          const hw = Math.round(Math.sqrt(Math.max(0, 16 - yy * yy)));
+          span(cy + yy, cx - hw, cx + hw, "#0c111c");
+        }
+      }
+    }
+
+    // one shooting star every so often, so the sky is never completely still
+    const cycle = 9;
+    const phase = (t % cycle) / cycle;
+    if (phase < 0.12) {
+      const k = phase / 0.12;
+      const sx = 40 + k * 260;
+      const sy = 18 + k * 46;
+      for (let i = 0; i < 12; i++) {
+        const a = 1 - i / 12;
+        if (a < 0.25) break;
+        rect(sx - i * 3, sy - i * 1.1, 2, 1, i < 3 ? "#ffffff" : a > 0.6 ? "#a8c8ff" : "#41567e");
+      }
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // scene: yard
+  // ════════════════════════════════════════════════════════════════════════
+  function plating(y0, y1, x0 = 0, x1 = W) {
+    for (let y = y0; y < y1; y++) span(y, x0, x1, SCENE_COL.deck);
+    for (let y = y0; y < y1; y += 4) span(y, x0, x1, SCENE_COL.deckDk);
+    for (let x = x0; x < x1; x += 8) span(y0, x, x, SCENE_COL.deckLt);
+    for (let y = y0; y < y1; y += 4) {
+      for (let x = x0 + ((y / 4) % 2 ? 0 : 4); x < x1; x += 8) {
+        rect(x, y, 1, 1, SCENE_COL.plate);
+      }
+    }
+  }
+
+  function drawDeck() {
+    plating(DECK, H);
+    span(DECK - 1, 0, W, "#3f4553");
+    span(DECK, 0, W, "#4d5462");
+    span(DECK + 1, 0, W, "#333944");
+    // Hazard chevrons across the pad.
+    for (let x = 0; x < W; x++) {
+      span(DECK + 2, x, x, ((x + 0) >> 2) % 2 ? SCENE_COL.warn : SCENE_COL.warnDk);
+    }
+    // Corner brackets like an arcade HUD.
+    for (const [bx, sx] of [[2, 1], [W - 3, -1]]) {
+      for (let i = 0; i < 12; i++) rect(bx + sx * 0, 4 + i, 1, 1, "#39414f");
+    }
+  }
+
+  function tower(x, y, w, h, part) {
+    const col = palette(part);
+    const hurt = part.open > 0;
+    rect(x, y, w, h, SCENE_COL.steelDk);
+    rect(x + 1, y + 1, w - 2, h - 2, SCENE_COL.steel);
+    // shadow side
+    for (let i = 0; i < h - 2; i++) span(y + 1 + i, x + w - 4, x + w - 2, SCENE_COL.steelDk);
+    // cross bracing
+    for (let i = 0; i < h - 6; i += 9) {
+      for (let k = 0; k < 8; k++) {
+        rect(x + 2 + k, y + 4 + i + k, 1, 1, SCENE_COL.steelDk);
+        rect(x + w - 3 - k, y + 4 + i + k, 1, 1, SCENE_COL.steelDk);
+      }
+      span(y + 4 + i, x + 2, x + w - 3, SCENE_COL.steelDk);
+    }
+    // rivets
+    for (let i = 4; i < h - 4; i += 6) { rect(x + 1, y + i, 1, 1, SCENE_COL.rivet); rect(x + w - 2, y + i, 1, 1, SCENE_COL.rivet); }
+    // status lamp in the part's colour
+    rect(x + (w >> 1) - 2, y + 3, 4, 2, hurt ? SCENE_COL.fire3 : col.fill);
+    if (hurt) {
+      // missing panels and a wisp of smoke
+      for (const hle of part.holes.slice(0, 2)) {
+        rect(x + 4 + (hle.x % (w - 12)), y + 8 + (hle.y % (h - 20)), 6, 5, SCENE_COL.steelDk);
+      }
+    }
+    hit(part.id, x, y, w, h);
+  }
+
+  function drawYard(t) {
+    const P = state.parts;
+
+    // target beacon (a distant world the ship is aimed at)
+    {
+      const b = YARD["assetto-server"];
+      const p = P.get("assetto-server");
+      const col = palette(p);
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      for (let y = -13; y <= 13; y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, 169 - y * y)) * 0.82);
+        span(cy + y, cx - hw, cx + hw, SCENE_COL.steelDk);
+        span(cy + y, cx - hw + 1, cx + hw - 1, "#2f3648");
+      }
+      dither(cy - 4, cx - 8, cx + 2, "#3d4762", 0);
+      // orbit ring, pulsing
+      const ring = 17 + Math.sin(t * 1.4) * 1.4;
+      for (let a = 0; a < 64; a++) {
+        const ang = (a / 64) * Math.PI * 2;
+        const x = cx + Math.cos(ang) * ring * 1.35;
+        const y = cy + Math.sin(ang) * ring * 0.42;
+        if (a % 2) continue;
+        rect(x, y, 1, 1, col.lite);
+      }
+      hit("assetto-server", b.x, b.y, b.w, b.h);
+    }
+
+    // radar dish
+    {
+      const b = YARD["github-actions"];
+      const p = P.get("github-actions");
+      const col = palette(p);
+      const bx = b.x + 16, by = b.y + 34;
+      rect(bx + 10, by, 3, 30, SCENE_COL.steel);
+      rect(bx + 9, by + 30, 6, 2, SCENE_COL.steelDk);
+      for (let i = 0; i < 6; i++) rect(bx + 11 - i, by + 30 + i, 1, 1, SCENE_COL.steelDk);
+      for (let i = 0; i < 6; i++) rect(bx + 11 + i, by + 30 + i, 1, 1, SCENE_COL.steelDk);
+      const sway = Math.round(Math.sin(t * 0.7) * 2);
+      for (let y = -9; y <= 9; y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, 81 - y * y)));
+        span(by + y, bx + 11 + sway - hw, bx + 11 + sway + hw, SCENE_COL.steelLt);
+      }
+      for (let y = -6; y <= 6; y += 2) dither(by + y, bx + 11 + sway - 5, bx + 11 + sway + 5, SCENE_COL.steel, 0);
+      rect(bx + 10 + sway, by - 1, 2, 1, col.fill);
+      rect(bx + 10 + sway, by - 2, 2, 1, col.lite);
+      hit("github-actions", b.x, b.y, b.w, b.h);
+    }
+
+    // crate stack
+    {
+      const b = YARD.tests;
+      const p = P.get("tests");
+      const col = palette(p);
+      const r = seeded(hash32("crates"));
+      for (let i = 0; i < 7; i++) {
+        const w = 12 + Math.floor(r() * 8);
+        const h = 9 + Math.floor(r() * 4);
+        const x = b.x + Math.floor(r() * (b.w - w));
+        const y = b.y + b.h - h - Math.floor(r() * 12);
+        rect(x, y, w, h, SCENE_COL.steelDk);
+        rect(x + 1, y + 1, w - 2, h - 2, i % 2 ? "#4a4030" : "#3d4550");
+        span(y + 1, x + 1, x + w - 2, "#5a5140");
+        span(y + h - 2, x + 1, x + w - 2, "#2a2f38");
+        rect(x + 2, y + 3, 3, 2, col.fill);
+        rect(x + 3, y + 6, 1, 1, col.lite);
+      }
+      hit("tests", b.x, b.y, b.w, b.h);
+    }
+
+    // fuel rig
+    {
+      const b = YARD.runner;
+      const p = P.get("runner");
+      const col = palette(p);
+      const r = seeded(hash32("fuel"));
+      rect(b.x + 4, b.y + 12, 60, 30, SCENE_COL.steelDk);
+      rect(b.x + 5, b.y + 13, 58, 28, SCENE_COL.steel);
+      span(b.y + 13, b.x + 5, b.x + 62, SCENE_COL.steelLt);
+      // tank
+      for (let y = 0; y < 16; y++) span(b.y + 18 + y, b.x + 8, b.x + 44, y < 3 ? "#6b7486" : SCENE_COL.steelLt);
+      // stripes + gauge
+      rect(b.x + 10, b.y + 22, 32, 3, col.fill);
+      rect(b.x + 10, b.y + 22, 32, 1, col.lite);
+      const lvl = 0.4 + 0.25 * Math.sin(t * 1.1) + (p.open ? -0.25 : 0);
+      rect(b.x + 48, b.y + 18, 5, 14, "#1a1e26");
+      rect(b.x + 49, b.y + 19 + Math.round((1 - Math.max(0.05, lvl)) * 11), 3, Math.round(Math.max(0.05, lvl) * 11), p.open ? SCENE_COL.fire3 : SCENE_COL.glass);
+      // hose up to the pad
+      for (let i = 0; i < 18; i++) {
+        rect(b.x + 6 - i, b.y + 16 - Math.round(i * 0.55), 2, 2, "#2a2f38");
+      }
+      for (let i = 0; i < 5; i++) rect(b.x + 10 + Math.floor(r() * 40), b.y + 30 + Math.floor(r() * 8), 2, 1, "#8a6a30");
+      hit("runner", b.x, b.y, b.w, b.h);
+    }
+
+    // comms mast
+    {
+      const b = YARD.discord;
+      const p = P.get("discord");
+      const col = palette(p);
+      rect(b.x + 5, b.y, 2, b.h, SCENE_COL.steel);
+      for (let i = 0; i < b.h; i += 8) {
+        rect(b.x + 2, b.y + i, 8, 1, SCENE_COL.steelDk);
+      }
+      const blink = Math.sin(t * 3) > 0.2;
+      rect(b.x + 5, b.y - 2, 2, 2, blink ? col.ink : col.dk);
+      // signal rings
+      if (blink) {
+        for (let r = 4; r < 12; r += 3) {
+          for (let a = -1; a <= 1; a += 2) {
+            rect(b.x + 6 + a * r, b.y - 2 - r * 0.7, 1, 1, col.dk);
+          }
+        }
+      }
+      hit("discord", b.x, b.y - 4, b.w, b.h + 4);
+    }
+
+    // launch rail + pad sign
+    {
+      const b = YARD["github-releases"];
+      const p = P.get("github-releases");
+      const col = palette(p);
+      for (let x = b.x; x < b.x + b.w; x++) {
+        rect(x, b.y + 6, 1, 2, ((x >> 1) % 2) ? SCENE_COL.warn : SCENE_COL.warnDk);
+      }
+      span(b.y + 9, b.x, b.x + b.w, SCENE_COL.steelDk);
+      // little sign post
+      rect(b.x + 46, b.y - 10, 2, 16, SCENE_COL.steel);
+      rect(b.x + 34, b.y - 15, 26, 9, SCENE_COL.steelDk);
+      rect(b.x + 35, b.y - 14, 24, 7, col.fill);
+      for (let i = 0; i < 4; i++) rect(b.x + 37 + i * 5, b.y - 12, 3, 3, col.dk);
+      hit("github-releases", b.x, b.y - 16, b.w, 26);
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // scene: gantry, scaffolding, umbilical
+  // ════════════════════════════════════════════════════════════════════════
+  function drawGantries(t) {
+    const P = state.parts;
+    tower(YARD.deployment.x, YARD.deployment.y, YARD.deployment.w, YARD.deployment.h, P.get("deployment"));
+    tower(YARD["quality-tools"].x, YARD["quality-tools"].y, YARD["quality-tools"].w, YARD["quality-tools"].h, P.get("quality-tools"));
+
+    // service arms: walkways the technicians use, retracting before launch
+    if (state.phase === "build") {
+      for (const a of ARMS) {
+        const y = a.y;
+        span(y, a.x0, a.x1, SCENE_COL.steelLt);
+        span(y + 1, a.x0, a.x1, SCENE_COL.steelDk);
+        // railing
+        for (let x = a.x0; x < a.x1; x += 4) rect(x, y - 4, 1, 4, "#4a5262");
+        span(y - 5, a.x0, a.x1, "#5d6675");
+        // toe boards / grip
+        if ((a.x0 >> 2) % 3 === 0) rect(a.x1 - 3, y - 1, 3, 3, SCENE_COL.warnDk);
+      }
+    }
+
+    // umbilical arms from each tower into the hull: the agent link
+    const upL = P.get("agent");
+    const upR = P.get("agent.hostd");
+    for (const [p, y, x0, x1, side] of [
+      [upL, 99, YARD.deployment.x + YARD.deployment.w - 2, CX - 24, -1],
+      [upR, 131, CX + 24, YARD["quality-tools"].x + 2, 1],
+    ]) {
+      const col = palette(p);
+      const retract = state.phase === "build" ? 0 : Math.min(1, state.liftY / 30);
+      const reach = x1 + (x0 - x1) * retract;
+      for (let x = Math.min(x0, reach); x <= Math.max(x0, reach); x++) {
+        rect(x, y, 1, 3, SCENE_COL.steel);
+        rect(x, y + 3, 1, 1, SCENE_COL.steelDk);
+        if (p.open && x % 5 === 0) rect(x, y + 1, 1, 1, SCENE_COL.fire3);
+      }
+      // clamp at the hull end while attached
+      if (state.phase === "build") {
+        rect(reach + (side < 0 ? -2 : 0), y - 1, 3, 5, col.fill);
+        rect(reach + (side < 0 ? -2 : 0), y - 1, 3, 1, col.lite);
+      }
+      hit(p.id, Math.min(x0, reach) - 2, y - 3, Math.abs(x0 - reach) + 5, 9);
+    }
+  }
+
+  // Scaffolding drawn in front of the hull: reads as "still being built".
+  function drawScaffold() {
+    const fade = state.phase === "build" ? 1 : Math.max(0, 1 - state.liftY / 18);
+    if (fade <= 0) return;
+    const c1 = "#525b6b";
+    const c2 = "#3a4252";
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? CX - 24 : CX + 24;
+      for (let y = 44; y < 150; y += 26) {
+        for (let i = 0; i < 24; i++) {
+          if (fade < 1 && i % 2) continue;
+          rect(edge + side * 3, y + i, 1, 1, i % 3 ? c2 : c1);
+        }
+        rect(edge + side * 2, y, 1, 26, c2);
+      }
+      // diagonal braces
+      for (let y = 60; y < 150; y += 30) {
+        for (let i = 0; i < 26; i++) {
+          if (fade < 1 && i % 2) continue;
+          rect(edge + side * (3 + Math.floor(i * 0.28)), y + i, 1, 1, c2);
+        }
+      }
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // scene: the ship
+  // ════════════════════════════════════════════════════════════════════════
+  function drawBand(band, part, t) {
+    const col = palette(part);
+    const y0 = band.y0, y1 = band.y1;
+    const hurt = part.open > 0;
+
+    // hull: vertical light-to-dark ramp with a dithered seam
+    for (let y = y0; y < y1; y++) {
+      const hw = bodyHW(y);
+      const a = CX - hw, b = CX + hw;
+      span(y, a, b, col.fill);
+      span(y, a, a + 1, col.lite);
+      span(y, b - 1, b, col.dk);
+      // rim light on the upper-left, a classic sprite trick
+      if (y < y0 + 2) span(y, a + 1, b - 1, col.lite);
+    }
+    // panel seams
+    span(y1 - 1, CX - bodyHW(y1 - 1), CX + bodyHW(y1 - 1), col.dk);
+    span(y0, CX - bodyHW(y0), CX + bodyHW(y0), col.dk);
+    // dithered sheen down the right shoulder
+    for (let y = y0 + 1; y < y1 - 1; y++) {
+      const b = CX + bodyHW(y);
+      dither(y, b - 7, b - 2, col.lite, 0);
+    }
+    // rivets
+    for (let y = y0 + 3; y < y1 - 2; y += 4) {
+      const hw = bodyHW(y) - 3;
+      rect(CX - hw, y, 1, 1, col.dk);
+      rect(CX + hw, y, 1, 1, col.dk);
+    }
+
+    if (band.shape === "nose") {
+      // nose tip cap + hazard band
+      for (let y = y0; y < y0 + 5; y++) {
+        const hw = bodyHW(y);
+        span(y, CX - hw, CX + hw, y < y0 + 2 ? col.ink : col.lite);
+      }
+      for (let x = -14; x <= 14; x++) {
+        const y = y0 + 8 + Math.abs(x) * 0.32;
+        if (Math.abs(x) < bodyHW(y)) rect(CX + x, y, 1, 1, ((x >> 1) % 2) ? col.stripe : col.dk);
+      }
+    }
+
+    if (band.shape === "glass") {
+      // canopy: dark glass with a bright reflection and a frame
+      const gy = y0 + 3;
+      for (let y = gy; y < y1 - 2; y++) {
+        const hw = Math.round(bodyHW(y) * 0.62);
+        span(y, CX - hw, CX + hw, SCENE_COL.glassDk);
+        span(y, CX - hw + 1, CX + hw - 1, hurt ? "#3a2a2a" : SCENE_COL.glass);
+      }
+      for (let i = 0; i < 6; i++) rect(CX - 8 + i, gy + 1 + i, 1, 2, "#c9fbff");
+      for (let i = 0; i < 4; i++) rect(CX - 4 + i, gy + 1 + i, 1, 1, "#ffffff");
+      // frame
+      const hwT = Math.round(bodyHW(gy) * 0.62);
+      span(gy - 1, CX - hwT - 2, CX + hwT + 2, col.dk);
+      span(y1 - 2, CX - hwT - 2, CX + hwT + 2, col.dk);
+    }
+
+    if (band.shape === "emblem") {
+      // a roundel: the project mark on the main hull
+      const cy = (y0 + y1) >> 1;
+      for (let y = -8; y <= 8; y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, 64 - y * y)));
+        span(cy + y, CX - hw, CX + hw, col.dk);
+        if (Math.abs(y) < 7) span(cy + y, CX - hw + 1, CX + hw - 1, hurt ? "#2a1a14" : col.ink);
+      }
+      for (let y = -5; y <= 5; y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, 25 - y * y)));
+        span(cy + y, CX - hw, CX + hw, col.dk);
+      }
+      // a chevron inside
+      for (let i = 0; i < 4; i++) {
+        rect(CX - 2 - i, cy - 1 + i, 1, 1, col.ink);
+        rect(CX + 2 + i, cy - 1 + i, 1, 1, col.ink);
+      }
+    }
+
+    if (band.shape === "base") {
+      // engine skirt: fins + throat glow
+      for (let x = -10; x <= 10; x++) {
+        const y = y1 - 2 - Math.abs(x) * 0.12;
+        rect(CX + x, y, 1, 2, col.dk);
+      }
+      const glow = 0.5 + 0.5 * Math.sin(t * 3);
+      rect(CX - 6, y1 - 4, 12, 2, glow > 0.6 ? SCENE_COL.fire2 : col.dk);
+    }
+
+    // damage: holes punched out of the hull, exposed ribs, scorch
+    for (const hle of part.holes) {
+      for (let yy = hle.y; yy < hle.y + hle.h; yy++) {
+        if (yy < y0 || yy >= y1) continue;
+        const hw = bodyHW(yy);
+        const a = Math.max(CX - hw, hle.x);
+        const b = Math.min(CX + hw, hle.x + hle.w);
+        if (b < a) continue;
+        span(yy, a, b, "#0b0d12");
+        // exposed structure ribs
+        if (((yy - hle.y) % 2) === 0) span(yy, a, b, col.dk);
+      }
+      // hot rim around the breach
+      for (let yy = hle.y - 1; yy <= hle.y + hle.h; yy++) {
+        if (yy < y0 || yy >= y1) continue;
+        const hw = bodyHW(yy);
+        const x0 = Math.max(CX - hw, hle.x - 1), x1 = Math.min(CX + hw, hle.x + hle.w);
+        if (x1 >= x0) { rect(x0, yy, 1, 1, col.lite); rect(x1, yy, 1, 1, col.lite); }
+      }
+    }
+
+    hit(band.id, CX - bodyHW((y0 + y1) / 2) - 2, y0, bodyHW((y0 + y1) / 2) * 2 + 4, y1 - y0);
+  }
+
+  function drawFins(t) {
+    const P = state.parts;
+    // side fins: two triangles mirrored, plus pods under the tips
+    for (const [id, side] of [["host-app", -1], ["host-app.web", 1]]) {
+      const part = P.get(id);
+      const col = palette(part);
+      const rootX = CX + side * 22;
+      const tipX = CX + side * 46;
+      const top = 104, bot = 138;
+      // triangle: full width at the bottom, narrow at the top
+      for (let y = top; y < bot; y++) {
+        const k = (y - top) / (bot - top);
+        const x = Math.round(rootX + (tipX - rootX) * k * k);
+        const x0 = Math.min(rootX, x), x1 = Math.max(rootX, x);
+        span(y, x0, x1, col.fill);
+        span(y, x0, x0 + 1, col.lite);
+        span(y, x1 - 1, x1, col.dk);
+      }
+      span(bot - 1, Math.min(rootX, tipX), Math.max(rootX, tipX), col.dk);
+      span(top, rootX, rootX + side * 2, col.lite);
+      // warning tip
+      rect(CX + side * 42, bot - 6, side * 3, 2, col.stripe);
+      // damage on the fin edge
+      for (const hle of part.holes) {
+        const w = Math.min(hle.w, 7), h = Math.min(hle.h, 5);
+        rect(hle.x, hle.y, w, h, "#0b0d12");
+      }
+      hit(id, Math.min(rootX, tipX), top, Math.abs(tipX - rootX), bot - top);
+    }
+
+    // cargo pods under the fin tips
+    {
+      const part = P.get("host-app.content");
+      const col = palette(part);
+      for (const side of [-1, 1]) {
+        const x = CX + side * 38 - (side < 0 ? 14 : 0);
+        const y = 120;
+        rect(x, y, 14, 14, col.fill);
+        span(y, x, x + 13, col.lite);
+        span(y + 13, x, x + 13, col.dk);
+        rect(x, y, 1, 14, col.lite);
+        rect(x + 13, y, 1, 14, col.dk);
+        rect(x + 3, y + 4, 8, 6, col.dk);
+        rect(x + 4, y + 5, 6, 4, "#1c1f26");
+        // strapping
+        for (let i = 0; i < 4; i++) rect(x + 2 + i, y + 2, 1, 1, col.stripe);
+        for (const hle of part.holes.slice(0, 1)) rect(x + 3, y + 3, 8, 5, "#0b0d12");
+      }
+      hit("host-app.content", CX - 52, 118, 104, 18);
+    }
+
+    // outrigger booms (reachability, config) with a blinking tip light
+    for (const [id, side] of [["host-app.reachability", -1], ["host-app.config", 1]]) {
+      const part = P.get(id);
+      const col = palette(part);
+      const x0 = CX + side * 30, x1 = CX + side * 52;
+      const y = 97;
+      for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) {
+        rect(x, y, 1, 2, col.fill);
+        rect(x, y + 2, 1, 1, col.dk);
+      }
+      rect(Math.min(x0, x1) - 1, y - 1, 3, 4, col.dk);
+      const blink = Math.sin(t * 4 + (side < 0 ? 0 : 1.6)) > 0.3;
+      rect(x1 + (side < 0 ? -2 : 0), y - 1, 2, 2, blink ? col.ink : col.dk);
+      for (const hle of part.holes.slice(0, 1)) rect(x0 + side * 4, y, 4, 3, "#0b0d12");
+      hit(id, Math.min(x0, x1) - 2, y - 2, Math.abs(x1 - x0) + 4, 6);
+    }
+
+    // dorsal antenna mast (identity)
+    {
+      const part = P.get("host-app.identity");
+      const col = palette(part);
+      const x = CX - 18, y = 24;
+      rect(x, y + 4, 2, 20, col.fill);
+      rect(x + 2, y + 4, 1, 20, col.dk);
+      // dish
+      for (let i = 0; i < 6; i++) rect(x - i, y + i, 2, 1, col.lite);
+      for (let i = 0; i < 6; i++) rect(x + 1 + i, y + i, 1, 1, col.dk);
+      const blink = Math.sin(t * 2.4) > 0.4;
+      rect(x, y + 2, 2, 2, blink ? col.ink : col.dk);
+      for (const hle of part.holes.slice(0, 1)) rect(x, y + 12, 2, 4, "#0b0d12");
+      hit("host-app.identity", x - 6, y - 2, 12, 30);
+    }
+  }
+
+  function drawBoosters(t) {
+    const P = state.parts;
+    const lift = state.liftY;
+    for (const [id, side] of [["host-app.lifecycle", -1], ["host-app.process", 1]]) {
+      const part = P.get(id);
+      const col = palette(part);
+      const x0 = CX + side * 19 - (side < 0 ? 15 : 0);
+      const y0 = 149, y1 = 163;
+      // bell nozzle
+      for (let y = y0; y < y1; y++) {
+        const k = (y - y0) / (y1 - y0);
+        const hw = 5 + k * 3;
+        const cx = x0 + 7;
+        span(y, cx - hw, cx + hw, col.fill);
+        span(y, cx - hw, cx - hw + 1, col.lite);
+        span(y, cx + hw - 1, cx + hw, col.dk);
+      }
+      span(y0, x0 + 1, x0 + 13, col.dk);
+      // throat glow while building, then real flame at launch
+      const ignited = state.phase === "launch" || state.phase === "away";
+      const pwr = ignited ? Math.min(1, 0.35 + state.t * 0.5) : 0.18 + 0.12 * Math.sin(t * 4 + side);
+      if (pwr > 0.2) {
+        const len = Math.round(4 + pwr * 26);
+        const cx = x0 + 7;
+        for (let i = 0; i < len; i++) {
+          const spread = Math.max(1, 5 + i * 0.42 - (ignited ? 0 : 2));
+          const flick = Math.sin(t * 22 + i * 0.9 + side) * 0.6;
+          const c = i < len * 0.25 ? SCENE_COL.fire1 : i < len * 0.55 ? SCENE_COL.fire2 : i < len * 0.8 ? SCENE_COL.fire3 : SCENE_COL.fire4;
+          span(y1 - lift + i, cx - spread + flick, cx + spread + flick, c);
+        }
+      }
+      for (const hle of part.holes.slice(0, 1)) rect(x0 + 4, y0 + 5, 6, 5, "#0b0d12");
+      hit(id, x0 - 1, y0, 18, 16);
+    }
+  }
+
+  function drawLandingGear(t) {
+    const part = state.parts.get("host-app.startup");
+    const col = palette(part);
+    const down = state.phase === "build";
+    for (const side of [-1, 1]) {
+      const x = CX + side * 16;
+      if (down) {
+        rect(x, 148, 2, 14, col.dk);
+        rect(x + side * 2, 160, 6, 2, col.fill);
+        rect(x - (side < 0 ? 4 : 0) + (side < 0 ? 0 : 0), 160, 6, 2, col.fill);
+      } else {
+        // retracted into the hull
+        rect(x - side * 2, 146, 2, 5, col.dk);
+      }
+    }
+    hit("host-app.startup", CX - 26, 146, 52, 18);
+  }
+
+  function drawShip(t) {
+    const P = state.parts;
+    // landing gear and nozzles sit behind the hull
+    drawLandingGear(t);
+    drawBoosters(t);
+    for (const band of BANDS) {
+      const part = P.get(band.id);
+      if (part) drawBand(band, part, t);
+    }
+    drawFins(t);
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // party tricks: field, particles, technicians
+  // ════════════════════════════════════════════════════════════════════════
+  function drawField(t, front) {
+    const part = state.parts.get("tailscale");
+    if (!part) return;
+    const col = palette(part);
+    const cx = CX, cy = 108;
+    const rx = 74, ry = 62;
+    for (let a = 0; a < 220; a++) {
+      const ang = (a / 220) * Math.PI * 2;
+      const x = cx + Math.cos(ang) * rx;
+      const y = cy + Math.sin(ang) * ry;
+      const isFront = Math.sin(ang) > 0;
+      if (isFront !== front) continue;
+      const pulse = Math.sin(t * 1.8 + ang * 3) > 0.2;
+      if (a % 2 === 0) rect(x, y, 1, 1, pulse ? col.lite : col.dk);
+    }
+    // Only the ring itself is clickable. A hit box over the whole ellipse would swallow every
+    // click meant for the hull inside it, so register a thin band along the top arc instead.
+    hit("tailscale", cx - 26, cy - ry - 2, 52, 6);
+    hit("tailscale", cx - 26, cy + ry - 4, 52, 6);
+  }
+
+  // A 3x5 pixel font, only the letters the technicians shout. Each glyph is five rows of three.
+  const FONT = {
+    A: ["111", "101", "111", "101", "101"],
+    B: ["110", "101", "110", "101", "110"],
+    C: ["111", "100", "100", "100", "111"],
+    D: ["110", "101", "101", "101", "110"],
+    E: ["111", "100", "110", "100", "111"],
+    F: ["111", "100", "110", "100", "100"],
+    G: ["111", "100", "101", "101", "111"],
+    H: ["101", "101", "111", "101", "101"],
+    I: ["111", "010", "010", "010", "111"],
+    J: ["001", "001", "001", "101", "111"],
+    K: ["101", "101", "110", "101", "101"],
+    L: ["100", "100", "100", "100", "111"],
+    M: ["111", "111", "101", "101", "101"],
+    N: ["101", "111", "111", "111", "101"],
+    O: ["111", "101", "101", "101", "111"],
+    P: ["111", "101", "111", "100", "100"],
+    Q: ["111", "101", "101", "111", "011"],
+    R: ["110", "101", "110", "101", "101"],
+    S: ["111", "100", "111", "001", "111"],
+    T: ["111", "010", "010", "010", "010"],
+    U: ["101", "101", "101", "101", "111"],
+    V: ["101", "101", "101", "101", "010"],
+    W: ["101", "101", "111", "111", "101"],
+    X: ["101", "101", "010", "101", "101"],
+    Y: ["101", "101", "010", "010", "010"],
+    Z: ["111", "001", "010", "100", "111"],
+    "!": ["010", "010", "010", "000", "010"],
+    "?": ["111", "001", "011", "000", "010"],
+    " ": ["000", "000", "000", "000", "000"],
+  };
+
+  function pixelText(x, y, str, c) {
+    let cx = x;
+    for (const ch of String(str).toUpperCase()) {
+      const g = FONT[ch];
+      if (g) {
+        for (let yy = 0; yy < 5; yy++) {
+          for (let xx = 0; xx < 3; xx++) {
+            if (g[yy][xx] === "1") rect(cx + xx, y + yy, 1, 1, c);
+          }
+        }
+      }
+      cx += 4;
+    }
+    return cx - x;
+  }
+
+  const BARKS = ["HOT", "OK", "WELD", "MORE", "TIGHT", "NEED", "FIX"];
+
+  function drawTechs(t) {
+    for (const tech of state.techs) {
+      const part = state.parts.get(tech.part);
+      if (!part) continue;
+      // walk the arm, pausing now and then to weld
+      const pause = Math.sin(t * 0.9 + tech.phase * 2) > 0.72;
+      if (!pause) {
+        tech.x += tech.dir * 0.16;
+        if (tech.x < tech.x0) { tech.x = tech.x0; tech.dir = 1; }
+        if (tech.x > tech.x1) { tech.x = tech.x1; tech.dir = -1; }
+      }
+      const walking = !pause;
+      const frame = Math.floor(t * 7 + tech.phase) % 2;
+      const x = Math.round(tech.x);
+      const y = Math.round(tech.y);
+      const d = tech.dir;
+      const paint = palette(part);
+      const suit = "#d7dbe2";
+      const suitDk = "#9aa1ad";
+      const boot = "#464f5e";
+      const visor = "#1a1e26";
+
+      // shadow on the walkway
+      rect(x + 1, y - 1, 4, 1, "#0d0f14");
+
+      // legs: two frames, so they read as a walk rather than a bob
+      if (walking) {
+        if (frame) { rect(x, y - 4, 1, 3, suit); rect(x + 3, y - 4, 1, 2, suitDk); rect(x, y - 1, 1, 1, boot); rect(x + 3, y - 2, 1, 1, boot); }
+        else { rect(x + 1, y - 4, 1, 3, suitDk); rect(x + 2, y - 4, 1, 2, suit); rect(x + 1, y - 1, 1, 1, boot); rect(x + 2, y - 2, 1, 1, boot); }
+      } else {
+        rect(x, y - 4, 1, 3, suit); rect(x + 3, y - 4, 1, 3, suitDk);
+        rect(x, y - 1, 1, 1, boot); rect(x + 3, y - 1, 1, 1, boot);
+      }
+
+      // torso and backpack
+      rect(x, y - 9, 4, 5, suit);
+      rect(x + 3, y - 9, 1, 5, suitDk);
+      rect(x + (d > 0 ? 0 : 3), y - 8, 1, 3, paint.fill);   // team stripe on the back
+      rect(x + (d > 0 ? 1 : 2), y - 5, 1, 1, paint.lite);
+
+      // helmet: a domed visor, turned the way they face
+      rect(x, y - 12, 4, 3, "#eef2f8");
+      rect(x, y - 13, 3, 1, "#eef2f8");
+      rect(x + (d > 0 ? 1 : 0), y - 12, 3, 2, visor);
+      rect(x + (d > 0 ? 3 : 0), y - 12, 1, 1, "#3d4656");
+      // lens glint
+      rect(x + (d > 0 ? 2 : 1), y - 12, 1, 1, "#6fb8c8");
+
+      // the torch arm, held toward the hull
+      const reach = pause ? 1 : 0;
+      const ax = d > 0 ? x + 4 : x - 2;
+      rect(ax, y - 8, 1, 2, suitDk);
+      rect(ax + (d > 0 ? 1 : -1) * reach, y - 8, 1, 1, "#5a6270");
+
+      if (pause) {
+        // welding: a flickering arc, sparks, and light cast on the hull
+        const flick = Math.sin(t * 24 + tech.phase * 5) > -0.2;
+        const tipX = ax + (d > 0 ? 2 : -2) * (1 + reach);
+        const tipY = y - 9;
+        if (flick) {
+          rect(tipX, tipY, 1, 1, "#fffbe0");
+          rect(tipX + d, tipY, 1, 1, SCENE_COL.fire2);
+          rect(tipX + d, tipY - 1, 1, 1, "#fff6c0");
+          if (Math.random() < 0.5) spawnSparks(tipX + d * 2, tipY, 2);
+          if (Math.random() < 0.10) spawnSparks(tipX + d * 4, tipY + 1, 1, true);
+          rect(tipX - 2, tipY - 2, 5, 5, "rgba(255,240,180,0.20)");
+          rect(tipX - 1, tipY - 3, 3, 1, "rgba(255,240,180,0.14)");
+        }
+        // bark bubble, only while actually welding
+        const say = Math.floor(t * 0.45 + tech.phase) % 6 === 0;
+        if (say) {
+          const word = BARKS[Math.floor(hash32(tech.part) % BARKS.length)];
+          const wpx = word.length * 4 + 3;
+          const bx = x + 2 - Math.floor(wpx / 2);
+          const by = y - 24;
+          rect(bx - 1, by - 1, wpx + 2, 9, "#0b0e15");
+          rect(bx, by, wpx, 7, "#f2ecd8");
+          rect(x + 2, by + 7, 1, 1, "#f2ecd8");
+          rect(x + 1, by + 8, 1, 1, "#f2ecd8");
+          pixelText(bx + 2, by + 1, word, "#20242c");
+        }
+      }
+    }
+  }
+
+  function stepParticles(dt) {
+    const g = 0.06;
+    for (let i = state.debris.length - 1; i >= 0; i--) {
+      const d = state.debris[i];
+      d.vy += g;
+      d.x += d.vx;
+      d.y += d.vy;
+      if (d.y >= DECK + 2) {
+        if (state.rubble.length < 90) state.rubble.push({ x: Math.round(d.x), y: DECK + 2 + Math.floor(Math.random() * 8), s: d.s, col: d.col });
+        state.debris.splice(i, 1);
+        continue;
+      }
+      if (d.x < -10 || d.x > W + 10) state.debris.splice(i, 1);
+    }
+    // fireball: expands fast, then breaks into a ring
+    for (let i = state.blasts.length - 1; i >= 0; i--) {
+      const b = state.blasts[i];
+      b.t += dt;
+      const k = b.t / 0.55;
+      b.r = 1 + b.max * Math.sqrt(Math.min(1, k));
+      b.ring = Math.max(0, k - 0.55) * 34;
+      if (k >= 1) state.blasts.splice(i, 1);
+    }
+    for (let i = state.shards.length - 1; i >= 0; i--) {
+      const s = state.shards[i];
+      s.vy += 0.045;
+      s.x += s.vx;
+      s.y += s.vy;
+      s.vx *= 0.985;
+      s.life -= 0.028;
+      if (s.life <= 0) state.shards.splice(i, 1);
+    }
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      s.vy += 0.05;
+      s.x += s.vx;
+      s.y += s.vy;
+      s.life -= 0.045;
+      if (s.life <= 0) state.sparks.splice(i, 1);
+    }
+    for (let i = state.puffs.length - 1; i >= 0; i--) {
+      const p = state.puffs[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.r += 0.08;
+      p.life -= 0.012;
+      if (p.life <= 0) state.puffs.splice(i, 1);
+    }
+    // smoke keeps rising from each damaged part
+    if (!reduceMotion) {
+      for (const part of state.parts.values()) {
+        if (part.open <= 0 || RANK[part.crit] < 3) continue;
+        if (Math.random() > 0.04) continue;
+        const box = partBox(part.id);
+        if (!box) continue;
+        state.puffs.push({
+          x: box.x + Math.random() * box.w,
+          y: box.y + Math.random() * box.h,
+          vx: 0.05 + Math.random() * 0.1,
+          vy: -0.2 - Math.random() * 0.25,
+          r: 1.5 + Math.random() * 2.5,
+          life: 1,
+          hot: false,
+        });
+      }
+    }
+  }
+
+  function drawParticles(t) {
+    // rubble resting on the deck
+    for (const r of state.rubble) rect(r.x, r.y, r.s, Math.max(1, Math.floor(r.s * 0.7)), r.col);
+    // smoke first, so everything else sits on top
+    for (const p of state.puffs) {
+      const c = p.life > 0.6 ? SCENE_COL.smoke1 : p.life > 0.3 ? SCENE_COL.smoke2 : SCENE_COL.smoke3;
+      const r = Math.round(p.r);
+      for (let y = -r; y <= r; y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, r * r - y * y)));
+        if (hw > 0) dither(p.y + y, p.x - hw, p.x + hw, c, 1);
+      }
+    }
+    // fireballs, before debris so shards read as coming out of them
+    for (const b of state.blasts) {
+      const r = b.r;
+      const core = Math.max(1, r * 0.42);
+      for (let y = -Math.round(r); y <= Math.round(r); y++) {
+        const hw = Math.round(Math.sqrt(Math.max(0, r * r - y * y)));
+        if (hw <= 0) continue;
+        span(b.y + y, b.x - hw, b.x + hw, SCENE_COL.fire3);
+        const hw2 = Math.round(Math.sqrt(Math.max(0, (r - 2) * (r - 2) - y * y)));
+        if (hw2 > 0) span(b.y + y, b.x - hw2, b.x + hw2, SCENE_COL.fire2);
+        const hw3 = Math.round(Math.sqrt(Math.max(0, core * core - y * y)));
+        if (hw3 > 0) span(b.y + y, b.x - hw3, b.x + hw3, SCENE_COL.fire1);
+      }
+      // shockwave ring, drawn as a chunky dashed ellipse that fades as it grows
+      const ring = b.ring || 0;
+      if (ring > 1) {
+        const steps = 40;
+        for (let a = 0; a < steps; a++) {
+          if (a % 2) continue;
+          const ang = (a / steps) * Math.PI * 2;
+          const x = b.x + Math.cos(ang) * ring;
+          const y = b.y + Math.sin(ang) * ring * 0.75;
+          rect(x, y, 2, 1, ring > 24 ? "#8f4a2a" : SCENE_COL.fire2);
+        }
+      }
+    }
+    for (const d of state.debris) {
+      rect(d.x, d.y, d.s, Math.max(1, d.s - 1), d.col);
+      if (d.spin) rect(d.x + 1, d.y - 1, 1, 1, d.col);
+    }
+    for (const s of state.shards) {
+      const x = Math.round(s.x), y = Math.round(s.y);
+      const dx = Math.sign(s.vx) || 1, dy = Math.sign(s.vy) || 1;
+      for (let i = 0; i < s.len; i++) rect(x - dx * i, y - dy * i, 1, 1, i === 0 ? SCENE_COL.fire1 : s.c);
+    }
+    for (const s of state.sparks) {
+      rect(s.x, s.y, 1, 1, s.c);
+      if (s.life < 0.5) rect(s.x + 1, s.y + 1, 1, 1, SCENE_COL.fire3);
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // launch sequence
+  // ════════════════════════════════════════════════════════════════════════
+  const launch = { active: false, t0: 0, done: false };
+
+  function startLaunch(preview) {
+    if (launch.active) return;
+    if (!preview) {
+      const blockers = [...state.parts.values()]
+        .filter((p) => p.open > 0 && RANK[p.crit] === 4)
+        .sort((a, b) => b.open - a.open);
+      if (blockers.length) {
+        showBanner(
+          "Launch held",
+          `${blockers.length} critical part${blockers.length > 1 ? "s" : ""} still ` +
+          `${blockers.length > 1 ? "have" : "has"} open work: ` +
+          blockers.slice(0, 4).map((p) => `${p.label} (${p.open})`).join(", ") +
+          `${blockers.length > 4 ? "…" : ""}. Clear them, or run a preview launch to see the sequence.`,
+          true,
+          [{ label: "Preview launch anyway", act: () => startLaunch(true) }, { label: "Keep working", act: hideBanner }],
+        );
+        tick("Pre-flight check refused the launch", "bad");
+        return;
+      }
+    }
+    hideBanner();
+    launch.active = true;
+    launch.t0 = state.t;
+    launch.done = false;
+    state.phase = "countdown";
+    tick(preview ? "Preview launch: ignition in 3…" : "All clear. Ignition in 3…", "ok");
+  }
+
+  function stepLaunch(t) {
+    if (!launch.active) return;
+    const el = t - launch.t0;
+    if (el < 1.4) {
+      state.phase = "countdown";
+      state.liftY = 0;
+    } else if (el < 7) {
+      state.phase = "launch";
+      const k = Math.min(1, (el - 1.4) / 3.4);
+      state.liftY = Math.pow(k, 1.6) * 40;
+      state.shake = Math.max(state.shake, 1.2 + k * 2.4);
+      if (!reduceMotion && Math.random() < 0.6) {
+        const box = partBox("host-app.lifecycle");
+        if (box) state.puffs.push({ x: box.x - 4 + Math.random() * 30, y: 168, vx: (Math.random() - 0.5) * 0.5, vy: 0.15, r: 3 + Math.random() * 4, life: 1 });
+      }
+      // the ship climbs out of the dock
+      state.shipLift = Math.pow(k, 1.8) * 240;
+      if (k > 0.15 && el < 6.2) {
+        state.shake = 3;
+      }
+    } else if (el < 10) {
+      state.phase = "away";
+      state.shipLift = 240 + (el - 7) * 90;
+      state.liftY = 60;
+      state.shake = 0.6;
+    } else {
+      launch.active = false;
+      launch.done = true;
+      state.phase = "away";
+      showBanner(
+        "Liftoff",
+        "Every part is intact and the ship is away. Whenever new work lands, a piece falls off again and this dock goes back to building.",
+        false,
+        [{ label: "Back to the dock", act: resetLaunch }],
+      );
+      tick("Launch complete. Press Back to the dock to keep building.", "ok");
+    }
+  }
+
+  function resetLaunch() {
+    hideBanner();
+    launch.active = false;
+    launch.done = false;
+    state.shipLift = 0;
+    state.liftY = 0;
+    state.phase = "build";
+    state.shake = 0;
+    state.streaks = [];
+    tick("Ship rolled back into the dock for outfitting");
+  }
+
+  // Draw a ship that has climbed above its slot: everything moves up together.
+  function withLift(fn) {
+    const lift = state.shipLift || 0;
+    if (!lift) { fn(); return; }
+    ctx.save();
+    ctx.translate(0, -Math.round(lift));
+    fn();
+    ctx.restore();
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // render
+  // ════════════════════════════════════════════════════════════════════════
+  function render(t) {
+    hits.length = 0;
+
+    ctx.save();
+    const sh = state.shake;
+    if (sh > 0.05) {
+      ctx.translate(Math.round((Math.random() - 0.5) * sh * 2), Math.round((Math.random() - 0.5) * sh * 2));
+    }
+
+    drawSky(t);
+    drawDeck();
+    drawField(t, false);   // back half of the field
+    drawYard(t);
+    drawGantries(t);       // towers, walkways and umbilicals stand on the deck
+    withLift(() => {
+      drawShip(t);         // the hull, its fins and its nozzles
+      drawScaffold();
+    });
+    drawField(t, true);
+    drawTechs(t);
+    drawParticles(t);
+    drawHover(t);
+
+    ctx.restore();
+
+    // countdown numerals as chunky pixel blocks along the pad
+    if (launch.active && state.phase === "countdown") {
+      const n = Math.max(1, 3 - Math.floor(t - launch.t0));
+      drawCountdown(n, t);
+    }
+    if (state.flash > 0) {
+      ctx.fillStyle = `rgba(255,240,200,${state.flash * 0.22})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawHover(t) {
+    const id = state.hovered || state.selected;
+    if (!id) return;
+    const part = state.parts.get(id);
+    if (!part) return;
+    const box = partBox(id);
+    if (!box) return;
+    const col = palette(part);
+    const bl = Math.round(t * 6) % 2 === 0;
+    const c = bl ? "#ffffff" : col.ink;
+    // marching brackets
+    const L = Math.min(5, Math.floor(box.w / 2));
+    for (let i = 0; i < L; i++) {
+      rect(box.x - 1 + i, box.y - 1, 1, 1, c);
+      rect(box.x - 1, box.y - 1 + i, 1, 1, c);
+      rect(box.x + box.w - i, box.y - 1, 1, 1, c);
+      rect(box.x + box.w, box.y - 1 + i, 1, 1, c);
+      rect(box.x - 1 + i, box.y + box.h, 1, 1, c);
+      rect(box.x - 1, box.y + box.h - i, 1, 1, c);
+      rect(box.x + box.w - i, box.y + box.h, 1, 1, c);
+      rect(box.x + box.w, box.y + box.h - i, 1, 1, c);
+    }
+  }
+
+  function drawCountdown(n, t) {
+    // three fat blocks, counting down, drawn as pixel glyphs
+    const glyphs = {
+      3: ["111", "001", "111", "001", "111"],
+      2: ["111", "001", "111", "100", "111"],
+      1: ["010", "110", "010", "010", "111"],
+    };
+    const g = glyphs[n] || glyphs[1];
+    const px = 4;
+    const w = 3 * px, h = 5 * px;
+    const x = W / 2 - w / 2;
+    const y = 78;
+    for (let yy = 0; yy < g.length; yy++) {
+      for (let xx = 0; xx < 3; xx++) {
+        if (g[yy][xx] !== "1") continue;
+        rect(x + xx * px - 1, y + yy * px - 1, px + 2, px + 2, "#000000");
+        rect(x + xx * px, y + yy * px, px, px, Math.sin(t * 12) > 0 ? "#ffd873" : "#e8b53a");
+      }
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // HUD
+  // ════════════════════════════════════════════════════════════════════════
+  const el = (id) => document.getElementById(id);
+
+  function tick(msg, kind) {
+    const t = el("ticker");
+    const tag = kind ? `<span class="tag ${kind}">${kind === "bad" ? "hold" : "yard"}</span>` : "";
+    t.innerHTML = tag + "<b>" + msg.replace(/[<>&]/g, "") + "</b>";
+    state.tickerFlash = 1;
+  }
+
+  function showBanner(title, body, bad, actions) {
+    const b = el("banner");
+    b.innerHTML = "";
+    const h = document.createElement("h2");
+    h.textContent = title;
+    if (bad) h.className = "bad";
+    const p = document.createElement("p");
+    p.textContent = body;
+    const row = document.createElement("div");
+    row.style.display = "grid";
+    row.style.gap = "8px";
+    row.style.justifyItems = "center";
+    row.style.marginTop = "6px";
+    for (const a of actions || []) {
+      const btn = document.createElement("button");
+      btn.textContent = a.label;
+      if (a.primary) btn.className = "primary";
+      btn.addEventListener("click", a.act);
+      row.appendChild(btn);
+    }
+    b.append(h, p, row);
+    b.classList.add("show");
+  }
+  function hideBanner() { el("banner").classList.remove("show"); }
+
+  function renderHeader() {
+    const open = DATA.counts?.open ?? 0;
+    const closed = DATA.counts?.closed ?? 0;
+    el("c-open").textContent = open;
+    el("c-closed").textContent = closed;
+    el("c-crit").textContent = DATA.criticalOpen ?? 0;
+    el("subline").textContent = (DATA.project?.name || "project") + " · branch " + (DATA.branch || "—") + " · " + new Date(DATA.generatedAt || Date.now()).toISOString().slice(0, 10);
+
+    const ready = computeIntegrity();
+    el("ready-pct").textContent = Math.round(ready * 100) + "%";
+    const segs = el("segs");
+    segs.innerHTML = "";
+    const n = 20;
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement("i");
+      const at = (i + 0.5) / n;
+      if (at <= ready) {
+        s.className = "on" + (ready < 0.5 ? " bad" : ready < 0.85 ? " warn" : "");
+      }
+      segs.appendChild(s);
+    }
+
+    const critHit = [...state.parts.values()].filter((p) => p.open > 0 && RANK[p.crit] === 4).length;
+    el("rail-count").textContent = state.parts.size + " parts";
+    el("c-crit").textContent = critHit;
+    el("source").textContent = "snapshot " + new Date(DATA.generatedAt || Date.now()).toISOString().slice(0, 10);
+  }
+
+  function computeIntegrity() {
+    let load = 0, intact = 0;
+    for (const p of state.parts.values()) {
+      const w = Math.max(0.05, p.score);
+      load += w;
+      intact += p.open === 0 ? w : p.open === 1 ? w * 0.45 : 0;
+    }
+    return load ? intact / load : 1;
+  }
+
+  function renderRail() {
+    const list = el("part-list");
+    list.innerHTML = "";
+    const groups = [
+      ["critical", "Critical"],
+      ["high", "High"],
+      ["medium", "Medium"],
+      ["low", "Low"],
+      ["external", "Outside the ship"],
+    ];
+    const byRank = [...state.parts.values()];
+    for (const [rank, name] of groups) {
+      const rows = byRank.filter((p) => p.crit === rank).sort((a, b) => b.open - a.open || b.score - a.score);
+      if (!rows.length) continue;
+      const cap = document.createElement("div");
+      cap.className = "group-cap";
+      cap.textContent = name + " · " + rows.length;
+      list.appendChild(cap);
+      for (const p of rows) {
+        const btn = document.createElement("button");
+        btn.className = "part" + (state.selected === p.id ? " sel" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", state.selected === p.id ? "true" : "false");
+        btn.title = p.summary || p.label;
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.style.background = (state.livery === "olive" ? OLIVE : PAINT[p.crit] || PAINT.low).fill;
+        const nm = document.createElement("span");
+        nm.className = "name";
+        nm.innerHTML = p.label + (YARD[p.id] ? " <em>" + YARD[p.id].tag + "</em>" : "");
+        const cnt = document.createElement("span");
+        cnt.className = "open" + (p.open ? "" : " zero");
+        cnt.textContent = p.open;
+        btn.append(chip, nm, cnt);
+        btn.addEventListener("click", () => selectPart(p.id));
+        btn.addEventListener("mouseenter", () => { state.hovered = p.id; });
+        btn.addEventListener("mouseleave", () => { if (state.hovered === p.id) state.hovered = null; });
+        list.appendChild(btn);
+      }
+    }
+  }
+
+  function selectPart(id) {
+    state.selected = id;
+    renderRail();
+    renderDetail();
+  }
+
+  function renderDetail() {
+    const d = el("detail");
+    if (!state.selected) {
+      d.innerHTML = '<h3>Pick a part</h3><p class="muted">Click a section of the ship or a row here. ' +
+        'Chunks missing from a section mean open issues touch it. Colour is criticality: ' +
+        '<span style="color:var(--critical)">red</span> means breaking it breaks the platform.</p>';
+      return;
+    }
+    const p = state.parts.get(state.selected);
+    if (!p) { d.innerHTML = ""; return; }
+    const col = (state.livery === "olive" ? OLIVE : PAINT[p.crit] || PAINT.low);
+    const open = p.issues.filter((i) => i.open);
+    const title = document.createElement("h3");
+    title.innerHTML = '<span style="display:inline-block;width:9px;height:9px;background:' + col.fill + ';margin-right:6px"></span>' + p.label;
+    d.innerHTML = "";
+    d.appendChild(title);
+
+    const sum = document.createElement("p");
+    sum.className = "muted";
+    sum.textContent = p.summary || "";
+    d.appendChild(sum);
+
+    const dl = document.createElement("dl");
+    const rows = [
+      ["Criticality", p.crit + " (" + Math.round(p.score * 100) + ")"],
+      ["Open issues", String(p.open)],
+      ["Closed", String(p.closed)],
+      ["Size", p.loc ? p.loc.toLocaleString() + " lines" : "—"],
+      ["Depended on by", p.dependents ? p.dependents + " links" : "—"],
+      ["Test coverage", p.coverage != null ? p.coverage.toFixed(1) + "%" : "not measured"],
+    ];
+    for (const [k, v] of rows) {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      dl.append(dt, dd);
+    }
+    d.appendChild(dl);
+
+    if (open.length) {
+      const ul = document.createElement("ul");
+      for (const i of open.slice(0, 10)) {
+        const li = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = i.url || "#";
+        a.target = "_blank";
+        a.rel = "noopener";
+        const num = document.createElement("span");
+        num.className = "num";
+        num.textContent = "#" + i.number;
+        const tx = document.createElement("span");
+        tx.textContent = i.title;
+        a.append(num, tx);
+        li.appendChild(a);
+        ul.appendChild(li);
+      }
+      d.appendChild(ul);
+      if (open.length > 10) {
+        const more = document.createElement("p");
+        more.className = "muted";
+        more.textContent = "+" + (open.length - 10) + " more on GitHub";
+        d.appendChild(more);
+      }
+    } else {
+      const p2 = document.createElement("p");
+      p2.className = "muted";
+      p2.style.marginTop = "8px";
+      p2.textContent = "Nothing open against this part. It is fully fitted.";
+      d.appendChild(p2);
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // arriving issues
+  // ════════════════════════════════════════════════════════════════════════
+  function queueIssue(issue, partId) {
+    state.queue.push({ issue, partId, at: state.t });
+  }
+
+  function pumpQueue() {
+    if (state.phase !== "build" || launch.active) return;
+    const next = state.queue.shift();
+    if (!next) return;
+    const part = state.parts.get(next.partId);
+    if (!part) return;
+    setOpen(part, part.open + 1, true);
+    renderRail();
+    renderHeader();
+    if (state.selected === part.id) renderDetail();
+    tick("#" + next.issue.number + " " + next.issue.title + " → " + part.label, "bad");
+    // schedule the next one a beat later
+    if (state.queue.length) {
+      setTimeout(pumpQueue, 1400);
+    }
+  }
+
+  function replayIssues() {
+    resetLaunch();
+    // wipe the yard, then let the real issues land again one at a time
+    for (const p of state.parts.values()) {
+      p.open = 0;
+      p.holes = [];
+      p.scorch = false;
+    }
+    state.rubble = [];
+    state.debris = [];
+    state.puffs = [];
+    state.blasts = [];
+    state.shards = [];
+    state.sparks = [];
+    state.queue = [];
+    rebuildTechs();
+    renderRail();
+    renderHeader();
+
+    const all = [];
+    for (const p of [...state.parts.values()].sort((a, b) => RANK[b.crit] - RANK[a.crit])) {
+      for (const i of p.issues || []) if (i.open) all.push({ issue: i, partId: p.id });
+    }
+    // newest first, capped so the replay says something rather than churning
+    all.sort((a, b) => b.issue.number - a.issue.number);
+    const pick = all.slice(0, 8).reverse();
+    state.queue = pick;
+    tick("Replay: " + pick.length + " real issues arriving. Watch the ship lose pieces.", "ok");
+    if (pick.length) setTimeout(pumpQueue, 900);
+  }
+
+  function detectNewIssues() {
+    // Compare this snapshot with the last one this browser saw; anything new gets animated in.
+    const key = "shipyard.seen.v1";
+    let seen;
+    try { seen = JSON.parse(localStorage.getItem(key) || "null"); } catch { seen = null; }
+    const now = new Set();
+    for (const p of state.parts.values()) for (const i of p.issues || []) if (i.open) now.add(i.number);
+    if (seen && Array.isArray(seen.numbers)) {
+      const before = new Set(seen.numbers);
+      const fresh = [];
+      for (const p of state.parts.values()) {
+        for (const i of p.issues || []) if (i.open && !before.has(i.number)) fresh.push({ issue: i, partId: p.id });
+      }
+      if (fresh.length) {
+        state.queue = fresh.slice(0, 6);
+        tick(fresh.length + " new issue" + (fresh.length > 1 ? "s" : "") + " since your last visit.", "bad");
+        setTimeout(pumpQueue, 1200);
+      }
+    }
+    try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), numbers: [...now] })); } catch { /* private mode */ }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // input
+  // ════════════════════════════════════════════════════════════════════════
+  function toScene(ev) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: ((ev.clientX - r.left) / r.width) * W,
+      y: ((ev.clientY - r.top) / r.height) * H,
+    };
+  }
+
+  cv.addEventListener("mousemove", (ev) => {
+    const p = toScene(ev);
+    let found = null;
+    // later hits win: they were drawn on top
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) { found = h.id; break; }
+    }
+    if (found !== state.hovered) {
+      state.hovered = found;
+      cv.style.cursor = found ? "pointer" : "default";
+    }
+  });
+  cv.addEventListener("mouseleave", () => { state.hovered = null; });
+  cv.addEventListener("click", (ev) => {
+    const p = toScene(ev);
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) {
+        selectPart(h.id);
+        tick("Inspecting " + state.parts.get(h.id)?.label, null);
+        return;
+      }
+    }
+  });
+
+  el("btn-launch").addEventListener("click", () => startLaunch(false));
+  el("btn-replay").addEventListener("click", replayIssues);
+  el("btn-mode").addEventListener("click", () => {
+    state.livery = state.livery === "critical" ? "olive" : "critical";
+    el("btn-mode").textContent = state.livery === "critical" ? "Livery: criticality" : "Livery: olive";
+    renderRail();
+    renderDetail();
+    tick(state.livery === "critical"
+      ? "Livery shows criticality: colour is how much the platform leans on a part."
+      : "Plain olive livery; only the tags carry criticality.");
+  });
+  window.addEventListener("resize", fit);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { hideBanner(); if (state.selected) { state.selected = null; renderRail(); renderDetail(); } }
+  });
+
+  // ════════════════════════════════════════════════════════════════════════
+  // boot
+  // ════════════════════════════════════════════════════════════════════════
+  function boot() {
+    for (const p of DATA.parts || []) {
+      const s = baseState(p);
+      state.parts.set(s.id, s);
+      carveDamage(s);
+    }
+    if (!state.parts.size) {
+      tick("No data in this page yet. Run: node tools/shipyard/build.mjs", "bad");
+    }
+    fit();
+    const wrap = document.getElementById("screen");
+    wrap.style.width = "fit-content";
+
+    renderHeader();
+    renderRail();
+    renderDetail();
+    rebuildTechs();
+
+    const open = DATA.counts?.open ?? 0;
+    if (open === 0 && DATA.parts?.length) {
+      tick("Every part fitted. The pad is clear for launch.", "ok");
+    } else {
+      tick(state.parts.size + " parts on the pad · " + open + " open issues chewing at the hull", null);
+    }
+
+    detectNewIssues();
+
+    let last = performance.now();
+    let acc = 0;
+    const loop = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      state.t += dt;
+      state.shake = Math.max(0, state.shake - dt * 3.2);
+      state.flash = Math.max(0, state.flash - dt * 3);
+      stepParticles(dt);
+      stepLaunch(state.t);
+      // while idle, a damaged part occasionally drops a chunk, so the dock never looks dead
+      if (!reduceMotion && state.phase === "build") {
+        acc += dt;
+        if (acc > 1.6) {
+          acc = 0;
+          const hurt = [...state.parts.values()].filter((p) => p.open > 0);
+          if (hurt.length && Math.random() < 0.4) {
+            const p = hurt[Math.floor(Math.random() * hurt.length)];
+            const box = partBox(p.id);
+            if (box) spawnDebris(box.x + box.w * Math.random(), box.y + box.h * Math.random(), 2, p);
+          }
+        }
+      }
+      render(state.t);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    el("btn-mode").textContent = "Livery: criticality";
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
