@@ -130,3 +130,11 @@ func TestTrustedProxyUpgradeEndToEnd(t *testing.T) {
 		t.Fatalf("with the header: status = %d, want 101 and an open stream", status)
 	}
 }
+
+func parsePrefixes(cidrs ...string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(cidrs))
+	for _, c := range cidrs {
+		out = append(out, netip.MustParsePrefix(c))
+	}
+	return out
+}

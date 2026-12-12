@@ -176,6 +176,7 @@ func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.
 	ac.Events = loggingApprovalEvents{log: log}
 	ach, pch := serverChannels(servers)
 	ac.Servers = ach
+	ac.Pairing = pairingChannel(servers)
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
@@ -191,4 +192,13 @@ func serverChannels(servers *agents.Service) (auth.AgentChannel, portal.ServerCh
 		return nil, nil
 	}
 	return servers, servers
+}
+
+// pairingChannel exposes the agent service's pairing to the claim API; a nil
+// service stays a nil interface so the API answers 404 instead of panicking.
+func pairingChannel(servers *agents.Service) auth.PairingChannel {
+	if servers == nil {
+		return nil
+	}
+	return servers
 }
