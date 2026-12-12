@@ -43,6 +43,7 @@ type env struct {
 	t     *testing.T
 	idp   *authtest.Provider
 	db    *store.Store
+	path  string
 	svc   *Service
 	h     http.Handler
 	clock *clock
@@ -54,7 +55,8 @@ func newEnv(t *testing.T) *env {
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
 	idp.RedirectURI = publicURL + "/auth/callback"
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "appd.db"))
+	path := filepath.Join(t.TempDir(), "appd.db")
+	db, err := store.Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +76,7 @@ func newEnv(t *testing.T) *env {
 	svc.now = clk.Now
 	mux := http.NewServeMux()
 	svc.Register(mux)
-	return &env{t: t, idp: idp, db: db, svc: svc, h: mux, clock: clk, logs: logs}
+	return &env{t: t, idp: idp, db: db, path: path, svc: svc, h: mux, clock: clk, logs: logs}
 }
 
 // browser keeps cookies between requests, as a real one would.

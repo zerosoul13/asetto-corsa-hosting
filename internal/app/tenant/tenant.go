@@ -49,15 +49,31 @@ type Store interface {
 	ListTenants(context.Context, int64) ([]store.TenantMembership, error)
 	TenantForUser(context.Context, int64, int64) (store.TenantMembership, error)
 	TenantRole(context.Context, int64, int64) (string, error)
+	CreateTeam(context.Context, string, int64, time.Time) (store.Tenant, error)
+	RenameTeam(context.Context, int64, string) (store.Tenant, error)
+	DeleteTeam(context.Context, int64) error
+	TeamMembers(context.Context, int64) ([]store.TeamMember, error)
+	CreateInvite(context.Context, int64, int64, []byte, time.Time, time.Time) error
+	AcceptInvite(context.Context, []byte, int64, time.Time) (int64, error)
+	RemoveTeamMember(context.Context, int64, int64) error
+	SetMemberRole(context.Context, int64, int64, string) error
+	TransferTeamOwnership(context.Context, int64, int64, int64) error
 }
 
 // Service provisions personal tenants and authorizes membership.
 type Service struct {
 	store Store
+	now   func() time.Time
 }
 
 // New returns a tenant service backed by st.
-func New(st Store) *Service { return &Service{store: st} }
+func New(st Store) *Service { return NewWithClock(st, time.Now) }
+
+// NewWithClock returns a tenant service that reads the current time from now.
+// Tests inject a clock so invitation expiry is deterministic.
+func NewWithClock(st Store, now func() time.Time) *Service {
+	return &Service{store: st, now: now}
+}
 
 // EnsurePersonal creates a personal tenant only when the user has none.
 func (s *Service) EnsurePersonal(ctx context.Context, user store.User) error {
