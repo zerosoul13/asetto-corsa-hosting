@@ -1,0 +1,275 @@
+package portal
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
+)
+
+// Staged check statuses, as the servers API reports them.
+const (
+	checkPass  = "pass"
+	checkFail  = "fail"
+	checkRetry = "retry"
+)
+
+// maxNoticeRunes bounds the reason a refused command echoes back, so agent
+// text cannot flood the page.
+const maxNoticeRunes = 200
+
+// serverCheck is one staged enrollment check: pass, fail or retry with a
+// reason. A check never reports a pass the channel did not observe.
+type serverCheck struct {
+	Name   string
+	Status string
+	Reason string
+}
+
+// serverView is one server as the page and its fragments show it. State is
+// only ever the state the agent channel observed: with no channel, or no
+// report, it is Unknown.
+type serverView struct {
+	TenantID   int64
+	ID         string
+	Name       string
+	State      string
+	Tone       string
+	Connected  bool
+	LastSeen   string
+	Checks     []serverCheck
+	CanCommand bool
+	Notice     string
+}
+
+// serversView is the Servers page: the tenant's servers and whether this role
+// may command them.
+type serversView struct {
+	CanCommand bool
+	List       []serverView
+}
+
+// serversView loads the tenant's servers with their live state. With no
+// channel wired every server reads as Unknown and disconnected.
+func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
+	rows, err := p.store.AgentsForTenant(r.Context(), c.tenant.ID)
+	if err != nil {
+		return serversView{}, err
+	}
+	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin)}
+	for _, a := range rows {
+		v.List = append(v.List, p.serverView(a, v.CanCommand, ""))
+	}
+	return v, nil
+}
+
+// serverView reads one stored agent's live state from the channel.
+func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serverView {
+	view := agents.View{State: agents.Unknown}
+	connected := false
+	if p.servers != nil {
+		view = p.servers.View(a.ID)
+		connected = p.servers.Connected(a.ID)
+	}
+	if view.State == "" {
+		view.State = agents.Unknown
+	}
+	s := serverView{
+		TenantID: a.TenantID, ID: a.ID, Name: a.Name,
+		State: view.State, Tone: stateTone(view.State), Connected: connected,
+		Checks:     []serverCheck{connectedCheck(connected), readyCheck(view.State), reachableCheck()},
+		CanCommand: canCommand, Notice: notice,
+	}
+	if !view.LastSeen.IsZero() {
+		s.LastSeen = view.LastSeen.UTC().Format(time.RFC3339)
+	}
+	return s
+}
+
+// stateTone picks the status colour for a lifecycle state.
+func stateTone(state string) string {
+	switch state {
+	case "Running":
+		return "ok"
+	case "Starting", "Stopping":
+		return "busy"
+	case "Failed":
+		return "bad"
+	case agents.Unknown:
+		return "unknown"
+	}
+	return "idle"
+}
+
+func connectedCheck(connected bool) serverCheck {
+	if connected {
+		return serverCheck{Name: "connected", Status: checkPass, Reason: "the server is connected"}
+	}
+	return serverCheck{Name: "connected", Status: checkFail, Reason: "the server has not connected yet"}
+}
+
+func readyCheck(state string) serverCheck {
+	switch state {
+	case "Running":
+		return serverCheck{Name: "ready", Status: checkPass, Reason: "the server is running"}
+	case agents.Unknown:
+		return serverCheck{Name: "ready", Status: checkRetry, Reason: "not reported over the channel yet"}
+	}
+	return serverCheck{Name: "ready", Status: checkRetry, Reason: "server is " + state}
+}
+
+func reachableCheck() serverCheck {
+	return serverCheck{Name: "reachable", Status: checkRetry, Reason: "not reported over the channel yet"}
+}
+
+// serversStatus is the polling fragment: the live status block of every server
+// in the tenant. Each card's status region asks for it every five seconds and
+// selects its own block out of the answer, so only status is re-rendered and no
+// command or notice is lost. Any member may read it; it runs behind the same
+// session and tenant checks as the page, so a non-member gets 404.
+func (p *Portal) serversStatus(w http.ResponseWriter, r *http.Request, c request) {
+	v, err := p.serversView(r, c)
+	if err != nil {
+		p.fail(w, "load servers", err)
+		return
+	}
+	var buf bytes.Buffer
+	for _, s := range v.List {
+		if err := serversFragment.ExecuteTemplate(&buf, "server-status", s); err != nil {
+			p.fail(w, "render server status", err)
+			return
+		}
+	}
+	writeHTML(w, http.StatusOK, buf.Bytes())
+}
+
+// tenantServer returns the agent named in the path only when it belongs to the
+// current tenant. Anything else is 404: one tenant never reaches another's
+// server.
+func (p *Portal) tenantServer(w http.ResponseWriter, r *http.Request, c request) (store.Agent, bool) {
+	a, err := p.store.AgentByID(r.Context(), r.PathValue("serverID"))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+		return store.Agent{}, false
+	case err != nil:
+		p.fail(w, "read server", err)
+		return store.Agent{}, false
+	case a.TenantID != c.tenant.ID:
+		http.NotFound(w, r)
+		return store.Agent{}, false
+	}
+	return a, true
+}
+
+// commandServer sends Start or Stop to one of the tenant's servers. Owners and
+// admins may; members are refused from the database role, never from the page.
+func (p *Portal) commandServer(w http.ResponseWriter, r *http.Request, c request) {
+	action, ok := commandAction(r.PathValue("action"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := p.tenants.Authorize(r.Context(), c.user, c.tenant.ID, tenant.Admin); err != nil {
+		p.refuse(w, r, err)
+		return
+	}
+	a, ok := p.tenantServer(w, r, c)
+	if !ok {
+		return
+	}
+	p.answerCommand(w, r, c, a, p.sendCommand(r.Context(), a.ID, action))
+}
+
+// answerCommand shows the result: the server's card alone for htmx, which
+// swaps it in, and the whole Servers page for a plain form post.
+func (p *Portal) answerCommand(w http.ResponseWriter, r *http.Request, c request, a store.Agent, notice string) {
+	if isHTMX(r) {
+		var buf bytes.Buffer
+		if err := serversFragment.ExecuteTemplate(&buf, "server-card", p.serverView(a, true, notice)); err != nil {
+			p.fail(w, "render server card", err)
+			return
+		}
+		writeHTML(w, http.StatusOK, buf.Bytes())
+		return
+	}
+	v, err := p.serversView(r, c)
+	if err != nil {
+		p.fail(w, "load servers", err)
+		return
+	}
+	for i := range v.List {
+		if v.List[i].ID == a.ID {
+			v.List[i].Notice = notice
+		}
+	}
+	view := newPageView(c, "servers", titleFor("servers"))
+	view.Servers = v
+	p.render(w, http.StatusOK, "servers", view)
+}
+
+// commandAction maps a URL segment to the protocol action it carries.
+func commandAction(raw string) (string, bool) {
+	switch raw {
+	case "start":
+		return agent.ActionStart, true
+	case "stop":
+		return agent.ActionStop, true
+	}
+	return "", false
+}
+
+// sendCommand sends the action and turns the channel's answer into one honest
+// sentence. Without a channel there is nobody to command.
+func (p *Portal) sendCommand(ctx context.Context, id, action string) string {
+	if p.servers == nil {
+		return commandNotice(action, agents.Result{}, agents.ErrNotConnected)
+	}
+	res, err := p.servers.Send(ctx, id, action)
+	return commandNotice(action, res, err)
+}
+
+// commandNotice is what a person reads after Start or Stop. Nothing here claims
+// the server is Running: the status only ever comes from the observed state.
+func commandNotice(action string, res agents.Result, err error) string {
+	switch {
+	case errors.Is(err, agents.ErrNotConnected):
+		return "Not sent: the server is not connected."
+	case errors.Is(err, agents.ErrOutcomeUnknown):
+		return "Sent, but no answer came back. It may have run; check the status."
+	case errors.Is(err, agents.ErrRevoked):
+		return "Refused: this server's credential was revoked."
+	case errors.Is(err, agents.ErrBusy):
+		return "Busy: another command is still running."
+	case err != nil:
+		return "Refused: the command could not be sent."
+	case !res.OK:
+		return "Refused: " + truncateNotice(res.Error)
+	}
+	return actionLabel(action) + " sent: " + res.Outcome
+}
+
+// truncateNotice bounds an agent-supplied reason so it cannot flood the page.
+func truncateNotice(s string) string {
+	if s == "" {
+		return "no reason given"
+	}
+	runes := []rune(s)
+	if len(runes) > maxNoticeRunes {
+		return string(runes[:maxNoticeRunes]) + "…"
+	}
+	return s
+}
+
+func actionLabel(action string) string {
+	if action == agent.ActionStop {
+		return "Stop"
+	}
+	return "Start"
+}
