@@ -1,0 +1,412 @@
+package portal_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+)
+
+// fakeServers is the live agent state a test controls, so the Servers page can
+// be exercised without a real hostd.
+type fakeServers struct {
+	mu     sync.Mutex
+	views  map[string]agents.View
+	conn   map[string]bool
+	result agents.Result
+	err    error
+	sent   []string
+}
+
+func newFakeServers() *fakeServers {
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}}
+}
+
+func (f *fakeServers) View(id string) agents.View {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.views[id]; ok {
+		return v
+	}
+	return agents.View{State: agents.Unknown}
+}
+
+func (f *fakeServers) Connected(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.conn[id]
+}
+
+func (f *fakeServers) Send(_ context.Context, id, action string) (agents.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, id+"/"+action)
+	return f.result, f.err
+}
+
+// report makes a server report state as connected.
+func (f *fakeServers) report(id, state string, seen time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.views[id] = agents.View{State: state, LastSeen: seen}
+	f.conn[id] = true
+}
+
+// answer makes the next Send return res and err.
+func (f *fakeServers) answer(res agents.Result, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.result, f.err = res, err
+}
+
+func (f *fakeServers) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sent...)
+}
+
+// serversEnv is the portal behind sign-in with a fake agent channel.
+type serversEnv struct {
+	*env
+	channel *fakeServers
+}
+
+func newServersEnv(t *testing.T, member bool) *serversEnv {
+	t.Helper()
+	ch := newFakeServers()
+	e := newEnvWith(t, member, portal.WithServers(ch))
+	return &serversEnv{env: e, channel: ch}
+}
+
+// addServer stores an enrolled server for tenantID, as a platform admin's
+// enrollment would.
+func (e *serversEnv) addServer(id, name string, tenantID int64) {
+	e.t.Helper()
+	err := e.db.CreateAgent(e.t.Context(), store.Agent{
+		ID: id, Name: name, SecretHash: []byte{1}, TenantID: tenantID, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// otherTenant returns a tenant the signed-in user does not belong to, by
+// signing in another user through the API. The agents table's foreign key on
+// tenant_id means a cross-tenant test needs a tenant that really exists.
+func (e *serversEnv) otherTenant() int64 {
+	e.t.Helper()
+	token := e.idp.Sign(authtest.TokenSpec{
+		Audience: authtest.AccessAudience, Subject: "bob", Email: "bob@example.com", Name: "Bob",
+	})
+	req := httptest.NewRequestWithContext(e.t.Context(), http.MethodGet, "/api/tenants", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	var items []struct {
+		ID int64 `json:"id"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil || len(items) != 1 {
+		e.t.Fatalf("other user's tenants = %d %q", rec.Code, rec.Body.String())
+	}
+	return items[0].ID
+}
+
+func TestServersPageShowsEachServerWithItsLiveStatus(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	seen := time.Date(2026, 12, 11, 9, 30, 0, 0, time.UTC)
+	e.channel.report("srv-1", "Running", seen)
+
+	code, body := e.get("/portal/servers", nil)
+	if code != http.StatusOK {
+		t.Fatalf("/portal/servers = %d", code)
+	}
+	for _, want := range []string{"vm-1", "Running", "Connected: yes", "connected", "ready", "reachable",
+		`aria-live="polite"`, `role="region"`, seen.Format(time.RFC3339)} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "No server yet") {
+		t.Error("a tenant with a server shows the empty state")
+	}
+}
+
+// A server that never reported is Unknown and disconnected: the page never
+// invents Running.
+func TestServersPageShowsUnknownWhenNothingWasObserved(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+
+	_, body := e.get("/portal/servers", nil)
+	if !strings.Contains(body, ">Unknown<") {
+		t.Errorf("page does not show Unknown: %s", body)
+	}
+	if strings.Contains(body, ">Running<") {
+		t.Error("the page shows Running without an observed state")
+	}
+	if !strings.Contains(body, "Connected: no") {
+		t.Error("the page does not show the server as disconnected")
+	}
+}
+
+func TestServersPageWithoutAServerSaysWhatIsMissing(t *testing.T) {
+	e := newServersEnv(t, false)
+	_, body := e.get("/portal/servers", nil)
+	if !strings.Contains(body, "No server yet. A platform admin enrolls one (issue #61).") {
+		t.Errorf("empty page = %s", body)
+	}
+}
+
+func TestOwnerSeesStartAndStopAndMemberSeesNeither(t *testing.T) {
+	owner := newServersEnv(t, false)
+	owner.addServer("srv-1", "vm-1", 1)
+	member := newServersEnv(t, true)
+	member.addServer("srv-1", "vm-1", 1)
+
+	_, ownerBody := owner.get("/portal/servers", nil)
+	_, memberBody := member.get("/portal/servers", nil)
+
+	for _, want := range []string{
+		`action="/portal/servers/srv-1/start`, `action="/portal/servers/srv-1/stop`,
+		`aria-label="Start vm-1"`, `aria-label="Stop vm-1"`, "hx-post",
+	} {
+		if !strings.Contains(ownerBody, want) {
+			t.Errorf("owner page lacks %q", want)
+		}
+		if strings.Contains(memberBody, want) {
+			t.Errorf("member page contains %q", want)
+		}
+	}
+	if !strings.Contains(memberBody, "vm-1") || !strings.Contains(memberBody, "Unknown") {
+		t.Error("a member still sees the server's status")
+	}
+}
+
+func TestMemberCannotCommandAServer(t *testing.T) {
+	e := newServersEnv(t, true)
+	e.addServer("srv-1", "vm-1", 1)
+
+	for name, hdr := range map[string]map[string]string{"page": nil, "htmx": {"HX-Request": "true"}} {
+		rec := e.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, hdr)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("member POST (%s) = %d, want 403", name, rec.Code)
+		}
+	}
+	if calls := e.channel.calls(); len(calls) != 0 {
+		t.Fatalf("member reached the agent: %v", calls)
+	}
+}
+
+func TestNonMemberGets404ForThePageFragmentAndCommand(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+
+	targets := []string{
+		"/portal/servers?tenant=999",
+		"/portal/servers/status?tenant=999",
+	}
+	for _, target := range targets {
+		if code, _ := e.get(target, nil); code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", target, code)
+		}
+	}
+	if rec := e.post("/portal/servers/srv-1/start?tenant=999", url.Values{}, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("POST for another tenant = %d, want 404", rec.Code)
+	}
+}
+
+func TestCommandForAnotherTenantsServerIs404AndNeverSent(t *testing.T) {
+	e := newServersEnv(t, false)
+	foreign := e.otherTenant()
+	e.addServer("srv-foreign", "vm-other", foreign)
+
+	// Targeting the caller's own tenant while naming another tenant's server.
+	rec := e.post("/portal/servers/srv-foreign/start?tenant=1", url.Values{}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("commanding another tenant's server = %d, want 404", rec.Code)
+	}
+	// Targeting the other tenant outright is refused before the server is read.
+	other := e.post("/portal/servers/srv-foreign/start?tenant="+strconv.FormatInt(foreign, 10), url.Values{}, nil)
+	if other.Code != http.StatusNotFound {
+		t.Fatalf("commanding under another tenant = %d, want 404", other.Code)
+	}
+	if calls := e.channel.calls(); len(calls) != 0 {
+		t.Fatalf("a cross-tenant command reached the agent: %v", calls)
+	}
+	if rec := e.post("/portal/servers/nope/start?tenant=1", url.Values{}, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown server = %d, want 404", rec.Code)
+	}
+}
+
+func TestOwnerCommandsAServerWithAndWithoutHtmx(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.answer(agents.Result{OK: true, Outcome: "started"}, nil)
+
+	rec := e.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, map[string]string{"HX-Request": "true"})
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "<html") {
+		t.Fatalf("htmx command = %d, want a card fragment", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Start sent: started") {
+		t.Errorf("htmx card lacks the result: %s", rec.Body.String())
+	}
+
+	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	plain := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
+	if plain.Code != http.StatusOK || !strings.Contains(plain.Body.String(), "<html") {
+		t.Fatalf("plain command = %d, want the full page", plain.Code)
+	}
+	if !strings.Contains(plain.Body.String(), "Stop sent: stopped") {
+		t.Error("a plain form post shows no result")
+	}
+	if calls := e.channel.calls(); len(calls) != 2 || calls[0] != "srv-1/start" || calls[1] != "srv-1/stop" {
+		t.Fatalf("sent = %v, want start then stop", calls)
+	}
+}
+
+func TestCommandResultsMapToExactMessages(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	cases := []struct {
+		name string
+		res  agents.Result
+		err  error
+		want string
+	}{
+		{"ok", agents.Result{OK: true, Outcome: "started"}, nil, "Start sent: started"},
+		{"not connected", agents.Result{}, agents.ErrNotConnected, "Not sent: the server is not connected."},
+		{"outcome unknown", agents.Result{}, agents.ErrOutcomeUnknown, "Sent, but no answer came back. It may have run; check the status."},
+		{"revoked", agents.Result{}, agents.ErrRevoked, "Refused: this server's credential was revoked."},
+		{"busy", agents.Result{}, agents.ErrBusy, "Busy: another command is still running."},
+		{"refused", agents.Result{OK: false, Error: "no server config"}, nil, "Refused: no server config"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			e.channel.answer(tt.res, tt.err)
+			rec := e.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, map[string]string{"HX-Request": "true"})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST = %d", rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), html.EscapeString(tt.want)) {
+				t.Errorf("card = %s, want %q", rec.Body.String(), tt.want)
+			}
+			// A result never claims the server is Running.
+			if strings.Contains(rec.Body.String(), ">Running<") {
+				t.Error("a command result showed Running")
+			}
+		})
+	}
+}
+
+func TestCommandFailureStillSaysOnlyTheObservedState(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.answer(agents.Result{}, errors.New("transport exploded"))
+
+	rec := e.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, map[string]string{"HX-Request": "true"})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Refused: the command could not be sent.") {
+		t.Fatalf("card = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ">Unknown<") {
+		t.Error("the card does not fall back to the observed state")
+	}
+}
+
+func TestStatusFragmentRendersStateAndChecks(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	seen := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	e.channel.report("srv-1", "Running", seen)
+
+	rec := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"})
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "<html") {
+		t.Fatalf("fragment = %d, want a bare fragment", rec.Code)
+	}
+	for _, want := range []string{
+		`id="status-srv-1"`, `aria-live="polite"`, `hx-trigger="every 5s"`,
+		"Running", "Connected: yes",
+		`class="check check-pass"`, `class="check check-retry"`,
+		"the server is running", "not reported over the channel yet",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fragment lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="check check-fail"`) {
+		t.Error("a connected server reports a failed check")
+	}
+	// The fragment never carries commands.
+	for _, forbidden := range []string{"<form", "hx-post", "Start</button>"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("status fragment contains %q", forbidden)
+		}
+	}
+}
+
+func TestStatusFragmentRendersTheUnknownStateWithoutFakingRunning(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+
+	rec := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"})
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, ">Unknown<") {
+		t.Fatalf("fragment = %d %s", rec.Code, body)
+	}
+	if strings.Contains(body, ">Running<") {
+		t.Error("an unreported server reads as Running")
+	}
+	if !strings.Contains(body, `class="check check-fail"`) {
+		t.Error("an unreported server does not fail the connected check")
+	}
+}
+
+func TestStatusFragmentCarriesTheSecurityHeaders(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+
+	rec := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"})
+	h := rec.Header()
+	if !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") ||
+		strings.Contains(h.Get("Content-Security-Policy"), "unsafe-inline") {
+		t.Errorf("CSP = %q", h.Get("Content-Security-Policy"))
+	}
+	if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("headers = %v", h)
+	}
+	if h.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", h.Get("Cache-Control"))
+	}
+	if !strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+		t.Errorf("Content-Type = %q", h.Get("Content-Type"))
+	}
+}
+
+func TestServersPageCommandsAreLabelledWithTheServerName(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "race-night", 1)
+
+	_, body := e.get("/portal/servers", nil)
+	for _, want := range []string{`aria-label="Start race-night"`, `aria-label="Stop race-night"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if !strings.Contains(body, `aria-labelledby="server-title-srv-1"`) {
+		t.Error("the server's card is not labelled by its heading")
+	}
+}

@@ -1,7 +1,43 @@
 {{define "content"}}
 <h1 id="page-title">Servers</h1>
-<section class="card" aria-labelledby="servers-title">
-  <h2 id="servers-title" class="card-title">Your server</h2>
-  <p class="placeholder">Coming with issue #50. This page will show your server's status and let you run it. Nothing is shown here until that exists.</p>
+{{with .Servers}}
+{{if .List}}
+{{range .List}}{{template "server-card" .}}
+{{end}}
+{{else}}
+<section class="card" aria-labelledby="servers-empty-title">
+  <h2 id="servers-empty-title" class="card-title">Your servers</h2>
+  <p class="placeholder">No server yet. A platform admin enrolls one (issue #61).</p>
 </section>
 {{end}}
+{{end}}
+{{end}}
+
+{{define "server-card"}}<section class="card" id="server-{{.ID}}" aria-labelledby="server-title-{{.ID}}">
+  <div class="card-head">
+    <h2 id="server-title-{{.ID}}" class="card-title">{{.Name}}</h2>
+    {{if .CanCommand}}<div class="actions">
+      <form class="inline" method="post" action="/portal/servers/{{.ID}}/start?tenant={{id .TenantID}}" hx-post="/portal/servers/{{.ID}}/start?tenant={{id .TenantID}}" hx-target="#server-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <button class="btn btn-primary" type="submit" aria-label="Start {{.Name}}">Start</button>
+      </form>
+      <form class="inline" method="post" action="/portal/servers/{{.ID}}/stop?tenant={{id .TenantID}}" hx-post="/portal/servers/{{.ID}}/stop?tenant={{id .TenantID}}" hx-target="#server-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <button class="btn btn-ghost" type="submit" aria-label="Stop {{.Name}}">Stop</button>
+      </form>
+    </div>{{end}}
+  </div>
+  {{template "server-status" .}}
+  {{if .Notice}}<p class="notice" id="server-notice-{{.ID}}" role="status">{{.Notice}}</p>{{end}}
+</section>{{end}}
+
+{{define "server-status"}}<div class="status" id="status-{{.ID}}" role="region" aria-live="polite" aria-labelledby="server-title-{{.ID}}" hx-get="/portal/servers/status?tenant={{id .TenantID}}" hx-select="#status-{{.ID}}" hx-trigger="every 5s" hx-swap="outerHTML">
+  <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span>
+    <span class="connected">Connected: {{if .Connected}}yes{{else}}no{{end}}</span>
+    {{- if .LastSeen}}
+    <span class="muted">Last seen <time datetime="{{.LastSeen}}">{{.LastSeen}}</time></span>
+    {{- end}}</p>
+  <p class="hint">State is what the server last reported; a command never makes it Running.</p>
+  <ul class="checks">
+    {{range .Checks}}<li class="check check-{{.Status}}"><span class="check-name">{{.Name}}</span> <span class="check-status">{{.Status}}</span>{{if .Reason}} <span class="check-reason">{{.Reason}}</span>{{end}}</li>
+    {{end}}
+  </ul>
+</div>{{end}}

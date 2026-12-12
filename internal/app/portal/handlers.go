@@ -67,6 +67,7 @@ type pageView struct {
 	Role    string
 	Nav     []navItem
 	Hosting hostingView
+	Servers serversView
 }
 
 func newPageView(c request, key, title string) pageView {
@@ -84,16 +85,32 @@ func (p *Portal) page(key string, min tenant.Role) http.Handler {
 			return
 		}
 		view := newPageView(c, key, titleFor(key))
-		if key == "overview" {
-			hv, err := p.hostingView(r, c)
-			if err != nil {
-				p.fail(w, "load hosting access", err)
-				return
-			}
-			view.Hosting = hv
+		if err := p.loadPageData(r, c, key, &view); err != nil {
+			p.fail(w, "load page data for "+key, err)
+			return
 		}
 		p.render(w, http.StatusOK, key, view)
 	})
+}
+
+// loadPageData fills the parts of a page that come from the database or the
+// agent channel. A page without any needs its view as it is.
+func (p *Portal) loadPageData(r *http.Request, c request, key string, view *pageView) error {
+	switch key {
+	case "overview":
+		v, err := p.hostingView(r, c)
+		if err != nil {
+			return err
+		}
+		view.Hosting = v
+	case "servers":
+		v, err := p.serversView(r, c)
+		if err != nil {
+			return err
+		}
+		view.Servers = v
+	}
+	return nil
 }
 
 func titleFor(key string) string {

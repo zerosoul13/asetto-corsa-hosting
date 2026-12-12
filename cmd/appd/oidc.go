@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
@@ -160,18 +161,30 @@ type registrar interface {
 }
 
 // authRoutes returns the sign-in routes, or none when sign-in is off. servers
-// is the live agent-channel state the servers API reads; nil is allowed.
-func authRoutes(cfg config, db *store.Store, servers auth.AgentChannel, log *slog.Logger) ([]registrar, error) {
+// is the live agent channel: the servers API reads its state and the portal's
+// Servers page reads it and sends Start and Stop through it; nil is allowed.
+func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.Logger) ([]registrar, error) {
 	if !cfg.oidc.enabled() {
 		return nil, nil
 	}
 	ac := cfg.oidc.authConfig()
 	ac.PlatformAdmins = cfg.adminIdentities
 	ac.Events = loggingApprovalEvents{log: log}
-	ac.Servers = servers
+	ach, pch := serverChannels(servers)
+	ac.Servers = ach
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
 	}
-	return []registrar{svc, portal.New(svc, db, log)}, nil
+	return []registrar{svc, portal.New(svc, db, log, portal.WithServers(pch))}, nil
+}
+
+// serverChannels adapts the agent service to each consumer's interface. A nil
+// service becomes a pair of nil interfaces, so a missing channel reads as "no
+// channel" instead of a call through a nil pointer.
+func serverChannels(servers *agents.Service) (auth.AgentChannel, portal.ServerChannel) {
+	if servers == nil {
+		return nil, nil
+	}
+	return servers, servers
 }
