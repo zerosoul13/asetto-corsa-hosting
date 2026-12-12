@@ -41,6 +41,8 @@ const (
 var (
 	// ErrNotConnected means the VM has no live channel, so there is nobody to command.
 	ErrNotConnected = errors.New("agents: vm is not connected")
+	// ErrOutcomeUnknown means a command was sent but no result came back; it may have run.
+	ErrOutcomeUnknown = errors.New("agents: command sent but no result; it may have run")
 	// ErrBadAction means the action is not one the protocol carries.
 	ErrBadAction = errors.New("agents: unknown action")
 	// ErrBadMatch means the match is outside the bounds the channel carries.

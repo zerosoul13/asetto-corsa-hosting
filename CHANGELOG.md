@@ -4,6 +4,7 @@
 
 ### Added
 
+- Extended the TLA+ lifecycle model with agent-channel commands, reconnects and stale heartbeats, checking that the server is never shown Running unless observed ready and that no command is applied twice; CI also checks that a seeded replay-after-reconnect bug is caught.
 - Added the initial platform proof-of-concept design, including:
   - Windows for the immediate proof of concept and Linux VMs as the scalable hosting target.
   - Go across the host agent and cloud control plane.
@@ -118,6 +119,7 @@
 
 ### Changed
 
+- Commands sent to hostd without a returned result are now reported as outcome unknown, because they may have run.
 - The quality scorecard now enforces its baseline and is a required check: a coverage, complexity or mutation regression blocks the merge (#68). Two complexity regressions that merged while it was report only were fixed first.
 - Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.
 - CI skips the quality gates on documentation-only changes (#69). A required `changes` job classifies the diff with rename detection off, so renaming code to `.md` still runs every gate. `secret-scan` always runs.

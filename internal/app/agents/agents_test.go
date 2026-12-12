@@ -481,6 +481,59 @@ func TestSendValidatesActionAndConnection(t *testing.T) {
 	}
 }
 
+func TestSendReturnsOutcomeUnknownWhenConnectionDropsAfterWrite(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	status, rw := dial(t, r.srv.URL, r.cred)
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", status)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.svc.Send(t.Context(), r.id, agent.ActionStart)
+		done <- err
+	}()
+	frame, err := agent.NewCodec(rw, nil).Read()
+	if err != nil {
+		t.Fatalf("read command frame: %v", err)
+	}
+	if frame.Type != agent.TypeCommand {
+		t.Fatalf("frame type = %q, want command", frame.Type)
+	}
+	if err := rw.Close(); err != nil {
+		t.Fatalf("close hostd connection: %v", err)
+	}
+	if err := <-done; !errors.Is(err, agents.ErrOutcomeUnknown) {
+		t.Fatalf("send error = %v, want outcome unknown", err)
+	}
+}
+
+func TestSendReturnsOutcomeUnknownWhenContextExpiresAfterWrite(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	status, rw := dial(t, r.srv.URL, r.cred)
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", status)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.svc.Send(ctx, r.id, agent.ActionStart)
+		done <- err
+	}()
+	frame, err := agent.NewCodec(rw, nil).Read()
+	if err != nil {
+		t.Fatalf("read command frame: %v", err)
+	}
+	if frame.Type != agent.TypeCommand {
+		t.Fatalf("frame type = %q, want command", frame.Type)
+	}
+	if err := <-done; !errors.Is(err, agents.ErrOutcomeUnknown) {
+		t.Fatalf("send error = %v, want outcome unknown", err)
+	}
+}
+
 func TestStaleHeartbeatsShowUnknownNeverTheLastState(t *testing.T) {
 	r := newRig(t, agents.Options{Heartbeat: time.Minute}) // stale after 3 minutes of the fake clock
 	r.connect(t, func(c *agent.Client) { c.Heartbeat = time.Hour })
