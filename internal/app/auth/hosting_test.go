@@ -386,3 +386,26 @@ type tenantJSON struct {
 func itoa(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
+
+// ctxEvents records the context error the consumer sees.
+type ctxEvents struct{ err error }
+
+func (c *ctxEvents) HostingApproved(ctx context.Context, _ store.HostingRequest) error {
+	c.err = ctx.Err()
+	return nil
+}
+
+// The approval is already committed when the event fires, so an admin's
+// browser disconnecting at that moment must not cancel the event: the
+// provisioner would never hear of a server it owes.
+func TestApprovalEventOutlivesTheRequest(t *testing.T) {
+	e := newEnv(t)
+	got := &ctxEvents{}
+	e.svc.cfg.Events = got
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.svc.emitApproved(ctx, store.HostingRequest{ID: 1})
+	if got.err != nil {
+		t.Fatalf("event context err = %v, want a live context", got.err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
@@ -175,6 +176,9 @@ func (s *Service) handleDecision(w http.ResponseWriter, r *http.Request, state s
 	}
 }
 
+// approvalEventTimeout bounds how long an approval waits on the provisioner.
+const approvalEventTimeout = 10 * time.Second
+
 // emitApproved tells the provisioner about a decision that is already
 // committed. A failure is logged and never undoes the approval: the human
 // decision stands, and the provisioner can reconcile from approved requests.
@@ -182,6 +186,10 @@ func (s *Service) emitApproved(ctx context.Context, request store.HostingRequest
 	if s.cfg.Events == nil {
 		return
 	}
+	// Detach from the request: the decision is committed, so a client that
+	// disconnects now must not cancel the event. Keep a bound on it instead.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalEventTimeout)
+	defer cancel()
 	if err := s.cfg.Events.HostingApproved(ctx, request); err != nil {
 		s.log.Warn("hosting approval event failed", "id", request.ID, "error", err)
 	}
