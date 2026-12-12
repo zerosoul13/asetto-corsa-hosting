@@ -159,14 +159,16 @@ type registrar interface {
 	Register(mux *http.ServeMux)
 }
 
-// authRoutes returns the sign-in routes, or none when sign-in is off.
-func authRoutes(cfg config, db *store.Store, log *slog.Logger) ([]registrar, error) {
+// authRoutes returns the sign-in routes, or none when sign-in is off. servers
+// is the live agent-channel state the servers API reads; nil is allowed.
+func authRoutes(cfg config, db *store.Store, servers auth.AgentChannel, log *slog.Logger) ([]registrar, error) {
 	if !cfg.oidc.enabled() {
 		return nil, nil
 	}
 	ac := cfg.oidc.authConfig()
 	ac.PlatformAdmins = cfg.adminIdentities
 	ac.Events = loggingApprovalEvents{log: log}
+	ac.Servers = servers
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err

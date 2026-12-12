@@ -103,7 +103,23 @@ appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential befo
 - `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect. `appd` refuses any command to a revoked VM and drops its channel at once, and otherwise closes a revoked VM's live connection within 30 seconds; until then its screen can still show the VM's last reported state.
 - If `hostd` receives a command but `appd` gets no result after a disconnect or timeout, the outcome is unknown because the command may have run.
 - A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
-- Not yet: an `appd` screen or API that shows VM state and sends commands. It comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+- Not yet: an `appd` portal screen that shows VM state and sends commands. The API behind it exists (see below); the screen comes with the tenant server page ([issue #50](https://github.com/zerosoul13/asetto-corsa-hosting/issues/50)).
+
+#### Enroll a server for a tenant
+
+A platform admin binds a server to a tenant and gets its credential once:
+
+```sh
+curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"vm-1"}'
+# {"id":"…","credential":"id.secret","install":"sudo deploy/linux/install.sh --agent-url … --agent-credential-file <path>"}
+```
+
+- `POST /api/admin/tenants/{id}/servers` takes a JSON body of exactly `name` (1 to 64 characters after trimming; unknown fields are rejected) and mints a credential bound to tenant `{id}`. The tenant must exist (404 otherwise). The response is the only time the credential is shown; `appd` stores just its SHA-256, returns `Cache-Control: no-store`, and never logs the secret. Deploy it to the server, e.g. `printf '%s\n' '<credential>' | sudo tee /etc/hostd-agent-credential && sudo chmod 600 /etc/hostd-agent-credential`.
+- `DELETE /api/admin/servers/{agentID}` revokes a credential (204; 404 for an unknown id). The agents service drops a revoked server's channel at once. Both admin endpoints are platform-admins only; a signed-in non-admin gets 403.
+- Tenant members read their own servers with `GET /api/tenants/{id}/servers`; anyone who is not a member gets 404. Each entry has `id`, `name`, `connected`, `state` (`Unknown` when the server is not reporting), `last_seen` when known, and staged enrollment `checks`: `connected` (pass when a channel is open), `ready` (pass when `Running`, otherwise `retry` with the reason), and `reachable` (reported as `retry`, "not reported over the channel yet", until hostd reports it). A revoked server leaves the list.
+- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL must be `https://` (plain `http://` only for `127.` or `localhost`). Re-running without the flags leaves an existing drop-in alone.
 
 ### Sign-in with OIDC
 
