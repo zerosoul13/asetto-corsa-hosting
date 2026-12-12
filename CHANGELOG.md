@@ -96,6 +96,7 @@
 ### Added
 
 - Added `-version` flags to hostd and appd (#98).
+- Added a Linux CI smoke test that builds `hostd`, runs it with the real AssettoServer 0.0.54, verifies readiness, and checks clean shutdown (#54).
 - Added an optional Discord server-ready webhook notification, configured through `HOSTD_DISCORD_WEBHOOK`, with an optional voice invite (`-discord-voice`).
 - Added `hostd -auto-start` to start the game server when hostd starts (PR #22).
 - Added `-listen tailnet:PORT` to resolve this host's Tailscale IPv4 address; this still requires the explicit `-allow-tailnet` opt-in (PR #23).
@@ -114,6 +115,7 @@
 
 ### Changed
 
+- The quality scorecard now enforces its baseline and is a required check: a coverage, complexity or mutation regression blocks the merge (#68). Two complexity regressions that merged while it was report only were fixed first.
 - Moved the roadmap to GitHub milestones and issues. Design docs now keep decisions and rationale only and link to the issues that track the work.
 - CI skips the quality gates on documentation-only changes (#69). A required `changes` job classifies the diff with rename detection off, so renaming code to `.md` still runs every gate. `secret-scan` always runs.
 - The Linux deploy guide now clones the public repository and lets `install.sh` download `hostd` itself; `--hostd-archive` remains for servers that cannot reach this repository.

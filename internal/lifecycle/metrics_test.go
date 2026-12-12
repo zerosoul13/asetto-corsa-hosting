@@ -110,3 +110,12 @@ func mapsEqual[K comparable, V comparable](got, want map[K]V) bool {
 	}
 	return true
 }
+
+// The bounds are the public contract of the /metrics histograms: changing
+// them changes every dashboard query, so a change must be deliberate.
+func TestMetricBucketBoundsAreStable(t *testing.T) {
+	want := [7]float64{1, 2, 5, 10, 30, 60, 120}
+	if got := lc.MetricBucketBounds(); got != want {
+		t.Fatalf("MetricBucketBounds() = %v, want %v", got, want)
+	}
+}
