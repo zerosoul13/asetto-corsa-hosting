@@ -7,15 +7,6 @@ import (
 	"time"
 )
 
-func migrated(t *testing.T) *Store {
-	t.Helper()
-	s, _ := openTemp(t)
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	return s
-}
-
 var t0 = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
 func TestResolveUserCreatesThenResumesBySubject(t *testing.T) {
