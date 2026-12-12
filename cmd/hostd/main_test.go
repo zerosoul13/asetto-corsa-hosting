@@ -54,6 +54,16 @@ func TestParseConfig(t *testing.T) {
 	if want := filepath.Join("/srv/ac", "cfg", "server_cfg.ini"); c.serverCfg != want || c.tailscale != "/opt/ts" {
 		t.Fatalf("with -server-dir: server cfg %q, tailscale %q; want %q and /opt/ts", c.serverCfg, c.tailscale, want)
 	}
+	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-tailscale", "/opt/ts", "-tailscale-socket", "/run/ts/tailscaled.sock"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cli := c.tailscaleCLI(); cli.Path != "/opt/ts" || cli.Socket != "/run/ts/tailscaled.sock" {
+		t.Fatalf("tailscaleCLI() = %+v, want path /opt/ts and the socket from -tailscale-socket", cli)
+	}
+	if c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer"}, io.Discard); err != nil || c.tailscaleCLI().Socket != "" {
+		t.Fatalf("without -tailscale-socket: %+v, %v; want no socket", c.tailscaleCLI(), err)
+	}
 	c, err = parseConfig([]string{"-server-path", "/srv/ac/acServer", "-server-dir", "/srv/ac", "-server-cfg", "/etc/ac.ini"}, io.Discard)
 	if err != nil || c.serverCfg != "/etc/ac.ini" {
 		t.Fatalf("explicit -server-cfg: %q, %v", c.serverCfg, err)

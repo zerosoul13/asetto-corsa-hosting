@@ -105,7 +105,7 @@ func (r *reachRunner) Run(ctx context.Context) {
 
 // newChecker reads the game ports from the server config at path. Without
 // them it returns no checker and one sentence saying why checks are off.
-func newChecker(path, tailscale string) (*reachability.Checker, string) {
+func newChecker(path string, tailscale reachability.TailscaleCLI) (*reachability.Checker, string) {
 	if path == "" {
 		return nil, "Reachability checks are off because hostd was not told where server_cfg.ini is; pass -server-cfg or -server-dir."
 	}
@@ -116,5 +116,5 @@ func newChecker(path, tailscale string) (*reachability.Checker, string) {
 	case err != nil:
 		return nil, fmt.Sprintf("Reachability checks are off because %s could not be read (%v).", path, errors.Unwrap(err))
 	}
-	return &reachability.Checker{Tailscale: reachability.TailscaleCLI{Path: tailscale}, Ports: ports}, ""
+	return &reachability.Checker{Tailscale: tailscale, Ports: ports}, ""
 }

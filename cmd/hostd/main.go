@@ -58,12 +58,19 @@ type config struct {
 	adminPasswordFile   string
 	serverCfg           string // server_cfg.ini, for the game ports; empty turns reachability off
 	tailscale           string // tailscale CLI; empty searches the usual places
+	tailscaleSocket     string // tailscaled socket passed to the CLI as --socket; empty uses its default
 	contentDir          string // the game's "content" folder, for the car and track inventory; empty skips the scan
 	discordVoice        string // Discord voice-channel invite added to the ready message
 	agentURL            string // appd base URL; empty turns the agent channel off
 	agentCredentialFile string
 	agentCredential     string // read from agentCredentialFile; never logged
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
+}
+
+// tailscaleCLI is the CLI hostd shells out to for the tailnet state, the
+// reachability checks and the tailnet invite link.
+func (c config) tailscaleCLI() reachability.TailscaleCLI {
+	return reachability.TailscaleCLI{Path: c.tailscale, Socket: c.tailscaleSocket}
 }
 
 type stringsFlag []string
@@ -104,6 +111,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.serverCfg, "server-cfg", "", "server_cfg.ini that names the game ports for reachability checks; its folder also holds "+cmcontent.LinksFile+" for Content Manager downloads (default: <-server-dir>/cfg/server_cfg.ini when -server-dir is set)")
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
+	fs.StringVar(&c.tailscaleSocket, "tailscale-socket", "", "path of the tailscaled socket, passed to the tailscale CLI as --socket (default: the CLI's own; set it when tailscaled runs in another container)")
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
 	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback or tailnet host (Tailscale IP or .ts.net name)")
 	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600), required with -agent")
@@ -235,7 +243,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	}
 
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
-	checker, off := newChecker(cfg.serverCfg, cfg.tailscale)
+	checker, off := newChecker(cfg.serverCfg, cfg.tailscaleCLI())
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)
 		opts.ReachabilityOff = off
@@ -311,8 +319,7 @@ func resolveTailnetListen(ctx context.Context, cfg *config, log *slog.Logger) er
 
 	status := cfg.tailnetStatus
 	if status == nil {
-		cli := reachability.TailscaleCLI{Path: cfg.tailscale}
-		status = cli.Status
+		status = cfg.tailscaleCLI().Status
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
