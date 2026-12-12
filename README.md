@@ -62,6 +62,12 @@ Design docs record decisions and why; they don't keep task lists. New ideas star
 
 Self-hosting still means owning updates, networking, storage, backups and security. This project makes those visible and documented instead of pretending they don't exist.
 
+## Codebase map
+
+An interactive map of the codebase is published at <https://zerosoul13.github.io/asetto-corsa-hosting/>. It shows each subsystem, file, and web address with a plain-language name and one-line description, and how they connect, at several zoom levels.
+
+The published page is the export at [docs/floorplan/index.html](docs/floorplan/index.html), a single self-contained file that also opens in any browser. It is generated with the floorplan tooling; ask for a floorplan refresh after code changes to regenerate it.
+
 ## Project status details
 
 ### Admin screen over Tailscale
