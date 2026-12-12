@@ -94,7 +94,7 @@ for command in gh podman; do
         exit 1
     fi
 done
-if ! $self_test && ! gh auth status --hostname github.com >/dev/null 2>&1; then
+if ! $self_test && [[ "$kind" == "standard" ]] && ! gh auth status --hostname github.com >/dev/null 2>&1; then
     echo "Authenticate gh with repository administration access before deploying." >&2
     exit 1
 fi
@@ -123,6 +123,7 @@ if [[ "$kind" == "container" ]]; then
         echo "Self-test passed; nothing was deployed."
         exit 0
     fi
+    check_gh_token_file
     for ((index = 1; index <= count; index++)); do
         supervisor_start "$index"
     done

@@ -120,32 +120,62 @@ Changing the range changes how the account's existing rootless images and
 containers are owned, so give the container runner a dedicated account rather
 than editing the one the standard runners use.
 
+### The supervisor's GitHub token
+
+Registering a runner needs a registration token, and requesting one needs
+repository administration. The supervisor therefore holds a long-lived
+credential on the same host that runs nested containers. Keep its blast radius
+small: do not point it at a general `gh auth` login (usually a broad token for
+every repository, with many scopes). The supervisor ignores that login; it
+reads a dedicated token from the file named by `RUNNER_GH_TOKEN_FILE`, passes
+it to the one `gh api .../registration-token` call as `GH_TOKEN` (with an empty
+`gh` config directory), and refuses to start if the file is missing, empty, or
+readable by group or others.
+
+1. In GitHub, **Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens**, create a token for the dedicated runner account's
+   purpose: **Repository access: Only select repositories**, this repository
+   only; **Repository permissions: Administration: Read and write** and nothing
+   else (metadata read is implicit); an **expiration** (90 days or less).
+2. As the runner account: `install -m 600 /dev/null ~/.config/ac-runner-token`,
+   paste the token into it, and
+   `export RUNNER_GH_TOKEN_FILE=~/.config/ac-runner-token` wherever you run
+   `deploy.sh`, `start.sh` and the supervisor (a systemd unit needs
+   `Environment=RUNNER_GH_TOKEN_FILE=%h/.config/ac-runner-token`).
+3. If the host is compromised, the attacker holds a token that can manage
+   runners and settings of this one repository until it expires, not your other
+   repositories. Revoke it in GitHub, then rebuild the host.
+4. Rotate before expiry: create a new token, overwrite the file
+   (`install -m 600` again), and revoke the old one. The supervisor re-reads the
+   file before every registration, so no restart is needed.
+
 ### Deploy the container runner
 
 As the dedicated, unprivileged account (the same prerequisites as above: rootless
-Podman, `gh` authenticated with administration access to this repository, and
-`/dev/fuse`):
+Podman, the `gh` CLI, and `/dev/fuse`; the account's own `gh auth` login is
+not used):
 
 1. Widen `/etc/subuid` and `/etc/subgid` as described above.
-2. `./runner/deploy.sh --kind container --self-test` builds the image and proves
+2. Create the supervisor's token (previous section) and export `RUNNER_GH_TOKEN_FILE`.
+3. `./runner/deploy.sh --kind container --self-test` builds the image and proves
    that nested Podman works under the exact job flags (it pulls and runs
    `alpine`, runs a container as UID 10001 and builds a trivial image). It does
    not contact GitHub's runner APIs and registers nothing.
-3. `./runner/deploy.sh --kind container` does the same and then starts the
+4. `./runner/deploy.sh --kind container` does the same and then starts the
    supervisor (`runner/container/supervisor.sh`), which registers one ephemeral
    runner, waits for a job, recreates it, and repeats. Confirm
    `assetto-corsa-podman-container-x64` is online under **Settings > Actions >
    Runners** with the `ac-ci-container` label.
-4. Change `container-smoke` in `.github/workflows/ci.yml` to
+5. Change `container-smoke` in `.github/workflows/ci.yml` to
    `runs-on: [self-hosted, linux, x64, ac-ci-container]` (a separate PR).
 
 `./runner/start.sh --kind container` and `./runner/stop.sh --kind container`
 (or `--index N`) start and stop the supervisors; stopping while a job runs
 interrupts it, so wait until the runner is idle. The supervisor log is
 `~/.local/state/ac-container-runner/assetto-corsa-container-runner.log`.
-`RUNNER_KIND=container` can replace `--kind container`. The supervisor needs the
-account's `gh` login to stay valid, since it requests a new registration token
-for every job.
+`RUNNER_KIND=container` can replace `--kind container`. The supervisor needs
+`RUNNER_GH_TOKEN_FILE` (below) to stay valid, since it requests a new
+registration token for every job.
 
 The supervisor is a plain background process (the existing runners' host has no
 systemd either), so it does not come back after a reboot. On a host with systemd

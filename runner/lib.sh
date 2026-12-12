@@ -37,6 +37,44 @@ container_instance_names() {
     container_logfile="$container_state_root/$container_name.log"
 }
 
+# check_gh_token_file: the supervisor never uses the ambient `gh auth` login.
+# It reads a fine-grained token (this repository only, Administration: write)
+# from RUNNER_GH_TOKEN_FILE, which must be an owner-only regular file, like
+# hostd's credential files.
+check_gh_token_file() {
+    local file="${RUNNER_GH_TOKEN_FILE:-}" mode
+    if [[ -z "$file" ]]; then
+        echo "Set RUNNER_GH_TOKEN_FILE to a file holding a fine-grained token for this repository (Administration: read and write); see docs/private-github-runner.md." >&2
+        return 1
+    fi
+    if [[ ! -f "$file" || ! -r "$file" ]]; then
+        echo "RUNNER_GH_TOKEN_FILE '$file' is missing or not a readable file." >&2
+        return 1
+    fi
+    mode="$(stat -c %a "$file")"
+    if (( (8#$mode & 8#077) != 0 )); then
+        echo "RUNNER_GH_TOKEN_FILE '$file' has mode $mode; group and others must have no access (chmod 600)." >&2
+        return 1
+    fi
+    if [[ ! -s "$file" ]]; then
+        echo "RUNNER_GH_TOKEN_FILE '$file' is empty." >&2
+        return 1
+    fi
+}
+
+# registration_token_to_secret SECRET: requests a registration token with the
+# file's token (as GH_TOKEN for this one gh process only, with an empty gh
+# config dir so no stored login is used) and pipes it into a Podman secret.
+registration_token_to_secret() {
+    local secret="$1" token cfg
+    token="$(<"$RUNNER_GH_TOKEN_FILE")"
+    cfg="$container_state_root/gh-empty-config"
+    mkdir -p "$cfg"
+    GH_TOKEN="$token" GH_CONFIG_DIR="$cfg" GITHUB_TOKEN="" \
+        gh api --method POST "repos/$RUNNER_REPOSITORY/actions/runners/registration-token" --jq .token \
+        | podman secret create "$secret" - >/dev/null
+}
+
 # Refuse to run unless the host account's user namespace is big enough.
 check_container_host_ids() {
     local required map total
@@ -176,6 +214,7 @@ supervisor_start() {
         echo "Container runner $index is already running."
         return 0
     fi
+    check_gh_token_file
     mkdir -p "$container_state_root"
     chmod 700 "$container_state_root"
     touch "$container_state_root/instance-$index"

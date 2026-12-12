@@ -21,6 +21,7 @@ container_instance_names "$index"
 image="$CONTAINER_RUNNER_IMAGE"
 max_log_bytes=$((10 * 1024 * 1024))
 
+check_gh_token_file
 mkdir -p "$container_state_root"
 chmod 700 "$container_state_root"
 if supervisor_pid >/dev/null && [[ "$(supervisor_pid)" != "$$" ]]; then
@@ -78,10 +79,11 @@ run_interruptible() {
 # register runs inside an `if`, where `set -e` is off: every step is checked.
 register() {
     secret="ac-container-runner-reg-$index-$$"
-    # The token goes from gh to podman over a pipe: never an argument, a
-    # variable or a log line.
-    gh api --method POST "repos/$RUNNER_REPOSITORY/actions/runners/registration-token" --jq .token \
-        | podman secret create "$secret" - >/dev/null || return 1
+    # The registration token goes from gh to podman over a pipe: never an
+    # argument, a variable or a log line. gh gets the PAT from the token file,
+    # re-read each time so a rotated file takes effect without a restart.
+    check_gh_token_file || return 1
+    registration_token_to_secret "$secret" || return 1
     run_interruptible podman run --rm \
         --name "${container_name}-configure" \
         --security-opt=no-new-privileges \
