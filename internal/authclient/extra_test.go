@@ -1,12 +1,17 @@
 package authclient
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"unicode"
 
 	"golang.org/x/oauth2"
 )
@@ -69,5 +74,56 @@ func TestSaveTokenFailsWhereItCannotWrite(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
 		t.Errorf("temporary file left behind: %v", entries)
+	}
+}
+
+func TestPromptStripsControlCharactersFromProviderText(t *testing.T) {
+	got := prompt(&oauth2.DeviceAuthResponse{
+		VerificationURI: "https://i/activate\x1b[2J\r\n", VerificationURIComplete: "https://i/a\x1b]0;pwn\x07?c=1\u202e", UserCode: "AB\x00-CD\x1b[31m",
+	})
+	for _, r := range strings.TrimSuffix(got, "\n") {
+		if r != '\n' && !unicode.IsPrint(r) {
+			t.Fatalf("prompt carries a control character %q: %q", r, got)
+		}
+	}
+	if !strings.Contains(got, "AB-CD") {
+		t.Errorf("user code mangled: %q", got)
+	}
+}
+
+func TestTransientDecidesWhichPollingErrorsAreRetried(t *testing.T) {
+	denied := &oauth2.RetrieveError{Response: &http.Response{StatusCode: 400}, ErrorCode: "access_denied"}
+	outage := &oauth2.RetrieveError{Response: &http.Response{StatusCode: 503}}
+	for err, want := range map[error]bool{
+		denied:                            false,
+		outage:                            true,
+		errors.New("connection reset"):    true,
+		context.Canceled:                  false,
+		context.DeadlineExceeded:          false,
+		fmt.Errorf("wrapped: %w", outage): true,
+	} {
+		if got := transient(err); got != want {
+			t.Errorf("transient(%v) = %v, want %v", err, got, want)
+		}
+	}
+}
+
+func TestMeDoesNotFollowRedirectsWithTheToken(t *testing.T) {
+	var leaked atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Store(true)
+		}
+	}))
+	defer other.Close()
+	appd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer appd.Close()
+	if _, err := Me(t.Context(), Config{AppdURL: appd.URL}, "tok"); err == nil {
+		t.Error("a redirect was treated as success")
+	}
+	if leaked.Load() {
+		t.Fatal("the bearer token was forwarded to the redirect target")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -46,7 +47,14 @@ func (c Config) Validate() error {
 	return secureurl.Check("appd URL", c.AppdURL, false)
 }
 
-func httpClient() *http.Client { return &http.Client{Timeout: httpTimeout} }
+// httpClient carries tokens, so it hands back a redirect instead of following
+// it and forwarding them.
+func httpClient() *http.Client {
+	return &http.Client{
+		Timeout:       httpTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
 
 // Login runs the device flow: it prints where to authorize and the user code
 // to out, then polls until the user approves, the code expires or ctx ends.
@@ -73,18 +81,70 @@ func Login(ctx context.Context, cfg Config, out io.Writer) (*oauth2.Token, error
 	if _, err = fmt.Fprint(out, prompt(da)); err != nil {
 		return nil, err
 	}
-	tok, err := oc.DeviceAccessToken(ctx, da)
+	tok, err := waitForToken(ctx, &oc, da)
 	if err != nil {
 		return nil, fmt.Errorf("wait for approval: %w", err)
 	}
 	return tok, nil
 }
 
-func prompt(da *oauth2.DeviceAuthResponse) string {
-	if da.VerificationURIComplete != "" {
-		return fmt.Sprintf("Open %s to sign in.\nIf asked for a code, enter %s.\nWaiting for approval...\n", da.VerificationURIComplete, da.UserCode)
+const defaultPollInterval = 5 * time.Second
+
+// waitForToken polls until the user approves. oauth2 gives up on the first
+// error that is not part of the protocol, such as a dropped connection or a
+// provider restart, so those are retried here until the device code expires.
+// A real answer from the provider, such as access_denied, ends the wait.
+func waitForToken(ctx context.Context, oc *oauth2.Config, da *oauth2.DeviceAuthResponse) (*oauth2.Token, error) {
+	interval := defaultPollInterval
+	if da.Interval > 0 {
+		interval = time.Duration(da.Interval) * time.Second
 	}
-	return fmt.Sprintf("Open %s and enter the code %s.\nWaiting for approval...\n", da.VerificationURI, da.UserCode)
+	for {
+		tok, err := oc.DeviceAccessToken(ctx, da)
+		if err == nil {
+			return tok, nil
+		}
+		if !transient(err) || (!da.Expiry.IsZero() && !time.Now().Before(da.Expiry)) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}
+
+// transient reports whether a polling error is worth retrying: the provider
+// could not be reached or failed, as opposed to answering "no".
+func transient(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		return re.ErrorCode == "" && re.Response != nil && re.Response.StatusCode >= http.StatusInternalServerError
+	}
+	return true
+}
+
+func prompt(da *oauth2.DeviceAuthResponse) string {
+	code := printable(da.UserCode)
+	if da.VerificationURIComplete != "" {
+		return fmt.Sprintf("Open %s to sign in.\nIf asked for a code, enter %s.\nWaiting for approval...\n", printable(da.VerificationURIComplete), code)
+	}
+	return fmt.Sprintf("Open %s and enter the code %s.\nWaiting for approval...\n", printable(da.VerificationURI), code)
+}
+
+// printable drops control and formatting characters from text the provider
+// supplied, so it cannot rewrite the terminal it is printed to.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // Who is what appd's /api/me says about the signed-in user.

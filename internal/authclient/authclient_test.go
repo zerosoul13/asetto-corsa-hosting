@@ -78,6 +78,15 @@ func TestDeviceFlowYieldsATokenAppdAccepts(t *testing.T) {
 	}
 }
 
+func TestLoginRidesOutATransientPollingFailure(t *testing.T) {
+	appd, idp := startAppd(t)
+	idp.FailDevicePolls = 2 // the transport silently retries a dropped reused connection once
+	tok, err := authclient.Login(t.Context(), authclient.Config{Issuer: idp.Issuer, ClientID: authtest.DeviceClientID, AppdURL: appd}, io.Discard)
+	if err != nil || tok.AccessToken == "" {
+		t.Fatalf("Login after one provider hiccup: %v", err)
+	}
+}
+
 func TestMeRefusesAForgedToken(t *testing.T) {
 	appd, idp := startAppd(t)
 	forged := idp.Sign(authtest.TokenSpec{Audience: authtest.AccessAudience, Key: authtest.NewKey()})
