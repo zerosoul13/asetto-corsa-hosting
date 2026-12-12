@@ -13,7 +13,8 @@ type pinger interface {
 	Ping(ctx context.Context) error
 }
 
-func newHandler(db pinger) http.Handler {
+// newHandler serves /healthz and, when agent is not nil, the agent channel.
+func newHandler(db pinger, agent http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)
@@ -24,6 +25,9 @@ func newHandler(db pinger) http.Handler {
 		}
 		writeStatus(w, http.StatusOK, "ok")
 	})
+	if agent != nil {
+		mux.Handle("/agent/", agent)
+	}
 	return mux
 }
 

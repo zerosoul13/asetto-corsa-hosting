@@ -75,6 +75,7 @@ This repository contains a working host-side proof of concept alongside design d
 - A Linux deployment for an existing server: `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md).
 - A tag-triggered release workflow that publishes Windows and Linux `hostd` artifacts with SHA-256 checksums.
 - `appd`, the application server for the hosted platform, exists as a skeleton: flags, JSON logs, `/healthz`, graceful shutdown and a SQLite store with migrations. It has no product features yet, and release builds publish it for Linux only.
+- `hostd -agent <appd url> -agent-credential-file <file>` dials out to `appd` and keeps one authenticated agent channel: status and heartbeats go up, start and stop commands come down and run through the lifecycle supervisor. See [Agent channel](#agent-channel).
 - Required quality gates on the private runner, with pinned CI tools, lifecycle model checks, and an on-demand Podman runner.
 
 ### Admin screen over Tailscale
@@ -93,6 +94,22 @@ hostd ... -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-ad
 - The file must not be readable by group or others (hostd refuses to start otherwise, like ssh), holds at least 12 characters, and one trailing newline is ignored. The password is never a flag or environment variable, so it does not appear in `ps` or unit files.
 - Without `-admin-password-file`, hostd refuses to start on any non-loopback `-listen`.
 - HTTP Basic auth sends the password unencrypted. That is safe only because the one non-loopback address hostd accepts is a Tailscale IP, which WireGuard encrypts; hostd still refuses LAN and public addresses. Everyone with the password can control the server, so share it like a key.
+
+### Agent channel
+
+`hostd` never listens for `appd`; it dials out. A platform admin mints one credential per VM, `hostd` presents it, and `appd` takes the VM's identity from the credential, never from anything `hostd` sends.
+
+```sh
+appd agent mint -db /var/lib/appd/appd.db -name vm-1 > /etc/hostd-agent-credential   # printed once; only a SHA-256 hash is stored
+chmod 600 /etc/hostd-agent-credential
+hostd ... -agent https://appd.example.com -agent-credential-file /etc/hostd-agent-credential
+appd agent revoke -db /var/lib/appd/appd.db -id <the part of the credential before the dot>
+```
+
+- `appd` must serve TLS itself (`-tls-cert`, `-tls-key`); it refuses the channel over plain HTTP. `-agent-insecure-http` exists for local development only. A TLS-terminating proxy is not supported yet. `hostd` refuses a plain `http://` `-agent` URL unless the host is loopback.
+- `hostd` reconnects after a drop with exponential backoff (1 s up to 60 s, jittered). A revoked credential is refused on the next connect, and `appd` closes a live connection within 30 seconds.
+- A VM that stops sending heartbeats (15 s apart; silent for 45 s) is Unknown, never its last reported state.
+- Not yet: apply-config over the channel, and an `appd` screen or API that shows VM state and sends commands (it needs sign-in, #44 onwards).
 
 ### Design documents
 

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -49,18 +50,21 @@ func main() {
 
 type config struct {
 	process.Config
-	listen            string
-	showVersion       bool
-	allowTailnet      bool
-	adminPassword     string // read from adminPasswordFile; required off loopback
-	autoStart         bool
-	tailnetHost       string
-	adminPasswordFile string
-	serverCfg         string // server_cfg.ini, for the game ports; empty turns reachability off
-	tailscale         string // tailscale CLI; empty searches the usual places
-	contentDir        string // the game's "content" folder, for the car and track inventory; empty skips the scan
-	discordVoice      string // Discord voice-channel invite added to the ready message
-	tailnetStatus     func(context.Context) (reachability.Tailnet, error)
+	listen              string
+	showVersion         bool
+	allowTailnet        bool
+	adminPassword       string // read from adminPasswordFile; required off loopback
+	autoStart           bool
+	tailnetHost         string
+	adminPasswordFile   string
+	serverCfg           string // server_cfg.ini, for the game ports; empty turns reachability off
+	tailscale           string // tailscale CLI; empty searches the usual places
+	contentDir          string // the game's "content" folder, for the car and track inventory; empty skips the scan
+	discordVoice        string // Discord voice-channel invite added to the ready message
+	agentURL            string // appd base URL; empty turns the agent channel off
+	agentCredentialFile string
+	agentCredential     string // read from agentCredentialFile; never logged
+	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
 }
 
 type stringsFlag []string
@@ -102,6 +106,8 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
+	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback host")
+	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600), required with -agent")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -147,6 +153,9 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 		if ip, err := netip.ParseAddr(host); err == nil && !ip.Unmap().IsLoopback() {
 			c.tailnetHost = ip.Unmap().String()
 		}
+	}
+	if err := c.validateAgentFlags(); err != nil {
+		return c, err
 	}
 	return c, c.loadAdminPassword()
 }
@@ -209,6 +218,14 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	supDone := make(chan struct{})
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
+
+	if cfg.agentURL != "" {
+		ag := &agent.Client{URL: cfg.agentURL, Credential: cfg.agentCredential, Controller: sup, Log: log}
+		agentCtx, endAgent := context.WithCancel(ctx)
+		agentDone := make(chan struct{})
+		go func() { _ = ag.Run(agentCtx); close(agentDone) }()
+		defer func() { endAgent(); <-agentDone }()
+	}
 
 	if cfg.autoStart {
 		log.Info("auto-start requested")

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
 
@@ -43,10 +45,13 @@ func main() {
 }
 
 type config struct {
-	listen      string
-	db          string
-	level       slog.Level
-	showVersion bool
+	listen        string
+	db            string
+	level         slog.Level
+	showVersion   bool
+	tlsCert       string
+	tlsKey        string
+	agentInsecure bool
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -57,6 +62,9 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.BoolVar(&c.showVersion, "version", false, "print the appd version")
 	fs.StringVar(&c.listen, "listen", "127.0.0.1:8090", "address to serve HTTP on")
 	fs.StringVar(&c.db, "db", "", "path of the SQLite database file; its directory must exist (required)")
+	fs.StringVar(&c.tlsCert, "tls-cert", "", "PEM certificate chain; with -tls-key, appd serves HTTPS, which the agent channel requires")
+	fs.StringVar(&c.tlsKey, "tls-key", "", "PEM private key for -tls-cert")
+	fs.BoolVar(&c.agentInsecure, "agent-insecure-http", false, "accept the agent channel over plain HTTP; local development only, because the VM credential would cross the network in clear text")
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -79,6 +87,9 @@ func (c *config) validate(level string) error {
 	}
 	if _, _, err := net.SplitHostPort(c.listen); err != nil {
 		return fmt.Errorf("-listen %q: %w", c.listen, err)
+	}
+	if (c.tlsCert == "") != (c.tlsKey == "") {
+		return errors.New("-tls-cert and -tls-key must be set together")
 	}
 	if c.db == "" {
 		return errors.New("-db is required")
@@ -111,8 +122,10 @@ func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []str
 		return runBackup(ctx, log, time.Now, args[1:])
 	case "restore":
 		return runRestore(ctx, log, args[1:])
+	case "agent":
+		return runAgent(ctx, log, time.Now, args[1:], stdout)
 	}
-	return fmt.Errorf("unknown command %q (want serve, backup or restore)", args[0])
+	return fmt.Errorf("unknown command %q (want serve, backup, restore or agent)", args[0])
 }
 
 func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
@@ -143,8 +156,20 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 	if err != nil {
 		return err
 	}
+	if cfg.tlsCert != "" {
+		cert, certErr := tls.LoadX509KeyPair(cfg.tlsCert, cfg.tlsKey)
+		if certErr != nil {
+			return fmt.Errorf("-tls-cert/-tls-key: %w", certErr)
+		}
+		// HTTP/1.1 only: the agent channel upgrades the connection, which HTTP/2 cannot.
+		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+	} else if !cfg.agentInsecure {
+		log.Warn("agent channel refuses connections: appd is not serving TLS; pass -tls-cert and -tls-key")
+	}
+	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, Log: log})
+	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
 	srv := &http.Server{
-		Handler:           newHandler(db),
+		Handler:           newHandler(db, agentSvc.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
