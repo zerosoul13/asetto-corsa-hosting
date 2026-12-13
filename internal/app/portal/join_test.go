@@ -16,7 +16,7 @@ import (
 
 const (
 	testSecret  = "s3cr3t<b>&\"x"
-	testCMLink  = "acmanager://race/online/join?ip=100.64.0.9&httpPort=8081"
+	testCMLink  = "https://acstuff.ru/s/q:race/online/join?ip=100.64.0.9&httpPort=8081"
 	testAddress = "100.64.0.9:9600"
 )
 
@@ -54,6 +54,7 @@ func TestRunningCardRendersTheJoinPieces(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"label":   "Join in Content Manager",
+		"hint":    "Opens Content Manager through acstuff.ru",
 		"address": ">" + testAddress + "<",
 		"invite":  ">" + invite + "</textarea>",
 		"players": "Players can join: Yes",
@@ -146,7 +147,7 @@ func TestNoPasswordAndNotRunning(t *testing.T) {
 			if !strings.Contains(body, tc.want) {
 				t.Errorf("page lacks %q", tc.want)
 			}
-			for _, hidden := range []string{"acmanager://", testAddress, "Show password", "Copy invite", "Players can join"} {
+			for _, hidden := range []string{"acstuff.ru", testAddress, "Show password", "Copy invite", "Players can join"} {
 				if strings.Contains(body, hidden) {
 					t.Errorf("a stopped server shows %q", hidden)
 				}
@@ -184,7 +185,7 @@ func TestInvalidJoinAddressGetsNoContentManagerLink(t *testing.T) {
 	j := testJoin()
 	j.TailnetIPv4 = `1.2.3.4"><script>`
 	_, body := runningCard(t, false, j)
-	if strings.Contains(body, "acmanager://") || strings.Contains(body, "<script>") {
+	if strings.Contains(body, "acstuff.ru") || strings.Contains(body, "<script>") {
 		t.Error("an invalid address produced a link")
 	}
 }
@@ -211,9 +212,8 @@ func TestTemplatesAddNoInlineCode(t *testing.T) {
 	}
 }
 
-func TestOnlyOneSourceMakesAnUnescapedURL(t *testing.T) {
+func TestNoTrustedURLTypeInSource(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
-	n := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -222,10 +222,9 @@ func TestOnlyOneSourceMakesAnUnescapedURL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n += strings.Count(string(b), "template.URL(")
-	}
-	if n != 1 {
-		t.Errorf("template.URL( appears %d times in non-test code, want exactly 1 (the acmanager link)", n)
+		if strings.Contains(string(b), "template.URL(") {
+			t.Errorf("%s uses template.URL(; the https join link needs no trusted URL type", f)
+		}
 	}
 }
 
