@@ -178,6 +178,10 @@ func (s *Service) cookieUser(r *http.Request) (store.User, error) {
 
 func (s *Service) sessionUser(r *http.Request, u store.User) (store.User, error) {
 	if !safeMethod(r.Method) && !s.sameOrigin(r) {
+		// Say why: a page opened at another address than -public-url (say,
+		// localhost instead of 127.0.0.1) is refused here with a bare 403.
+		s.log.Warn("refused a cross-origin write; open the portal at the public URL",
+			"origin", clipHeader(r.Header.Get("Origin")), "want", s.origin, "path", r.URL.Path)
 		return store.User{}, errForbidden
 	}
 	if err := s.ensurePersonal(r.Context(), u); err != nil {
@@ -333,4 +337,13 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func (s *Service) retry(w http.ResponseWriter, e *signInError) {
 	s.log.Warn("sign-in failed", "stage", e.stage, "reason", describe(e.err))
 	renderPage(w, e.status, retryPage)
+}
+
+// clipHeader bounds a client-supplied header before it is logged.
+func clipHeader(v string) string {
+	const limit = 200
+	if len(v) > limit {
+		return v[:limit] + "…"
+	}
+	return v
 }
