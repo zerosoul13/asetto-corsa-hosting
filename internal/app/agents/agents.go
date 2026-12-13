@@ -87,6 +87,10 @@ type Options struct {
 	PairPerIP, PairGlobal int
 	Now                   func() time.Time
 	Log                   *slog.Logger
+	// OnConfig, when set, is called with every config the VM reports that
+	// passed validation, on the connection's own goroutine. It must be quick
+	// and must not keep cfg's slices.
+	OnConfig func(agentID string, cfg agent.Config)
 }
 
 // View is what appd knows about one VM right now.

@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"context"
+	"log/slog"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
@@ -32,6 +34,9 @@ func (s *session) acceptConfig(f agent.Frame) {
 	s.mu.Lock()
 	s.config = &info
 	s.mu.Unlock()
+	if fn := s.svc.opt.OnConfig; fn != nil {
+		fn(s.id, cfg)
+	}
 }
 
 // Config returns the latest config the VM reported, and false when it never
@@ -50,4 +55,41 @@ func (s *Service) Config(id string) (ConfigInfo, bool) {
 		return ConfigInfo{}, false
 	}
 	return *sess.config, true
+}
+
+// VersionSettler records how an apply the portal sent ended on the host. The
+// store implements it.
+type VersionSettler interface {
+	SettleConfigVersion(ctx context.Context, agentID, version string, failed bool) error
+}
+
+// Phases of a finished apply, as hostd names them in a config frame.
+const (
+	phaseRestarted     = "Restarted"
+	phaseSaved         = "Saved"
+	phaseRestartFailed = "RestartFailed"
+)
+
+// SettleVersions returns an Options.OnConfig that settles the portal's pending
+// config version when a frame reports a finished apply. It matches by version
+// hash, never by time: a success counts only when the files' version differs
+// from the one the apply started from, so a frame that still carries an older
+// apply's outcome settles nothing.
+func SettleVersions(ctx context.Context, log *slog.Logger, st VersionSettler) func(string, agent.Config) {
+	return func(id string, cfg agent.Config) {
+		if cfg.Last == nil {
+			return
+		}
+		var failed bool
+		switch cfg.Last.Phase {
+		case phaseRestartFailed:
+			failed = true
+		case phaseRestarted, phaseSaved:
+		default:
+			return // Restarting, NotApplied or Idle: nothing finished
+		}
+		if err := st.SettleConfigVersion(ctx, id, cfg.Version, failed); err != nil {
+			log.Warn("settle config version", "agent", id, "error", err)
+		}
+	}
 }

@@ -39,6 +39,9 @@ type fakeServers struct {
 	cfgs    map[string]agents.ConfigInfo
 	applies []applyCall
 	onApply func(servercfg.Match)
+	// strict makes the fake behave like hostd: an apply based on a version
+	// other than the one the server reported last is refused as stale.
+	strict bool
 }
 
 // applyCall is one match the portal sent to a server.
@@ -150,6 +153,9 @@ func (f *fakeServers) ApplyIfVersion(_ context.Context, id string, m servercfg.M
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.applies = append(f.applies, applyCall{ID: id, Match: m, Base: base, Allow: allow})
+	if f.strict && f.cfgs[id].Version != base {
+		return agents.Result{Outcome: "Rejected", Problems: []string{agent.StaleProblem}}, nil
+	}
 	if f.onApply != nil {
 		f.onApply(m)
 	}

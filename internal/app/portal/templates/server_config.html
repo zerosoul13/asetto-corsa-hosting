@@ -11,6 +11,7 @@
   <p class="placeholder" role="status">{{.Off}}</p>
 </section>
 {{else}}
+{{if .Notice}}<p class="notice notice-ok" role="status">{{.Notice}}</p>{{end}}
 {{if .Last}}<p class="notice{{if eq .LastTone "ok"}} notice-ok{{else if eq .LastTone "bad"}} notice-bad{{end}}" role="status">{{.Last}}</p>{{end}}
 {{if .Problems}}
 <div class="notice notice-bad" role="alert">
@@ -35,6 +36,7 @@
   </form>
 </section>
 {{else if .CanEdit}}
+{{template "config-presets" .}}
 <form class="form config-form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
   <input type="hidden" name="version" value="{{.Version}}">
   <section class="card" aria-labelledby="config-name-title">
@@ -103,6 +105,7 @@
     <a class="btn btn-ghost" href="/portal/servers?tenant={{id .TenantID}}">Cancel</a>
   </p>
 </form>
+{{template "config-history" .}}
 {{else}}
 <section class="card" aria-labelledby="config-ro-title">
   <h2 id="config-ro-title" class="card-title">Current setup</h2>
@@ -134,3 +137,59 @@
     <input type="hidden" name="race_mode" value="{{.Form.RaceMode}}">
     <input type="hidden" name="race_length" value="{{.Form.RaceLength}}">
     <input type="hidden" name="race_wait" value="{{.Form.RaceWait}}">{{end}}
+
+{{define "config-presets"}}{{if .Presets}}
+<section class="card" aria-labelledby="config-presets-title">
+  <h2 id="config-presets-title" class="card-title">Presets</h2>
+  <p class="hint">Apply a saved setup in one click. It goes through the same checks as the form below, including the restart question.</p>
+  {{range .Presets}}
+  <div class="actions">
+    <strong>{{.Preset}}</strong> <span class="muted">{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}</span>
+    <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/restore?tenant={{id $.TenantID}}">
+      <input type="hidden" name="version" value="{{$.Version}}">
+      <button class="btn btn-primary" type="submit">Apply preset</button>
+    </form>
+    <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/preset/delete?tenant={{id $.TenantID}}">
+      <button class="btn btn-ghost" type="submit">Delete preset</button>
+    </form>
+  </div>
+  {{end}}
+</section>
+{{end}}{{end}}
+
+{{define "config-history"}}
+<section class="card" aria-labelledby="config-history-title">
+  <h2 id="config-history-title" class="card-title">History</h2>
+  {{if .History}}
+  <p class="hint">Every apply from this page, newest first; the newest 50 unnamed entries are kept, presets always. Restoring applies that setup again, after the same checks as the form. Passwords are never stored.</p>
+  <table class="table">
+    <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Setup</th><th scope="col">Result</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+    {{range .History}}
+    <tr>
+      <td>{{.When}}</td>
+      <td>{{.Who}}</td>
+      <td>{{if .Preset}}<strong>{{.Preset}}</strong> {{end}}{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}</td>
+      <td>{{.Outcome}}</td>
+      <td>
+        <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/restore?tenant={{id $.TenantID}}">
+      <input type="hidden" name="version" value="{{$.Version}}">
+          <button class="btn btn-ghost" type="submit">Restore</button>
+        </form>
+        {{if not .Preset}}
+        <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/preset?tenant={{id $.TenantID}}">
+          <label for="preset-{{.ID}}">Preset name</label>
+          <input id="preset-{{.ID}}" type="text" name="name" maxlength="64" required>
+          <button class="btn btn-ghost" type="submit">Save as preset</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="placeholder">Nothing has been applied from the portal yet.</p>
+  {{end}}
+</section>
+{{end}}
