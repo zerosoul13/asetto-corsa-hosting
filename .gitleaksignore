@@ -1,0 +1,7 @@
+# Known false positives. Each entry is a gitleaks fingerprint: commit:file:rule:line.
+# A fake agent credential in a test fixture (PR #137); the fixture no longer looks like a key.
+f7630062ed3f37583b6da2e9ae4a1c9d91609e64:internal/agent/pair_client_test.go:generic-api-key:17
+# docs/shipyard (PR #143): the flagged value is a localStorage key name, not a secret.
+# The next entry is the first wording of that comment, which quoted the line.
+543c0c021a611c4e25c34ce48880b36581054716:.gitleaksignore:generic-api-key:4
+b214431094133003230b5fc1ee22ad8df530be42:docs/shipyard/index.html:generic-api-key:3531

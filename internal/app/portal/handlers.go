@@ -50,7 +50,7 @@ func navFor(c request, current string) []navItem {
 			items = append(items, navItem{Label: n.label, Href: n.path + tenantQuery(c.tenant.ID), Current: n.key == current})
 		}
 	}
-	if c.admin {
+	if c.admin && c.hosting {
 		items = append(items, navItem{Label: adminNav.label, Href: adminNav.path, Current: adminNav.key == current})
 	}
 	return items
@@ -75,22 +75,27 @@ type pageView struct {
 	Role       string
 	Nav        []navItem
 	Workspaces []navItem
-	Hosting    hostingView
-	Requests   requestsView
-	Team       teamView
-	Invite     inviteView
-	Servers    serversView
-	Bootstrap  bootstrapView
+	// HostingRequests is whether the request step is on; the Hosting card and
+	// the Requests page exist only then.
+	HostingRequests bool
+	Hosting         hostingView
+	Requests        requestsView
+	Team            teamView
+	Invite          inviteView
+	Servers         serversView
+	Bootstrap       bootstrapView
+	AddServer       addServerView
 }
 
 func newPageView(c request, key, title string) pageView {
 	return pageView{
-		Title:      title,
-		Account:    c.user.Name,
-		Tenant:     c.tenant,
-		Role:       roleLabel(c.tenant.Role),
-		Nav:        navFor(c, key),
-		Workspaces: workspacesFor(c),
+		Title:           title,
+		Account:         c.user.Name,
+		Tenant:          c.tenant,
+		Role:            roleLabel(c.tenant.Role),
+		Nav:             navFor(c, key),
+		Workspaces:      workspacesFor(c),
+		HostingRequests: c.hosting,
 	}
 }
 
@@ -130,6 +135,9 @@ func (p *Portal) page(key string, min tenant.Role) http.Handler {
 func (p *Portal) loadPageData(r *http.Request, c request, key string, view *pageView) error {
 	switch key {
 	case "overview":
+		if !c.hosting {
+			return nil
+		}
 		v, err := p.hostingView(r, c)
 		if err != nil {
 			return err

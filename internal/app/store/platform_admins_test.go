@@ -195,3 +195,26 @@ func TestCountPlatformAdminsIgnoresTheLegacyFile(t *testing.T) {
 		t.Fatalf("fresh count = %d, %v", n, err)
 	}
 }
+
+func TestBootstrapTokenLiveMatchesOnlyAnUnusedUnexpiredToken(t *testing.T) {
+	st := migrated(t)
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	hash := BootstrapTokenHash("live-token")
+	if err := st.CreateBootstrapToken(t.Context(), hash, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		hash []byte
+		at   time.Time
+		want bool
+	}{
+		"live":    {hash, now, true},
+		"wrong":   {BootstrapTokenHash("other"), now, false},
+		"expired": {hash, now.Add(2 * time.Hour), false},
+	} {
+		got, err := st.BootstrapTokenLive(t.Context(), tc.hash, tc.at)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: live = %v, %v; want %v", name, got, err, tc.want)
+		}
+	}
+}

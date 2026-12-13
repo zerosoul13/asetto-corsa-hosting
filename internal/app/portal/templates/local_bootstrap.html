@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Set up the first account · Asetto Corsa Hosting</title>
+<link rel="stylesheet" href="/portal/static/portal.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <p class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Asetto Corsa Hosting</span></p>
+  </div>
+</header>
+<main id="main" class="page">
+  <h1 id="page-title">Set up the first account</h1>
+  <section class="card" aria-labelledby="bootstrap-title">
+    <h2 id="bootstrap-title" class="card-title">Create the first platform admin</h2>
+    <p>appd printed a one-time setup token when it started. Enter it with the username and password you want. This creates the first account, makes it the platform admin, and signs you in. The token works once and expires after 24 hours.</p>
+    {{if .Notice}}<p id="form-notice" class="notice notice-bad" role="alert">{{.Notice}}</p>{{end}}
+    <form method="post" action="/portal/bootstrap">
+      <p>
+        <label for="token">Setup token</label>
+        <input id="token" name="token" type="text" autocomplete="off" spellcheck="false" required{{if .TokenErr}} aria-invalid="true" aria-describedby="token-error"{{end}}>
+      </p>
+      {{if .TokenErr}}<p id="token-error" class="notice notice-bad" role="alert">{{.TokenErr}}</p>{{end}}
+      <p>
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" spellcheck="false" minlength="3" maxlength="32" required{{if .UsernameErr}} aria-invalid="true" aria-describedby="username-hint username-error"{{else}} aria-describedby="username-hint"{{end}}>
+        <span id="username-hint" class="hint">3 to 32 characters: a-z, 0-9, underscore, dot or hyphen.</span>
+      </p>
+      {{if .UsernameErr}}<p id="username-error" class="notice notice-bad" role="alert">{{.UsernameErr}}</p>{{end}}
+      <p>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="12" required{{if .PasswordErr}} aria-invalid="true" aria-describedby="password-hint password-error"{{else}} aria-describedby="password-hint"{{end}}>
+        <span id="password-hint" class="hint">At least 12 characters.</span>
+      </p>
+      {{if .PasswordErr}}<p id="password-error" class="notice notice-bad" role="alert">{{.PasswordErr}}</p>{{end}}
+      <p><button class="btn btn-primary" type="submit">Create account and sign in</button></p>
+    </form>
+  </section>
+</main>
+</body>
+</html>

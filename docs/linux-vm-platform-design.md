@@ -1,5 +1,10 @@
 # Linux VM Platform Design
 
+> **Status (2026-12-12).** North star: a group runs a game server somewhere it controls, such as the owner's own PC (Windows or Linux), a spare PC or a remote server. They install `hostd` there with Tailscale configured, and all friends join that same server over the same tailnet (Tailscale node sharing of the `hostd` machine is the recommended way). `hostd` dials out to `appd` and reports host information, and `appd` shows it in the portal. Later `appd` collects game telemetry (race results from the server, and per-player lap telemetry uploaded from each player's PC, issue #148) and offers opt-in AI review to improve lap times (issue #86). The platform is self-hosted and community-only.
+>
+> **Still holds:** `appd` and outbound-only `hostd`, owners operating their own server, `hostd -client`, Tailscale game traffic, SQLite storage, the milestones M1 to M4 outcomes.
+> **Parked:** Proxmox provisioning and one VM per tenant (milestone "Later · Hosted", issue #47, issue #49, issue #74). **Reversed:** see [Reversed decisions](#reversed-decisions), items from issue #132.
+
 ## Summary
 
 Grow the single-host proof of concept into a multi-tenant platform. Each tenant gets its own Linux VM on self-hosted Proxmox. The VM runs the same `hostd` that runs on Windows today, managing one AssettoServer process. A new Go application server (`appd`) owns identity, tenants, teams, VM provisioning, matchmaking and the portal. `hostd` on each VM dials out to `appd` and never exposes an admin endpoint. Players install the same `hostd` binary on their own PC and run it with `-client`. Client mode signs the player in and publishes their installed cars and tracks, which matchmaking compares. Players race with Assetto Corsa and Content Manager as they do today, joining the tenant VM's game ports over Tailscale.
@@ -30,6 +35,8 @@ player PC ── AC / Content Manager ── Tailscale ──┐            │ 
 
 ### Runtime: Linux VMs on self-hosted Proxmox
 
+> **Parked (2026-12-12).** Bring your own server is the shipped path. Kept as the plan if hosting returns (issue #47, issue #74).
+
 | Option | Ops | Cost | Licensing risk | Result |
 |---|---|---|---|---|
 | **Linux VMs on self-hosted Proxmox** | good | good | good | **Selected** |
@@ -41,6 +48,8 @@ Self-hosted Proxmox keeps the game content on the operator's own hardware for th
 **Licensing boundary:** the platform serves the operator's own community. Opening it to the public as a paid service needs its own licensing review first.
 
 ### Tenancy unit: one VM per tenant
+
+> **Parked (2026-12-12).** Tenants enroll their own VM, PC or container instead (issue #49). Kept as the plan if hosting returns.
 
 | Option | Isolation | Fits `hostd` today | Cost | Result |
 |---|---|---|---|---|
@@ -62,9 +71,13 @@ A one-click platform where players can't start their own match fails the north s
 
 ### Control path: `hostd` dials out
 
+> **Updated (2026-12-12).** Servers now join by pairing code instead of a credential delivered through cloud-init (see [Reversed decisions](#reversed-decisions)). The outbound-only rule is unchanged.
+
 `hostd` opens the agent channel to `appd` with a per-VM enrollment credential. `appd` sends commands down that connection. `appd` never connects in to a VM. This keeps the outbound-only decision from the proof-of-concept design, and a VM needs no inbound admin port. The credential is minted when `appd` provisions the VM, delivered through cloud-init, and revocable in `appd`.
 
 ### Provisioning: clone a versioned template through the Proxmox API
+
+> **Parked (2026-12-12).** Proxmox provisioning is on the backburner (issue #47, issue #49). Kept as the plan if hosting returns.
 
 | Option | Repeatable | Speed | Result |
 |---|---|---|---|
@@ -104,7 +117,18 @@ One `appd` instance with SQLite (a pure-Go driver, no cgo) holds users, tenants,
 | Tenant panel is read-only; the host operates the server | Owners and team admins operate their own server through `appd` | Players must be able to start their own match. |
 | Matchmaking hub is the host's `hostd`, identity from Tailscale WhoIs | Matchmaking in `appd`, identity from OIDC | It doesn't scale past one host. |
 
-Everything else stands: OIDC with one provider, server-side tenant isolation, outbound-only agent, serialized idempotent lifecycle, Tailscale-first game traffic, and the CI gates.
+### Reversed 2026-12-12 (issue #132)
+
+| Earlier decision | Replaced by | Reference |
+|---|---|---|
+| Tenant VMs are provisioned on Proxmox, one VM per tenant | Bring your own server. Provisioning is parked (milestone "Later · Hosted") | issue #132, issue #47, issue #49, issue #74 |
+| Per-VM enrollment credential minted by `appd` and delivered through cloud-init | Pairing by code: `hostd` prints a code and an owner claims it in the portal under Servers → Add server. Copying credentials by hand still works for automation | PR #136, PR #137, PR #145, PR #147 |
+| OIDC is required for sign-in | Built-in local accounts (`appd -local-accounts`, argon2id). OIDC is optional | PR #138 |
+| Platform admins come from `-platform-admins-file` | First admin through a one-time bootstrap token, then `appd admin grant`. The file flag is deprecated | PR #135 |
+| Agent channel needs appd-held TLS | Accepts appd-held TLS, a trusted TLS proxy (`-trusted-proxy`) or plain http between tailnet addresses. Browser sign-in still needs HTTPS | PR #134 |
+| Hosting access needs a request and platform-admin approval | Paused behind `-hosting-requests` (default off). Table and code are kept for if provisioning returns | issue #133, PR #139 |
+
+Everything else stands: OIDC as an option (one provider), server-side tenant isolation, outbound-only agent, serialized idempotent lifecycle, Tailscale-first game traffic, and the CI gates.
 
 ## Tracked work
 

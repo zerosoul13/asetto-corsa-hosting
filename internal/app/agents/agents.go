@@ -80,8 +80,13 @@ type Options struct {
 	// Revalidate is how often a live connection's credential is checked
 	// again, so a revoked VM is cut off without waiting for a reconnect.
 	Revalidate time.Duration
-	Now        func() time.Time
-	Log        *slog.Logger
+	// PairTTL is how long a pairing code is valid (default 10 minutes).
+	PairTTL time.Duration
+	// PairPerIP and PairGlobal cap concurrent pending pairings per source
+	// address and in total (defaults 4 and 64).
+	PairPerIP, PairGlobal int
+	Now                   func() time.Time
+	Log                   *slog.Logger
 }
 
 // View is what appd knows about one VM right now.
@@ -105,6 +110,7 @@ type Service struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	pairs    *pairRegistry
 }
 
 // New returns a Service.
@@ -124,7 +130,7 @@ func New(st Store, o Options) *Service {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{st: st, opt: o, sessions: map[string]*session{}}
+	return &Service{st: st, opt: o, sessions: map[string]*session{}, pairs: newPairRegistry(o)}
 }
 
 // Transports names the ways the agent channel accepts a connection, for the
@@ -190,11 +196,13 @@ func peerAddr(hostport string) (netip.Addr, bool) {
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+agent.Path, s.connect)
+	mux.HandleFunc("GET "+agent.PairPath, s.pair)
 	return mux
 }
 
-// Close ends every live connection.
+// Close ends every live connection and every waiting pairing.
 func (s *Service) Close() {
+	s.pairs.closeAll()
 	s.mu.Lock()
 	live := make([]*session, 0, len(s.sessions))
 	for _, sess := range s.sessions {

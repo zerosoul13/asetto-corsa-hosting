@@ -8,5 +8,5 @@
     <div><dt>Your role</dt><dd>{{.Role}}</dd></div>
   </dl>
 </section>
-{{template "hosting" .Hosting}}
+{{if .HostingRequests}}{{template "hosting" .Hosting}}{{end}}
 {{end}}

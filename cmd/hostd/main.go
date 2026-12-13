@@ -63,7 +63,11 @@ type config struct {
 	discordVoice        string // Discord voice-channel invite added to the ready message
 	agentURL            string // appd base URL; empty turns the agent channel off
 	agentCredentialFile string
-	agentCredential     string // read from agentCredentialFile; never logged
+	agentCredential     string    // read from agentCredentialFile or the state file; never logged
+	agentStateDir       string    // where hostd keeps the credential it received by pairing
+	agentStatePath      string    // the credential file inside the state dir
+	agentPairing        bool      // no credential yet: pair with appd first
+	out                 io.Writer // where the pairing prompt goes (default: stdout)
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
 }
 
@@ -114,7 +118,8 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.tailscaleSocket, "tailscale-socket", "", "path of the tailscaled socket, passed to the tailscale CLI as --socket (default: the CLI's own; set it when tailscaled runs in another container)")
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
 	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback or tailnet host (Tailscale IP or .ts.net name)")
-	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600), required with -agent")
+	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600); without it, -agent pairs: hostd prints a code to enter in the portal and keeps the credential it receives in -agent-state-dir")
+	fs.StringVar(&c.agentStateDir, "agent-state-dir", "", "with -agent and no -agent-credential-file, the directory that keeps the paired credential (mode 600 file in a 700 directory; default: $STATE_DIRECTORY, else <server-dir>/.hostd)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -182,6 +187,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		_, writeErr := fmt.Fprintln(stdout, version)
 		return writeErr
 	}
+	cfg.out = stdout
 	webhookURL := os.Getenv("HOSTD_DISCORD_WEBHOOK")
 	if webhookURL != "" && validateDiscordWebhook(webhookURL) != nil {
 		return errors.New("HOSTD_DISCORD_WEBHOOK must be an HTTPS Discord webhook URL")
