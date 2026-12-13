@@ -33,14 +33,33 @@
 </section>{{end}}
 
 {{define "server-status"}}<div class="status" id="status-{{.ID}}" role="region" aria-live="polite" aria-labelledby="server-title-{{.ID}}" hx-get="/portal/servers/status?tenant={{id .TenantID}}" hx-select="#status-{{.ID}}" hx-trigger="every 5s" hx-swap="outerHTML">
-  <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span>
-    <span class="connected">Connected: {{if .Connected}}yes{{else}}no{{end}}</span>
-    {{- if .LastSeen}}
-    <span class="muted">Last seen <time datetime="{{.LastSeen}}">{{.LastSeen}}</time></span>
-    {{- end}}</p>
-  <p class="hint">State is what the server last reported; a command never makes it Running.</p>
-  <ul class="checks">
-    {{range .Checks}}<li class="check check-{{.Status}}"><span class="check-name">{{.Name}}</span> <span class="check-status">{{.Status}}</span>{{if .Reason}} <span class="check-reason">{{.Reason}}</span>{{end}}</li>
-    {{end}}
-  </ul>
+  {{with .Join}}<p class="server-name"><strong>{{.Name}}</strong> <span class="muted">on {{$.Host}}</span></p>
+  {{if .Summary}}<p class="muted">{{.Summary}}</p>{{end}}{{end}}
+  <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span></p>
+  {{with .Join}}
+  <div class="join">
+    {{if .CMLink}}<p><a class="btn btn-primary" href="{{.CMLink}}">Join in Content Manager</a></p>{{end}}
+    {{if .Address}}<p class="copyline">Address <code id="address-{{$.ID}}">{{.Address}}</code> <button class="btn btn-ghost" type="button" data-copy="address-{{$.ID}}">Copy</button></p>{{end}}
+    {{if and .HasPassword (not .Password)}}<p class="muted">Password set on the server (too long to show here)</p>{{else if .HasPassword}}<details id="password-details-{{$.ID}}" class="reveal"><summary>Show password</summary>
+      <p class="copyline"><code id="password-{{$.ID}}">{{.Password}}</code> <button class="btn btn-ghost" type="button" data-copy="password-{{$.ID}}">Copy</button></p>
+    </details>{{else}}<p class="muted">No password</p>{{end}}
+    <div class="invite"><label for="invite-{{$.ID}}">Copy invite for friends</label>
+      <textarea id="invite-{{$.ID}}" class="invite-text" readonly rows="6">{{.Invite}}</textarea>
+      <button class="btn btn-ghost" type="button" data-copy="invite-{{$.ID}}">Copy invite</button></div>
+    <p class="players players-{{.Players}}">{{if eq .Players "yes"}}Players can join: Yes{{else if eq .Players "not-yet"}}Players can join: Not yet: {{.Reason}}{{else}}Players can join: Checking…{{end}}</p>
+    <p class="hint">Can't connect? Your friend must be on your tailnet: share this machine from the Tailscale admin console.</p>
+  </div>
+  {{else}}
+  <p class="muted">{{if .CanCommand}}Start the server to get a join link{{else}}The server is not running{{end}}</p>
+  {{end}}
+  {{/* Details are for owners and admins only. */}}
+  {{if .CanCommand}}<details id="details-{{.ID}}" class="details"><summary>Details</summary>
+    <p class="hint">State is what the server last reported; a command never makes it Running.</p>
+    <ul class="checks">
+      {{range .Checks}}<li class="check check-{{.Status}}"><span class="check-name">{{.Name}}</span> <span class="check-status">{{.Status}}</span>{{if .Reason}} <span class="check-reason">{{.Reason}}</span>{{end}}</li>
+      {{end}}
+    </ul>
+    <p><span class="connected">Connected: {{if .Connected}}yes{{else}}no{{end}}</span>
+    {{- if .LastSeen}} <span class="muted">Last seen <time datetime="{{.LastSeen}}" title="{{.LastSeen}}">{{.LastSeenAgo}}</time></span>{{end}}</p>
+  </details>{{end}}
 </div>{{end}}
