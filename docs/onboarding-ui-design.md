@@ -1,5 +1,7 @@
 # Onboarding UI Design
 
+> **Status (2026-12-12).** Still holds: single sign-in screen, dashboard with checklist, safe inline errors, server-side resume, separate setup and read-only sections, the visual system. Paused or superseded (issue #132): the hosting-access card, approval-state refresh, approval request form and the staged enrollment wizard are replaced by the Servers → Add server screen, where an owner claims the code printed by `hostd` (PR #145). The approval flow is paused behind `-hosting-requests` (issue #133, PR #139). Sign-in also offers built-in local accounts (PR #138).
+
 This design defines the interface and interaction boundaries for account onboarding, personal tenant creation, hosting-access approval, and resumable host enrollment. It is a tenant-safe setup experience; it does not grant infrastructure or instance lifecycle permissions.
 
 Superseded in part: tenant owners and team admins now operate their own server (see [the Linux VM platform design](linux-vm-platform-design.md), Reversed decisions).
@@ -44,6 +46,8 @@ The focused flow is less durable as a destination, while a dismissible modal can
 
 ### Hosting access presentation
 
+> **Paused (2026-12-12)**: shown only when `-hosting-requests` is on (issue #133, PR #139).
+
 Before approval, show a hosting-access card in a server-confirmed state with an explicit approval-request action. Do not expose host setup or lifecycle controls.
 
 | Option | User experience | Technical correctness | Risk | Cost | Result |
@@ -55,6 +59,8 @@ Before approval, show a hosting-access card in a server-confirmed state with an 
 Hiding the option is less informative, and starting setup before approval creates a false lifecycle state and unnecessary infrastructure work.
 
 ### Approval-state refresh
+
+> **Paused (2026-12-12)**: applies only when `-hosting-requests` is on (issue #133, PR #139).
 
 Use one server-confirmed state on each visit and a manual refresh action. Do not run automatic approval polling more frequently than the platform's dashboard minimum.
 
@@ -68,6 +74,8 @@ Notifications remain future infrastructure, and short dashboard polling adds cos
 
 ### Approval request form
 
+> **Paused and superseded (2026-12-12)**: there is no request form by default. Owners go straight to Servers → Add server (PR #145, issue #132).
+
 Collect a short team purpose, desired region, and the verified OIDC identity and tenant context. Do not collect legal identity, address, phone number, or payment details before they are needed.
 
 | Option | User experience | Technical correctness | Risk | Cost | Result |
@@ -79,6 +87,8 @@ Collect a short team purpose, desired region, and the verified OIDC identity and
 Purpose and region give operators enough context, while verified identity and tenant ownership preserve accountability.
 
 ### Host enrollment
+
+> **Superseded (2026-12-12)**: the staged wizard is replaced by the Add server screen, where the owner enters the pairing code from `hostd` (PR #145). The retained per-step results below are the original plan.
 
 Approved users enter a staged enrollment wizard that retains the result of each prerequisite before continuing.
 
