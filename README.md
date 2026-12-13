@@ -37,6 +37,64 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | Sign-in | Either built-in username and password accounts, for a small install that needs no separate provider, or OpenID Connect sign-in tested with the self-hosted [Autentico](https://github.com/eugenioenko/autentico) provider. Browser sign-in both ways; `hostd -client login` from a terminal needs OIDC. |
 | Backups | Online backup and safe restore of the `appd` database. |
 
+## Get started
+
+Four steps take you from nothing to a signed-in portal with a connected game server. You need a Linux host for `appd` and a Linux server for `hostd` (they can be the same machine), and a binary of each from a [release](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
+
+### 1. Run appd
+
+`appd` is the platform server. The smallest setup signs people in with built-in accounts and needs no other service:
+
+```sh
+appd -local-accounts -public-url https://appd.example.com \
+  -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/key.pem
+```
+
+- **HTTPS is required.** Browser sign-in uses `__Host-`/`Secure` cookies, so give `appd` one of: its own certificate (above), or a TLS proxy such as Caddy or nginx with `-trusted-proxy 127.0.0.1/32`.
+- **Tailnet only?** `tailscale cert` issues a real certificate for the machine's `.ts.net` name. See [Give appd HTTPS](deploy/linux/README.md#2-give-appd-https).
+- **Run it as a service** with `deploy/linux/install-appd.sh`: [Deploy appd](deploy/linux/README.md#deploy-appd).
+
+### 2. Redeem the bootstrap token
+
+With no platform admin yet, `appd` prints a one-time token at startup:
+
+```
+Bootstrap token (shown once, valid for 24h0m0s): <token>
+Redeem it at: https://appd.example.com/portal/bootstrap
+```
+
+Open that address, paste the token, choose a username and a password of 12 or more characters. You are now the first platform admin and signed in. The page then answers 404. Details: [Platform admins](#platform-admins).
+
+### 3. Add users
+
+On the `appd` host:
+
+```sh
+appd user add -db /var/lib/appd/appd.db -username alice   # prints a password once
+```
+
+Hand the password over; `appd user reset-password` issues a new one. Anyone you add gets a personal workspace and can create or join a team. More in [Local accounts](#local-accounts).
+
+### 4. Connect a game server
+
+On the Linux server that runs the game, install `hostd` and point it at `appd`, with no credential to copy:
+
+```sh
+sudo deploy/linux/install.sh --cfg my-server-cfg --agent-url https://appd.example.com
+journalctl -u hostd -f    # shows: Pair this server: enter code ABCD-EFGH in the portal
+```
+
+In the portal, an owner opens **Servers**, then **Add server**, types the code, checks the hostname and source address, names the server and presses **Claim**. The server appears on the Servers page, where owners start and stop it. The code lasts 10 minutes and works once. Details: [Pair a server with a code](#pair-a-server-with-a-code).
+
+- On a tailnet, `--agent-url` can be `http://<machine>.<tailnet>.ts.net:8090` when `appd` listens on its tailnet address (`-listen <tailnet-ip>:8090`; the default is loopback only). Plain `http://` is accepted only for loopback and tailnet hosts, and covers servers only: browsers still need HTTPS.
+- Without the installer, run `hostd -agent <url>` yourself; it saves the credential in `$STATE_DIRECTORY` (`/var/lib/hostd` under the shipped unit).
+
+### Advanced
+
+- **OpenID Connect** instead of built-in accounts, and `hostd -client login`: [Sign-in with OIDC](#sign-in-with-oidc).
+- **A credential instead of a code**, for automation: [Agent channel](#agent-channel) (`appd agent mint`) and [Enroll a server for a tenant](#enroll-a-server-for-a-tenant) (the enroll endpoint, with `install.sh --agent-credential-file`).
+- **Which transports `appd` accepts** for the agent channel (TLS, trusted proxy, tailnet): [Agent channel](#agent-channel).
+
 ## What's next
 
 Progress is tracked in GitHub milestones. Each milestone ends in something a person can use.
@@ -90,6 +148,8 @@ hostd ... -listen tailnet:8080 -allow-tailnet -admin-password-file /etc/hostd-ad
 
 ### Agent channel
 
+This is the reference for the channel and for credential-based enrollment. To connect a server the short way, see [Get started](#get-started).
+
 `hostd` never listens for `appd`; it dials out. A platform admin mints one credential per VM, `hostd` presents it, and `appd` takes the VM's identity from the credential, never from anything `hostd` sends.
 
 ```sh
@@ -126,7 +186,7 @@ curl -fsS -X POST https://appd.example.org/api/admin/tenants/7/servers \
 - `POST /api/admin/tenants/{id}/servers` takes a JSON body of exactly `name` (1 to 64 characters after trimming; unknown fields are rejected) and mints a credential bound to tenant `{id}`. The tenant must exist (404 otherwise). The response is the only time the credential is shown; `appd` stores just its SHA-256, returns `Cache-Control: no-store`, and never logs the secret. Deploy it to the server, e.g. `printf '%s\n' '<credential>' | sudo tee /etc/hostd-agent-credential && sudo chmod 600 /etc/hostd-agent-credential`.
 - `DELETE /api/admin/servers/{agentID}` revokes a credential (204; 404 for an unknown id). The agents service drops a revoked server's channel at once. Both admin endpoints are platform-admins only; a signed-in non-admin gets 403.
 - Tenant members read their own servers with `GET /api/tenants/{id}/servers`; anyone who is not a member gets 404. Each entry has `id`, `name`, `connected`, `state` (`Unknown` when the server is not reporting), `last_seen` when known, and staged enrollment `checks`: `connected` (pass when a channel is open), `ready` (pass when `Running`, otherwise `retry` with the reason), and `reachable` (reported as `retry`, "not reported over the channel yet", until hostd reports it). A revoked server leaves the list.
-- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL must be `https://` (plain `http://` only for `127.` or `localhost`; `install.sh` does not yet accept tailnet hosts, so add `-agent http://<tailnet-host>:<port>` to `hostd` by hand for that case). Re-running without the flags leaves an existing drop-in alone.
+- To enroll during install, pass `--agent-url` and `--agent-credential-file` to `deploy/linux/install.sh`. It installs the credential as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and adds `-agent URL -agent-credential-file /etc/hostd-agent-credential` to `hostd` through a systemd drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` itself is unchanged. The URL follows the same rule as `hostd -agent`: `https://`, or plain `http://` only for a loopback host, a tailnet IP or a `.ts.net` name. `--agent-url` alone pairs by code instead (see below). Re-running without the flags leaves an existing drop-in alone.
 
 #### Pair a server with a code
 
@@ -154,7 +214,7 @@ curl -fsS -X POST https://appd.example.org/api/tenants/7/servers/claim \
 ```
 
 - The hostname is the server's own word and is only a hint; the source address and time are what `appd` saw. Pairing is trust on first use: whoever holds the code and claims it gets the server's connection, so confirm the source address before claiming. Behind a trusted proxy the source address is the one the proxy appended to `X-Forwarded-For`.
-- The portal screen for this is a later change ([issue #132](https://github.com/zerosoul13/asetto-corsa-hosting/issues/132)); `appd agent mint` and the enroll endpoint above keep working for automation.
+- In the portal, a tenant owner (or a platform admin) opens Servers, then *Add server*, types the code, checks the hostname, source address and dial time on the confirm screen, names the server and presses *Claim*. It uses the same checks and the same 20 attempts a minute per user as the API, and a wrong or expired code gives the same generic error. Members who are not owners do not see the button. `appd agent mint` and the enroll endpoint above keep working for automation.
 
 ### Sign-in: local accounts or OIDC
 
@@ -225,6 +285,8 @@ appd -db /var/lib/appd/appd.db -tls-cert /etc/appd/cert.pem -tls-key /etc/appd/k
 
 ### Hosting requests
 
+The request step is **off by default** until provisioning exists (issue #47, issue #49). Start `appd` with `-hosting-requests` (it needs sign-in) to turn it on; without the flag, none of the routes below or the portal's request form, Requests page and navigation link exist, and they answer 404. The `hosting_requests` table, the store and the approval code stay, so turning the flag on brings back exactly the behaviour described here.
+
 A tenant owner or admin asks for hosting access with `POST /api/tenants/{id}/hosting-requests` and a JSON body of exactly `purpose` (1 to 500 characters) and `region` (one of `us-east`, `us-west`, `eu-west`, `eu-central`, `ap-southeast`); unknown fields are rejected. A tenant has at most one pending request (409 otherwise). Tenant members read their tenant's requests with `GET /api/tenants/{id}/hosting-requests`; anyone else gets 404.
 
 Platform admins list requests with `GET /api/admin/hosting-requests?state=pending` and decide them with `POST /api/admin/hosting-requests/{id}/approve` or `/deny`. Deciding a request that is no longer pending is 409. Signed-in users who are not platform admins get 403.
@@ -269,15 +331,16 @@ appd ... -platform-admins-file /etc/appd-platform-admins
 
 ### Portal
 
-With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell, plus a Requests page for platform admins. Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card and the request rows to partial updates.
+With sign-in on, `appd` serves a signed-in portal at `/portal/`: Overview, Servers, Team and Settings behind one persistent shell, plus, with `-hosting-requests`, a Requests page for platform admins (the request step is off by default, see [Hosting requests](#hosting-requests)). Signing in lands there, and an anonymous visit redirects to `/login`. Pages are server-rendered Go templates that work without JavaScript; [htmx](https://htmx.org) upgrades the hosting-access card and the request rows to partial updates.
 
 - Navigation and actions come from your role in the current workspace, read from the database on every request: your personal workspace by default, or another one you belong to with `?tenant=<id>`. A member never receives controls for actions they cannot perform, and the matching requests are refused with 403. Settings, for example, is for owners and admins only.
-- Platform admins get a Requests page at `/portal/admin/requests`: the pending hosting requests with the workspace, who asked, the purpose, region and date, and Approve and Deny buttons for each row. A pending, approved or denied filter narrows the list. The link appears in the navigation only for platform admins, which appd decides server-side from the database grant or the deprecated `-platform-admins-file`; everyone else gets 403, and deciding a request that is no longer pending shows "Already decided" with its state.
-- Approving or denying from the portal goes through the same service call as `POST /api/admin/hosting-requests/{id}/approve`, so the approval event is emitted once, after the decision is committed, by one implementation.
-- The Overview shows hosting access (the state of the workspace's request, when it was decided, and for a denied request the reminder that the workspace may ask again) and, for owners and admins, the form to ask for it. The Team page is described below.
+- With `-hosting-requests`, platform admins get a Requests page at `/portal/admin/requests`: the pending hosting requests with the workspace, who asked, the purpose, region and date, and Approve and Deny buttons for each row. A pending, approved or denied filter narrows the list. The link appears in the navigation only for platform admins, which appd decides server-side from the database grant or the deprecated `-platform-admins-file`; everyone else gets 403, and deciding a request that is no longer pending shows "Already decided" with its state.
+- With `-hosting-requests`, approving or denying from the portal goes through the same service call as `POST /api/admin/hosting-requests/{id}/approve`, so the approval event is emitted once, after the decision is committed, by one implementation.
+- With `-hosting-requests`, the Overview shows hosting access (the state of the workspace's request, when it was decided, and for a denied request the reminder that the workspace may ask again) and, for owners and admins, the form to ask for it. The Team page is described below.
 - A workspace switcher under the navigation lists every workspace you belong to, each linking to its Team page with `?tenant=<id>`. It appears only when you belong to more than one.
 - The Servers page lists the workspace's enrolled servers: each one's name, the state the server last reported (never a state a command assumed), whether it is connected, and the three enrollment checks (`connected`, `ready`, `reachable`) with pass, fail or retry and a reason. A workspace with no server says so instead of inventing one. The status of every server refreshes every 5 seconds through `GET /portal/servers/status?tenant=<id>`, a fragment behind the same sign-in and membership check as the page, so only the status region changes and a result message on the card is not lost.
 - Owners and admins get a Start and a Stop form on each server, labelled with the server's name. The buttons work without JavaScript; htmx upgrades them to swap that server's card in place. The role is re-read from the database on the post, so a member is refused with 403 even if they send it by hand; a server enrolled for another workspace is 404 and is never commanded. The result is stated plainly: `Start sent: <outcome>`, `Not sent: the server is not connected.`, `Sent, but no answer came back. It may have run; check the status.`, `Refused: this server's credential was revoked.`, `Busy: another command is still running.`, or `Refused: <reason>`. A command result never reads Running; only the observed state does.
+- Each server card also shows what is installed, such as `343 cars · 50 tracks`, linking to `/portal/servers/<id>/content?tenant=<id>`: tracks (name, layout count, author) and cars (name, author), sorted by name, each with a Kunos or Third-party badge and a `q` text filter (issue #18). The list comes from `hostd -content-dir`: hostd scans the game's content folder and sends it to `appd` over the agent channel in chunks of at most about 32 KiB, once the scan finishes and again on every reconnect; `appd` bounds it (5000 cars, 2000 tracks, 50 layouts per track, strings clipped to 128 bytes), keeps the last complete list per server in memory, and shows "Content not reported" for a server that never sent one (no `-content-dir`). Only members of the server's workspace can open the page; anyone else gets 404. An `appd` older than this release closes the channel on the unknown `inventory` frame, so upgrade `appd` before running `hostd` with `-content-dir` and `-agent`.
 - htmx 2.0.11 is vendored under `internal/app/portal/static/` and embedded in `appd`; it is never loaded from a CDN. Its SHA-256 is `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`, recorded in `htmx.min.js.sha256` and pinned by a test, so the file cannot change silently.
 - Every portal response sends `Content-Security-Policy` with `script-src 'self'` (no inline script, no `unsafe-eval`), `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Authenticated pages are `Cache-Control: no-store`.
 - Accessibility: skip link, landmarks, visible focus, labelled controls, `aria-current` on the active navigation item, notices announced with `role="status"`/`aria-live`, and everything reachable by keyboard.

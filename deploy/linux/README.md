@@ -21,6 +21,7 @@ You don't need the game's `content/` folder on the server. The example config te
 | `install-appd.sh` | Installs or updates `appd`, the platform server. See [Deploy appd](#deploy-appd). |
 | `appd.service` | systemd unit for `appd`. Its flags come from `/etc/appd/appd.env`. |
 | `examples/appd.env.example` | Template for `/etc/appd/appd.env`, with every flag sign-in and the agent channel need. |
+| `agent-url.sh` | Helpers `install.sh` sources to check `--agent-url` and write the agent drop-in. |
 | `hostd.service` | systemd unit. It runs `hostd` as the `acserver` user, which runs AssettoServer. |
 | `examples/cfg/server_cfg.ini` | Server name, track, sessions, ports and passwords. |
 | `examples/cfg/entry_list.ini` | One `[CAR_n]` slot per player. Players can only pick cars listed here. |
@@ -61,7 +62,7 @@ The installer:
 
 1. Checks the config first, and changes nothing if it is incomplete.
 2. Installs `libicu`, which AssettoServer needs, and creates the `acserver` system user.
-3. Downloads `hostd` (v0.1.1 by default, or `--hostd-version vX.Y.Z`), verifies it against the release's `SHA256SUMS`, and installs it to `/usr/local/bin/hostd`.
+3. Downloads `hostd` (v0.5.0 by default, or `--hostd-version vX.Y.Z`), verifies it against the release's `SHA256SUMS`, and installs it to `/usr/local/bin/hostd`.
 4. Downloads AssettoServer 0.0.54 for Linux, verifies its pinned checksum, and unpacks it to `/opt/assettoserver`.
 5. Installs the config to `/opt/assettoserver/cfg/`, readable only by `acserver`, since it holds your passwords.
 6. Installs and enables `hostd.service`, then starts it. `hostd` starts the game server.
@@ -134,7 +135,7 @@ Without `content/`, AssettoServer can't check players' car data, so the example 
 
 `install.sh` downloads AssettoServer from GitHub, so it needs outbound HTTPS. On a server without it, download both releases on another machine, copy them over, and follow [Manual install](#manual-install):
 
-- `hostd-v0.1.1-linux-amd64.tar.gz` and `SHA256SUMS` from this repository's [releases](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
+- `hostd-v0.5.0-linux-amd64.tar.gz` and `SHA256SUMS` from this repository's [releases](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
 - `assetto-server-linux-x64.tar.gz` from [AssettoServer v0.0.54](https://github.com/compujuckel/AssettoServer/releases/tag/v0.0.54).
 
 `install.sh --hostd-archive FILE` exists for a server that reaches AssettoServer's releases but not this repository's.
@@ -160,7 +161,7 @@ On a distribution without `apt-get`, do what `install.sh` does:
 Copy this folder to the host, then:
 
 ```bash
-sudo ./install-appd.sh --appd-version v0.3.0
+sudo ./install-appd.sh --appd-version v0.5.0
 ```
 
 On a host without GitHub access, download `appd-<tag>-linux-amd64.tar.gz` and `SHA256SUMS` from the same release and pass `--appd-archive FILE`. The script checks the checksum either way.
@@ -272,15 +273,27 @@ With local accounts, find a user id in `appd user list`. With OIDC, sign in once
 
 `-platform-admins-file` is deprecated. It still works read-only for this release, and appd logs a warning at startup when it is set, but you no longer need it to bootstrap. If you used it, list its identities, grant them with `appd admin grant`, then remove the flag from `appd.env` and the file. It will be removed in a future release, so do not set it in a new install.
 
-### 5. Connect an existing hostd
+### 5. Connect a game server
 
-Mint a credential on the `appd` host as the `appd` user, then give it to the game server. The full flow is in the README's [Agent channel](../../README.md#agent-channel) section.
+Pairing by code needs no credential file. On the game server, run the installer with the `appd` URL:
 
 ```bash
-sudo -u appd appd agent mint -db /var/lib/appd/appd.db -name vm-1 | sudo tee /tmp/vm-1.cred >/dev/null   # printed once
+sudo ./install.sh --cfg my-server-cfg --agent-url https://<public-host>:8443
+journalctl -u hostd -f     # Pair this server: enter code ABCD-EFGH in the portal, valid 10 minutes
 ```
 
-Move it to the game server and install it as `/etc/hostd-agent-credential`, mode 0600, owned by `acserver`. Then add `-agent https://<public-host>:8443 -agent-credential-file /etc/hostd-agent-credential` to the `hostd` command line and restart `hostd`. Delete `/tmp/vm-1.cred` from the `appd` host. Revoke with `appd agent revoke`.
+In the portal, an owner opens **Servers**, then **Add server**, enters the code, checks the hostname and source address, names the server and claims it. `hostd` saves the credential it receives as `/var/lib/hostd/agent-credential` (mode 0600). `hostd.service` sets `StateDirectory=hostd` for this, and the saved file survives restarts. To pair again, delete it. A code lasts 10 minutes; `sudo systemctl restart hostd` prints a new one.
+
+`--agent-url` accepts `https://`, or `http://` for a loopback host, a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or a `*.ts.net` name, such as `http://<machine>.<tailnet>.ts.net:8090`. Anything else is refused before the system is touched. The installer adds `-agent URL` to `hostd` through a drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` stays as shipped. See the README's [Get started](../../README.md#get-started) for the whole path.
+
+**Advanced: a minted credential.** For automation, mint a credential on the `appd` host (full flow in the README's [Agent channel](../../README.md#agent-channel)), copy it to the game server, and add it to the installer:
+
+```bash
+sudo -u appd appd agent mint -db /var/lib/appd/appd.db -name vm-1 > vm-1.cred   # printed once
+sudo ./install.sh --agent-url https://<public-host>:8443 --agent-credential-file vm-1.cred
+```
+
+The installer saves it as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and names it in the drop-in. `--agent-credential-file` without `--agent-url` is an error. Delete `vm-1.cred` from the `appd` host afterwards. Revoke with `appd agent revoke`.
 
 Back up the database with the [timer below](#back-up-and-restore-appd).
 
@@ -314,6 +327,6 @@ Run `./restore-drill.sh` to rehearse this end to end: it backs up a throwaway da
 
 ```bash
 sudo systemctl disable --now hostd
-sudo rm -rf /etc/systemd/system/hostd.service /usr/local/bin/hostd /opt/assettoserver
+sudo rm -rf /etc/systemd/system/hostd.service /etc/systemd/system/hostd.service.d /usr/local/bin/hostd /opt/assettoserver /var/lib/hostd
 sudo userdel acserver
 ```

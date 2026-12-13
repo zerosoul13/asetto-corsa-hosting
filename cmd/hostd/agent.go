@@ -79,18 +79,18 @@ var errEmptyCredential = errors.New("no credential in the file")
 // startAgent dials appd in the background when -agent is set, pairing first
 // when hostd has no credential yet, and returns the function that stops it and
 // waits.
-func startAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, log *slog.Logger) (stop func()) {
+func startAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, inventory func() (agent.Inventory, bool), log *slog.Logger) (stop func()) {
 	if cfg.agentURL == "" {
 		return func() {}
 	}
 	agentCtx, end := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); runAgent(agentCtx, cfg, sup, applier, log) }()
+	go func() { defer close(done); runAgent(agentCtx, cfg, sup, applier, inventory, log) }()
 	return func() { end(); <-done }
 }
 
 // runAgent pairs if needed, then keeps the agent channel up until ctx ends.
-func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, log *slog.Logger) {
+func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier agent.ConfigApplier, inventory func() (agent.Inventory, bool), log *slog.Logger) {
 	credential := cfg.agentCredential
 	if cfg.agentPairing {
 		var err error
@@ -101,7 +101,7 @@ func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier age
 			return
 		}
 	}
-	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Log: log}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Inventory: inventory, Log: log}
 	_ = ag.Run(ctx)
 }
 

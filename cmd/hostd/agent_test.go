@@ -58,6 +58,27 @@ func TestReadAgentCredentialRefusesSharedFile(t *testing.T) {
 	}
 }
 
+// A container secret is mounted 0400 and owned by the non-root user hostd runs
+// as (issue #129); Docker and Podman default to 0444, which hostd must refuse.
+func TestReadAgentCredentialContainerSecretModes(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("file modes are not enforced on Windows")
+	}
+	cred := strings.Repeat("z", 40)
+	got, err := readAgentCredential(writeCredentialFile(t, cred, 0o400))
+	if err != nil || got != cred {
+		t.Fatalf("mode 0400: got %q, %v; want the credential", got, err)
+	}
+	path := writeCredentialFile(t, cred, 0o600)
+	if chmodErr := os.Chmod(path, 0o444); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	_, err = readAgentCredential(path)
+	if err == nil || !strings.Contains(err.Error(), "0444") || !strings.Contains(err.Error(), "chmod 600") {
+		t.Fatalf("mode 0444: error = %v, want the permissions message naming 0444 and chmod 600", err)
+	}
+}
+
 func TestParseConfigAgentFlags(t *testing.T) {
 	base := []string{"-server-path", "/srv/ac/acServer"}
 	credFile := writeCredentialFile(t, strings.Repeat("y", 40), 0o600)
@@ -91,7 +112,7 @@ func TestStartAgentRunsUntilStopped(t *testing.T) {
 	_ = ln.Close() // nothing listens: every dial is refused
 	sup := lifecycle.New(lifecycletest.NewAdapter(t), slog.New(slog.DiscardHandler), time.Now)
 	cfg := config{agentURL: "http://" + addr, agentCredential: strings.Repeat("ab", 4) + "." + strings.Repeat("cd", 22)}
-	stop := startAgent(t.Context(), cfg, sup, nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), cfg, sup, nil, nil, slog.New(slog.DiscardHandler))
 	done := make(chan struct{})
 	go func() { stop(); close(done) }()
 	select {
@@ -102,6 +123,6 @@ func TestStartAgentRunsUntilStopped(t *testing.T) {
 }
 
 func TestStartAgentIsANoOpWithoutAgentURL(t *testing.T) {
-	stop := startAgent(t.Context(), config{}, nil, nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), config{}, nil, nil, nil, slog.New(slog.DiscardHandler))
 	stop() // must not block or panic
 }

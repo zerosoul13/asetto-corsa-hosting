@@ -2,7 +2,7 @@
 # Install or update hostd and AssettoServer on an existing Linux server.
 #
 # Usage: sudo ./install.sh [--cfg DIR] [--hostd-archive FILE | --hostd-version vX.Y.Z]
-#                        [--agent-url URL --agent-credential-file FILE]
+#                        [--agent-url URL [--agent-credential-file FILE]]
 #
 #   --cfg DIR             Install server_cfg.ini, entry_list.ini and extra_cfg.yml
 #                         from DIR. Needed on the first install; on later runs the
@@ -11,24 +11,32 @@
 #                         release's SHA256SUMS in the same folder. For servers
 #                         that can't reach GitHub.
 #   --hostd-version TAG   hostd release to download (default below).
-#   --agent-url URL       appd base URL to enroll this server with (issue #61).
-#                         Needs --agent-credential-file; together they add
-#                         -agent and -agent-credential-file to hostd.service
-#                         through a systemd drop-in, leaving the unit itself alone.
+#   --agent-url URL       appd base URL to connect this server to (issues #61, #132).
+#                         On its own, hostd pairs by code: it prints a code to
+#                         `journalctl -u hostd -f`, and an owner enters it in the
+#                         portal under Servers -> Add server. With
+#                         --agent-credential-file it uses that credential instead.
+#                         Either way it is added to hostd through a systemd
+#                         drop-in, leaving hostd.service itself alone. The URL
+#                         must be https://, or http:// for a loopback host, a
+#                         Tailscale address or a *.ts.net name.
 #   --agent-credential-file FILE
-#                         credential minted for this server by a platform admin;
-#                         installed as /etc/hostd-agent-credential (mode 600).
+#                         credential minted for this server by a platform admin
+#                         (needs --agent-url); installed as
+#                         /etc/hostd-agent-credential (mode 600).
 #
 # Safe to re-run: it converges to the same end state, and restarts hostd only
 # when something it installs changed. Tested on Ubuntu 24.04. See README.md.
 set -euo pipefail
 
-HOSTD_VERSION="v0.1.1"
+HOSTD_VERSION="v0.5.0"
 REPO="zerosoul13/asetto-corsa-hosting"
 # AssettoServer is pinned with its checksum: its releases publish no SHA256SUMS.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./assettoserver.env
 source "$HERE/assettoserver.env"
+# shellcheck source=./agent-url.sh
+source "$HERE/agent-url.sh"
 
 PREFIX="/opt/assettoserver"
 BIN="/usr/local/bin/hostd"
@@ -57,23 +65,21 @@ done
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# A credential file needs a URL to go with it; a URL alone means pair by code.
+# The URL must not send a credential in clear text except over loopback or the
+# tailnet. Check first, before anything else, so a wrong flag fails fast.
+if [[ -n "$agent_credential_file" && -z "$agent_url" ]]; then
+  die "--agent-credential-file needs --agent-url"
+fi
+if [[ -n "$agent_url" ]]; then
+  url_error="$(agent_url_error "$agent_url")" || die "$url_error"
+  [[ -z "$agent_credential_file" || -f "$agent_credential_file" ]] || die "$agent_credential_file not found"
+fi
+
 [[ $EUID -eq 0 ]] || die "run as root (sudo $0 ...)"
 [[ "$(uname -m)" == "x86_64" ]] || die "only x86_64 is supported (got $(uname -m))"
 command -v apt-get >/dev/null || die "apt-get not found: on other distributions install libicu, curl and tar, then follow README.md by hand"
 [[ -f "$HERE/hostd.service" ]] || die "hostd.service not found next to this script"
-
-# The two enrollment flags go together, and the URL must not send the credential
-# in clear text except to a loopback appd. Check before touching the system.
-if [[ -n "$agent_url" || -n "$agent_credential_file" ]]; then
-  [[ -n "$agent_url" && -n "$agent_credential_file" ]] ||
-    die "--agent-url and --agent-credential-file must be given together"
-  case "$agent_url" in
-    https://*) ;;
-    http://127.*|http://localhost*) ;;
-    *) die "--agent-url must start with https:// (http:// is only allowed for 127.* or localhost), got: $agent_url" ;;
-  esac
-  [[ -f "$agent_credential_file" ]] || die "$agent_credential_file not found"
-fi
 
 # Check the config before touching the system, so a bad --cfg changes nothing.
 if [[ -n "$cfg_dir" ]]; then
@@ -154,22 +160,27 @@ fi
 
 # Enrollment lives in a drop-in, so hostd.service stays exactly as shipped. A
 # drop-in cannot append to ExecStart, so it clears it and restates the shipped
-# line with -agent and the credential file added. Without the flags the drop-in
-# is left as it is.
+# line with -agent added, plus -agent-credential-file when one was given. Without
+# --agent-url the drop-in is left as it is.
+paired_by_code=0
 if [[ -n "$agent_url" ]]; then
-  log "Enrolling this server with appd at $agent_url"
-  if ! cmp -s "$agent_credential_file" "$CREDENTIAL_DEST"; then
-    install -m 600 -o "$SERVICE_USER" "$agent_credential_file" "$CREDENTIAL_DEST"; changed=1
+  log "Connecting this server to appd at $agent_url"
+  if [[ -n "$agent_credential_file" ]]; then
+    if ! cmp -s "$agent_credential_file" "$CREDENTIAL_DEST"; then
+      install -m 600 -o "$SERVICE_USER" "$agent_credential_file" "$CREDENTIAL_DEST"; changed=1
+    else
+      chown "$SERVICE_USER" "$CREDENTIAL_DEST"
+      chmod 600 "$CREDENTIAL_DEST"
+    fi
   else
-    chown "$SERVICE_USER" "$CREDENTIAL_DEST"
-    chmod 600 "$CREDENTIAL_DEST"
+    paired_by_code=1
   fi
   install -d -m 755 "$DROPIN_DIR"
   exec_line="$(sed -n 's/^ExecStart=//p' "$HERE/hostd.service")"
   [[ -n "$exec_line" ]] || die "hostd.service has no ExecStart line"
   rendered="$(mktemp)"
-  printf '[Service]\nExecStart=\nExecStart=%s -agent %s -agent-credential-file %s\n' \
-    "$exec_line" "$agent_url" "$CREDENTIAL_DEST" > "$rendered"
+  render_agent_dropin "$exec_line" "$agent_url" \
+    "$([[ -n "$agent_credential_file" ]] && echo "$CREDENTIAL_DEST")" > "$rendered"
   if ! cmp -s "$rendered" "$DROPIN"; then
     install -m 644 "$rendered" "$DROPIN"; changed=1
   fi
@@ -184,6 +195,10 @@ if (( changed )) || ! systemctl is-active -q hostd; then
   systemctl restart hostd
 else
   log "Nothing changed; hostd keeps running"
+fi
+
+if (( paired_by_code )); then
+  log "Pair this server: run 'journalctl -u hostd -f' to see its code, then enter it in the portal under Servers -> Add server (a code lasts 10 minutes; 'systemctl restart hostd' prints a new one)"
 fi
 
 log "Waiting for the game server to report ready"

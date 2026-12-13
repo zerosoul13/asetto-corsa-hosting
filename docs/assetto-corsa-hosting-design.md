@@ -1,5 +1,7 @@
 # Assetto Corsa Hosting Platform Proof of Concept
 
+> **Status (2026-12-12).** Still holds: `hostd` lifecycle service, outbound-only agent, serialized idempotent lifecycle, Tailscale-first game traffic, CI gates. Reversed or parked (issue #132): the rejection of platform-managed credentials is reversed by built-in local accounts (PR #138, OIDC now optional), and Proxmox/VM-per-tenant hosting is parked in favor of bring your own server (issue #47, issue #49). North star and the full list: [the Linux VM platform design](linux-vm-platform-design.md).
+
 ## Summary
 
 Build the first component as a Go-based Windows host lifecycle service for one Assetto Corsa server process, with a local-only UI for start, stop, retry, and observed status. Windows is the immediate proof-of-concept runtime; Linux VMs are the intended service-provider hosting target for scale, subject to a feasibility review of game-server compatibility and provider operations. Keep lifecycle orchestration behind a portable process adapter so the Windows proof does not preclude a Linux host implementation. The host process is the source of truth: commands are serialized and idempotent, and the UI reports Running only after the process is observed ready (alive, and past its configured readiness check when one is set). Later components add an outbound-authenticated host agent, a cloud control plane, and an OIDC-protected tenant panel that shows only each tenant's own instance status. Private game traffic should use Tailscale; manual public port forwarding is a separate, explicit opt-in for networks where Tailscale is unavailable. CI must check a bounded TLA+ lifecycle model, service-to-UI integration behavior, targeted mutation tests, and low-noise lifecycle telemetry. From the first Go component, GitHub Actions should run on an isolated private Linux self-hosted runner and make Go, integration, formal, mutation, and security checks required pull-request gates. See [the GitHub Actions quality-gates design](github-actions-quality-gates-design.md) for runner trust and network controls. The first increment does not include tenant control actions, multi-instance hosting, mods, or cloud configuration backups.
@@ -80,7 +82,7 @@ Use an external OpenID Connect (OIDC) identity provider for the tenant panel. Ma
 | B. Platform-managed email and password accounts | mixed | mixed | mixed | good |
 | C. Shared tenant invitation secret | poor | poor | poor | good |
 
-B lost because operating credentials adds implementation and security responsibility. C lost because a shared secret does not provide individual identity or reliable tenant ownership. The OIDC integration effort remains a cost to manage by using one provider and a standard library.
+B lost because operating credentials adds implementation and security responsibility. *(Reversed 2026-12-12: built-in local accounts with argon2id ship as the default, `appd -local-accounts`, PR #138, because a self-hosted community should not need an external provider. OIDC is optional.)* C lost because a shared secret does not provide individual identity or reliable tenant ownership. The OIDC integration effort remains a cost to manage by using one provider and a standard library.
 
 ### One instance per host initially
 

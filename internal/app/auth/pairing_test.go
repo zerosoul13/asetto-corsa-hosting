@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 )
 
 // fakePairing is the waiting servers a test controls.
@@ -222,6 +224,16 @@ func TestClaimValidatesBeforeSpendingTheCode(t *testing.T) {
 	}
 }
 
+func TestMalformedBodyDoesNotRevealTheTenantToStrangers(t *testing.T) {
+	e := newPairEnv(t)
+	if code, _ := e.claim(e.carol, e.team, `code=ABCD-EFGH`); code != http.StatusNotFound {
+		t.Fatalf("stranger with a bad body: status = %d, want 404", code)
+	}
+	if code, _ := e.lookup(e.bob, e.team, `not json`); code != http.StatusForbidden {
+		t.Fatalf("member with a bad body: status = %d, want 403", code)
+	}
+}
+
 func TestDeliveryAndMintFailuresAreNotInvalidCodes(t *testing.T) {
 	e := newPairEnv(t)
 	e.pairing.failure = agents.ErrPairDelivery
@@ -278,5 +290,86 @@ func TestPairingRoutesAreOffWithoutAChannelAndNeverLogTheCode(t *testing.T) {
 	}
 	if code, _ := e.lookup(e.alice, e.team, goodClaim); code != http.StatusNotFound {
 		t.Fatalf("lookup without a channel = %d, want 404", code)
+	}
+}
+
+// LookupPair and ClaimPair are what the portal calls, so they carry the
+// authorization, the attempt budget and the generic error themselves.
+func TestPairMethodsAuthorizeAndAnswerGenerically(t *testing.T) {
+	e := newPairEnv(t)
+	user := func(subject string, id int64) store.User {
+		return store.User{ID: id, Issuer: e.idp.Issuer, Subject: subject}
+	}
+	owner, member, stranger := user("alice", e.aliceID), user("bob", e.bobID), user("carol", e.carolID)
+	root := user("root", e.userID(e.root))
+	ctx := t.Context()
+
+	tests := []struct {
+		name string
+		who  store.User
+		team int64
+		code string
+		want error
+	}{
+		{"owner", owner, e.team, "ABCD-EFGH", nil},
+		{"platform admin outside the team", root, e.team, "ABCD-EFGH", nil},
+		{"member", member, e.team, "ABCD-EFGH", tenant.ErrForbidden},
+		{"stranger", stranger, e.team, "ABCD-EFGH", store.ErrNotFound},
+		{"admin on a missing tenant", root, 9999, "ABCD-EFGH", store.ErrNotFound},
+		{"wrong code", owner, e.team, "NOPE-NOPE", agents.ErrInvalidCode},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := e.svc.LookupPair(ctx, tt.who, tt.team, tt.code)
+			if !errors.Is(err, tt.want) || (tt.want == nil && info.Hostname != "gamebox") {
+				t.Errorf("LookupPair = %+v, %v; want %v", info, err, tt.want)
+			}
+			_, err = e.svc.ClaimPair(ctx, tt.who, tt.team, "WRONG-CODE", "box")
+			if tt.want == nil || errors.Is(tt.want, agents.ErrInvalidCode) {
+				tt.want = agents.ErrInvalidCode
+			}
+			if !errors.Is(err, tt.want) {
+				t.Errorf("ClaimPair with a wrong code = %v, want %v", err, tt.want)
+			}
+		})
+	}
+	if len(e.pairing.claimed()) != 0 {
+		t.Error("a refused call claimed a server")
+	}
+}
+
+func TestClaimPairValidatesTheNameAndSpendsOneBudget(t *testing.T) {
+	e := newPairEnv(t)
+	owner := store.User{ID: e.aliceID, Issuer: e.idp.Issuer, Subject: "alice"}
+	if _, err := e.svc.ClaimPair(t.Context(), owner, e.team, "ABCD-EFGH", "  "); !errors.Is(err, ErrInvalidServerName) {
+		t.Fatalf("blank name = %v", err)
+	}
+	id, err := e.svc.ClaimPair(t.Context(), owner, e.team, "ABCD-EFGH", "  Race box ")
+	if err != nil || id != "agent-42" {
+		t.Fatalf("claim = %q, %v", id, err)
+	}
+	if got := e.pairing.claimed(); len(got) != 1 || got[0].name != "Race box" || got[0].tenantID != e.team {
+		t.Fatalf("claims = %+v", got)
+	}
+	var limited error
+	for range 40 {
+		if _, limited = e.svc.LookupPair(t.Context(), owner, e.team, "NOPE-NOPE"); errors.Is(limited, ErrPairRateLimited) {
+			break
+		}
+	}
+	if !errors.Is(limited, ErrPairRateLimited) {
+		t.Fatalf("40 lookups were never limited: %v", limited)
+	}
+	if _, err = e.svc.ClaimPair(t.Context(), owner, e.team, "ABCD-EFGH", "x"); !errors.Is(err, ErrPairRateLimited) {
+		t.Errorf("claim while limited = %v", err)
+	}
+}
+
+func TestPairMethodsAreOffWithoutAChannel(t *testing.T) {
+	e := newPairEnv(t)
+	e.svc.cfg.Pairing = nil
+	owner := store.User{ID: e.aliceID, Issuer: e.idp.Issuer, Subject: "alice"}
+	if _, err := e.svc.LookupPair(t.Context(), owner, e.team, "ABCD-EFGH"); !errors.Is(err, ErrPairingOff) {
+		t.Errorf("LookupPair = %v", err)
 	}
 }

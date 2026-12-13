@@ -409,3 +409,25 @@ func TestApprovalEventOutlivesTheRequest(t *testing.T) {
 		t.Fatalf("event context err = %v, want a live context", got.err)
 	}
 }
+
+// The request step is off unless appd runs with -hosting-requests: none of its
+// routes exist, while the rest of the API still answers.
+func TestHostingRequestAPIIs404WhenTheFlagIsOff(t *testing.T) {
+	e := newEnvHosting(t, false)
+	token := e.idp.AccessToken()
+	if rec := bearerRequest(t, e.h, token, http.MethodGet, "/api/me", ""); rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/me = %d, the rest of the API must keep working", rec.Code)
+	}
+	tenantID := itoa(e.tenantOf(token))
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/tenants/" + tenantID + "/hosting-requests"},
+		{http.MethodGet, "/api/tenants/" + tenantID + "/hosting-requests"},
+		{http.MethodGet, "/api/admin/hosting-requests"},
+		{http.MethodPost, "/api/admin/hosting-requests/1/approve"},
+		{http.MethodPost, "/api/admin/hosting-requests/1/deny"},
+	} {
+		if rec := bearerRequest(t, e.h, token, route.method, route.path, `{"purpose":"x","region":"us-east"}`); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", route.method, route.path, rec.Code)
+		}
+	}
+}

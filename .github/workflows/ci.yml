@@ -40,6 +40,7 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      container: ${{ steps.classify.outputs.container }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,24 +54,30 @@ jobs:
           set -euo pipefail
           if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "container=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           changed_files="$RUNNER_TEMP/docs-only-changes"
           git diff --no-renames --name-only -z "$BASE_SHA" "$GITHUB_SHA" > "$changed_files"
           docs_only=true
+          container=false
           has_changes=false
           while IFS= read -r -d '' path; do
             has_changes=true
             case "$path" in
+              deploy/container/*|cmd/hostd/*|deploy/linux/assettoserver.env|.github/workflows/ci.yml) container=true ;;
+            esac
+            case "$path" in
               *.md|*.markdown|*.mdx|*.rst|*.adoc) ;;
-              *) docs_only=false; break ;;
+              *) docs_only=false ;;
             esac
           done < "$changed_files"
           if [[ "$has_changes" != true ]]; then
             docs_only=false
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "container=$container" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint
@@ -161,6 +168,26 @@ jobs:
           cache: false
       - name: Smoke-test hostd with AssettoServer
         run: bash deploy/linux/smoke-test.sh
+
+  # Builds the container image (no push) and runs it with examples/cfg. Only for
+  # changes that can affect it. Not on the self-hosted runner: that runner is
+  # itself a rootless, cap-dropped Podman container with no container engine
+  # inside, so it cannot build or run images. A GitHub-hosted runner has Docker.
+  # No secrets, read-only token. Not a required check (see .github/rulesets/main.json).
+  container-smoke:
+    name: container-smoke
+    needs: changes
+    if: needs.changes.outputs.container == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image and smoke-test it
+        run: bash deploy/container/smoke-test.sh
 
   tla:
     name: tla

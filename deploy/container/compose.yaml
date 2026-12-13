@@ -1,0 +1,49 @@
+# Mode A: public or LAN (issue #129). The game ports are published one-to-one
+# (same number inside and out): an invite link carries the port and Content
+# Manager connects to it directly. For a server that is not exposed to the
+# internet, prefer compose.tailscale.yaml (see README.md).
+#
+# Build context is the repository root; check out the release tag you want, then:
+#   docker compose -f deploy/container/compose.yaml up -d --build
+#
+# If you change the ports in cfg/server_cfg.ini, change them here too.
+name: hostd
+services:
+  hostd:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Containerfile
+      args:
+        GO_VERSION: "1.27.5" # keep in step with .go-version
+    image: hostd:local
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    ports:
+      - "9600:9600/udp"
+      - "9600:9600/tcp"
+      - "8081:8081/tcp"
+    volumes:
+      # server_cfg.ini, entry_list.ini, extra_cfg.yml: start from deploy/linux/examples/cfg.
+      # Must also hold data_track_params.ini, see README.md.
+      - ./cfg:/opt/assettoserver/cfg:ro
+      # admins.txt, logs, cache and hostd's state (the paired credential).
+      - state:/var/lib/assettoserver
+      # Custom cars and tracks (optional); also add -content-dir, see README.md.
+      # - ./content:/opt/assettoserver/content:ro
+    # Join appd by pairing (default): add the flag below, then read the code
+    # from `docker compose logs hostd` and enter it in the portal.
+    # command: [<default flags>, "-agent", "https://appd.example.com"]
+    # Automation: mount a minted credential as a 0400 secret owned by 10001.
+    # secrets: [agent]
+
+volumes:
+  state:
+
+# secrets:
+#   agent:
+#     file: ./agent-credential # sudo install -o 10001 -g 10001 -m 0400 ...

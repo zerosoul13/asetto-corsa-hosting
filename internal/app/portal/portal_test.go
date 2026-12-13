@@ -82,6 +82,9 @@ func asPlatformAdmin(events *fakeEvents) configure {
 	}
 }
 
+// hostingOff runs appd as it does by default: without -hosting-requests.
+func hostingOff(c *auth.Config, _ *authtest.Provider) { c.HostingRequests = false }
+
 // newEnv serves the portal behind real sign-in. member makes the signed-in
 // user a plain member of their tenant instead of its owner.
 func newEnv(t *testing.T, member bool, edits ...configure) *env {
@@ -121,7 +124,7 @@ func newEnvFull(t *testing.T, member bool, base string, log *slog.Logger, opts [
 	}
 	cfg := auth.Config{
 		Issuer: idp.Issuer, ClientID: authtest.WebClientID, ClientSecret: idp.ClientSecret,
-		Audience: authtest.AccessAudience, PublicURL: publicURL,
+		Audience: authtest.AccessAudience, PublicURL: publicURL, HostingRequests: true,
 	}
 	for _, edit := range edits {
 		edit(&cfg, idp)
@@ -129,6 +132,9 @@ func newEnvFull(t *testing.T, member bool, base string, log *slog.Logger, opts [
 	svc, err := auth.New(cfg, db, log)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.HostingRequests {
+		opts = append(opts, portal.WithHostingRequests())
 	}
 	var st portal.Store = db
 	if member {
@@ -821,5 +827,55 @@ func TestAnonymousRequestsPageSendsToLogin(t *testing.T) {
 	rec := e.serve(http.MethodGet, "/portal/admin/requests", nil, "")
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
 		t.Fatalf("anonymous = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// Without -hosting-requests the request step is paused until provisioning
+// exists (issue #47, issue #49): the portal serves none of its routes and shows
+// none of its UI, for every role.
+func TestHostingRequestStepIsOffByDefault(t *testing.T) {
+	for _, role := range []string{"owner", "member", "platform admin"} {
+		var e *env
+		switch role {
+		case "owner":
+			e = newEnv(t, false, hostingOff)
+		case "member":
+			e = newEnv(t, true, hostingOff)
+		default:
+			e = newEnv(t, false, hostingOff, asPlatformAdmin(nil))
+		}
+		hdr := map[string]string{"Origin": publicURL}
+		for _, target := range []string{"/portal/admin/requests", "/portal/admin/requests?state=approved", "/portal/fragments/hosting-access"} {
+			if code, _ := e.get(target, nil); code != http.StatusNotFound {
+				t.Errorf("%s: GET %s = %d, want 404", role, target, code)
+			}
+		}
+		for _, target := range []string{"/portal/hosting-requests", "/portal/admin/requests/1/approve", "/portal/admin/requests/1/deny"} {
+			if rec := e.post(target, url.Values{"purpose": {"x"}, "region": {"us-east"}}, hdr); rec.Code != http.StatusNotFound {
+				t.Errorf("%s: POST %s = %d, want 404", role, target, rec.Code)
+			}
+		}
+		for _, page := range pages {
+			code, body := e.get(page, nil)
+			if code != http.StatusOK {
+				continue
+			}
+			for _, gone := range []string{"Hosting access", "Request hosting access", "hosting-requests", `name="purpose"`, "/portal/admin/requests", ">Requests<"} {
+				if strings.Contains(body, gone) {
+					t.Errorf("%s: %s still shows %q", role, page, gone)
+				}
+			}
+		}
+	}
+}
+
+// With the flag on, the same admin sees the UI that is hidden above.
+func TestHostingRequestStepIsOnWithTheFlag(t *testing.T) {
+	e := newEnv(t, false, asPlatformAdmin(nil))
+	_, body := e.get("/portal/", nil)
+	for _, want := range []string{"Hosting access", `name="purpose"`, `href="/portal/admin/requests"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("overview with the flag on lacks %q", want)
+		}
 	}
 }

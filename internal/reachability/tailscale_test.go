@@ -85,6 +85,25 @@ func TestTailscaleCLIStatus(t *testing.T) {
 		}
 	})
 
+	t.Run("socket is passed as a global flag before the subcommand", func(t *testing.T) {
+		var gotArgs []string
+		cli := TailscaleCLI{
+			Path:   "/test/tailscale",
+			Socket: "/var/run/ts/tailscaled.sock",
+			Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				gotArgs = args
+				return []byte(`{"BackendState":"Running","Self":{"TailscaleIPs":["100.64.0.2"]}}`), nil
+			},
+		}
+		if _, err := cli.Status(context.Background()); err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		want := []string{"--socket=/var/run/ts/tailscaled.sock", "status", "--json"}
+		if !reflect.DeepEqual(gotArgs, want) {
+			t.Errorf("Run called with %v, want %v", gotArgs, want)
+		}
+	})
+
 	t.Run("command error is observed state", func(t *testing.T) {
 		cli := TailscaleCLI{
 			Path: "/test/tailscale",

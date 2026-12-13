@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
@@ -97,5 +99,79 @@ func TestCodecRejectsUnknownAndOversizedApplyPayloadFields(t *testing.T) {
 				t.Fatal("Read accepted an invalid apply payload")
 			}
 		})
+	}
+}
+
+func bigInventory(cars, tracks int) Inventory {
+	var inv Inventory
+	for i := range cars {
+		inv.Cars = append(inv.Cars, InventoryCar{
+			ID: fmt.Sprintf("car_%04d", i), Name: fmt.Sprintf("Car number %d with a long name", i),
+			Author: "Some Author", Version: "1.2", Origin: OriginThirdParty,
+		})
+	}
+	for i := range tracks {
+		inv.Tracks = append(inv.Tracks, InventoryTrack{
+			ID: fmt.Sprintf("track_%03d", i), Name: fmt.Sprintf("Track %d", i), Author: "Author",
+			Layouts: []string{"gp", "short", "club"}, Origin: OriginKunos,
+		})
+	}
+	return inv
+}
+
+func TestInventoryFramesRoundTripEveryFrameUnderTheLimit(t *testing.T) {
+	inv := bigInventory(1000, 50)
+	frames := InventoryFrames(inv)
+	if len(frames) < 2 {
+		t.Fatalf("1000 cars fit in %d frame; the test must exercise chunking", len(frames))
+	}
+	var wire bytes.Buffer
+	w := NewCodec(nil, &wire)
+	for _, f := range frames {
+		before := wire.Len()
+		if err := w.Write(f); err != nil {
+			t.Fatal(err)
+		}
+		if n := wire.Len() - before; n > MaxFrameBytes*3/4 {
+			t.Errorf("frame %d is %d bytes; want well under %d", f.Part, n, MaxFrameBytes)
+		}
+	}
+	r := NewCodec(&wire, nil)
+	var got Inventory
+	for i := range frames {
+		f, err := r.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Type != TypeInventory || f.Part != i || f.Parts != len(frames) || f.Batch != frames[0].Batch {
+			t.Fatalf("frame %d = type %q part %d/%d batch %q", i, f.Type, f.Part, f.Parts, f.Batch)
+		}
+		got.Cars = append(got.Cars, f.Cars...)
+		got.Tracks = append(got.Tracks, f.Tracks...)
+	}
+	if !reflect.DeepEqual(got, inv) {
+		t.Fatalf("round trip lost data: %d cars, %d tracks", len(got.Cars), len(got.Tracks))
+	}
+}
+
+func TestInventoryFramesEmptyIsOnePartAndBoundsAreApplied(t *testing.T) {
+	frames := InventoryFrames(Inventory{})
+	if len(frames) != 1 || frames[0].Part != 0 || frames[0].Parts != 1 || len(frames[0].Cars) != 0 {
+		t.Fatalf("empty inventory frames = %+v", frames)
+	}
+	long := strings.Repeat("é", 200)
+	inv := Inventory{Cars: []InventoryCar{{ID: long, Name: long}}, Tracks: []InventoryTrack{{ID: "t", Layouts: make([]string, 80)}}}
+	f := InventoryFrames(inv)[0]
+	if len(f.Cars[0].ID) > MaxInventoryStringBytes || !utf8.ValidString(f.Cars[0].ID) || len(f.Tracks[0].Layouts) != MaxInventoryLayouts {
+		t.Fatalf("bounds not applied: id %d bytes, %d layouts", len(f.Cars[0].ID), len(f.Tracks[0].Layouts))
+	}
+}
+
+func TestCodecSkippableErrorsAreBadFrames(t *testing.T) {
+	for name, line := range map[string]string{"garbled": "{nope", "no type": `{"state":"x"}`} {
+		_, err := NewCodec(strings.NewReader(line+"\n"), nil).Read()
+		if !errors.Is(err, ErrBadFrame) {
+			t.Errorf("%s: err = %v, want ErrBadFrame", name, err)
+		}
 	}
 }

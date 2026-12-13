@@ -1,0 +1,50 @@
+{{define "content"}}
+{{with .Content}}
+<h1 id="page-title">Content on {{.ServerName}}</h1>
+<p><a href="/portal/servers?tenant={{id .TenantID}}">Back to servers</a></p>
+{{if not .Reported}}
+<section class="card" aria-labelledby="content-empty-title">
+  <h2 id="content-empty-title" class="card-title">Installed content</h2>
+  <p class="placeholder">Content not reported. Start hostd on this server with <code>-content-dir</code> pointing at the game's content folder.</p>
+</section>
+{{else}}
+<section class="card" aria-labelledby="content-filter-title">
+  <h2 id="content-filter-title" class="card-title">{{.Summary}}</h2>
+  {{if .ReportedAt}}<p class="muted">Reported <time datetime="{{.ReportedAt}}">{{.ReportedAt}}</time></p>{{end}}
+  <form class="form" method="get" action="/portal/servers/{{.ServerID}}/content" role="search">
+    <input type="hidden" name="tenant" value="{{id .TenantID}}">
+    <p>
+      <label for="content-q">Filter by name, id or author</label>
+      <input id="content-q" name="q" type="search" value="{{.Query}}" maxlength="100" autocomplete="off">
+      <button class="btn btn-primary" type="submit">Filter</button>
+      {{if .Query}}<a class="btn btn-ghost" href="/portal/servers/{{.ServerID}}/content?tenant={{id .TenantID}}">Clear</a>{{end}}
+    </p>
+  </form>
+</section>
+<section class="card" aria-labelledby="tracks-title">
+  <h2 id="tracks-title" class="card-title">Tracks ({{len .Tracks}}{{if .Query}} of {{.TracksTotal}}{{end}})</h2>
+  {{if .Tracks}}
+  <table class="table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Layouts</th><th scope="col">Author</th><th scope="col">Origin</th></tr></thead>
+    <tbody>
+    {{range .Tracks}}<tr><td>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</td><td>{{.Layouts}}</td><td>{{.Author}}</td><td><span class="badge">{{.Origin}}</span></td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="placeholder">No tracks{{if .Query}} match the filter{{end}}.</p>{{end}}
+</section>
+<section class="card" aria-labelledby="cars-title">
+  <h2 id="cars-title" class="card-title">Cars ({{len .Cars}}{{if .Query}} of {{.CarsTotal}}{{end}})</h2>
+  {{if .Cars}}
+  <table class="table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Author</th><th scope="col">Origin</th></tr></thead>
+    <tbody>
+    {{range .Cars}}<tr><td>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</td><td>{{.Author}}</td><td><span class="badge">{{.Origin}}</span></td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="placeholder">No cars{{if .Query}} match the filter{{end}}.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

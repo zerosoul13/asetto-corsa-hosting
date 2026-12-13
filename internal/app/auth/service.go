@@ -185,16 +185,11 @@ func (s *Service) registerAPI() {
 	s.api.Handle("GET /api/me", http.HandlerFunc(s.handleMe))
 	s.api.Handle("GET /api/tenants", http.HandlerFunc(s.handleTenants))
 	s.api.Handle("GET /api/tenants/{id}", http.HandlerFunc(s.handleTenant))
-	s.api.Handle("POST /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleCreateHostingRequest))
-	s.api.Handle("GET /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleTenantHostingRequests))
 	s.api.Handle("POST /api/admin/tenants/{id}/servers", http.HandlerFunc(s.handleEnrollServer))
 	s.api.Handle("DELETE /api/admin/servers/{agentID}", http.HandlerFunc(s.handleRevokeServer))
 	s.api.Handle("GET /api/tenants/{id}/servers", http.HandlerFunc(s.handleTenantServers))
 	s.api.Handle("POST /api/tenants/{id}/servers/claim/lookup", http.HandlerFunc(s.handleLookupPair))
 	s.api.Handle("POST /api/tenants/{id}/servers/claim", http.HandlerFunc(s.handleClaimPair))
-	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
-	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
-	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
 	s.api.Handle("POST /api/teams", http.HandlerFunc(s.handleCreateTeam))
 	s.api.Handle("PATCH /api/teams/{id}", http.HandlerFunc(s.handleRenameTeam))
 	s.api.Handle("DELETE /api/teams/{id}", http.HandlerFunc(s.handleDeleteTeam))
@@ -204,6 +199,20 @@ func (s *Service) registerAPI() {
 	s.api.Handle("DELETE /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleRemoveMember))
 	s.api.Handle("PATCH /api/teams/{id}/members/{userID}", http.HandlerFunc(s.handleSetMemberRole))
 	s.api.Handle("POST /api/teams/{id}/transfer", http.HandlerFunc(s.handleTransferOwnership))
+	if s.cfg.HostingRequests {
+		s.registerHostingRequests()
+	}
+}
+
+// registerHostingRequests mounts the hosting-request API. It is off unless
+// appd runs with -hosting-requests: the step is paused until provisioning
+// exists (issue #47, issue #49).
+func (s *Service) registerHostingRequests() {
+	s.api.Handle("POST /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleCreateHostingRequest))
+	s.api.Handle("GET /api/tenants/{id}/hosting-requests", http.HandlerFunc(s.handleTenantHostingRequests))
+	s.api.Handle("GET /api/admin/hosting-requests", http.HandlerFunc(s.handleAdminHostingRequests))
+	s.api.Handle("POST /api/admin/hosting-requests/{id}/approve", http.HandlerFunc(s.handleApproveHostingRequest))
+	s.api.Handle("POST /api/admin/hosting-requests/{id}/deny", http.HandlerFunc(s.handleDenyHostingRequest))
 }
 
 var errProviderUnavailable = errors.New("identity provider unavailable")
