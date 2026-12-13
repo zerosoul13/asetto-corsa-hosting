@@ -2,7 +2,6 @@ package portal
 
 import (
 	"fmt"
-	"html/template"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -26,10 +25,9 @@ const (
 type joinView struct {
 	Name    string
 	Summary string
-	// CMLink is the Content Manager join link; empty unless the address and
+	// JoinURL is the Content Manager join link; empty unless the address and
 	// HTTP port are valid.
-	CMLink  template.URL
-	CMText  string
+	JoinURL string
 	Address string
 	// HasPassword is true when the server has a password; Password is empty
 	// when it was too long to relay, and then there is nothing to reveal.
@@ -54,9 +52,8 @@ func newJoinView(a store.Agent, info agents.JoinInfo) *joinView {
 	if ip, ok := validIPv4(j.TailnetIPv4); ok && validPort(j.TCPPort) {
 		v.Address = ip + ":" + strconv.Itoa(j.TCPPort)
 	}
-	if link, ok := acmanagerLink(j.TailnetIPv4, j.HTTPPort); ok {
-		v.CMLink = template.URL(link) //nolint:gosec // built only by acmanagerLink from a validated IPv4 and port
-		v.CMText = link
+	if link, ok := joinLink(j.TailnetIPv4, j.HTTPPort); ok {
+		v.JoinURL = link
 	}
 	v.Players, v.Reason = playersState(j.Reach)
 	v.Invite = inviteText(v, j)
@@ -101,10 +98,10 @@ func inviteText(v *joinView, j agent.Join) string {
 	}
 	b.WriteString("\n1) Ask me to share my Tailscale machine with you (one time)\n")
 	switch {
-	case v.CMText != "" && v.Address != "":
-		fmt.Fprintf(&b, "2) Open in Content Manager: %s  or join %s\n", v.CMText, v.Address)
-	case v.CMText != "":
-		fmt.Fprintf(&b, "2) Open in Content Manager: %s\n", v.CMText)
+	case v.JoinURL != "" && v.Address != "":
+		fmt.Fprintf(&b, "2) Open in Content Manager: %s  or join %s\n", v.JoinURL, v.Address)
+	case v.JoinURL != "":
+		fmt.Fprintf(&b, "2) Open in Content Manager: %s\n", v.JoinURL)
 	case v.Address != "":
 		fmt.Fprintf(&b, "2) Join %s\n", v.Address)
 	}
@@ -112,16 +109,17 @@ func inviteText(v *joinView, j agent.Join) string {
 	return b.String()
 }
 
-// acmanagerLink builds the Content Manager join link. It is the only place a
-// link with a custom scheme is made, and it accepts only a tailnet-style IPv4
-// literal and a valid port, so nothing from the invite string or free text can
-// reach it.
-func acmanagerLink(ip string, httpPort int) (string, bool) {
+// joinLink builds the Content Manager join link through acstuff.ru, which opens
+// Content Manager (the custom acmanager:// scheme does not work for the owner).
+// It is an https URL, so html/template accepts it without a trusted-URL type.
+// It accepts only an IPv4 literal and a valid port, so nothing from the invite
+// string or free text can reach it.
+func joinLink(ip string, httpPort int) (string, bool) {
 	addr, ok := validIPv4(ip)
 	if !ok || !validPort(httpPort) {
 		return "", false
 	}
-	return "acmanager://race/online/join?ip=" + url.QueryEscape(addr) + "&httpPort=" + strconv.Itoa(httpPort), true
+	return "https://acstuff.ru/s/q:race/online/join?ip=" + url.QueryEscape(addr) + "&httpPort=" + strconv.Itoa(httpPort), true
 }
 
 func validIPv4(s string) (string, bool) {
