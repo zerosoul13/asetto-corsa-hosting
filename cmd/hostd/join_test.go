@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -20,7 +19,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
 
-var joinCfg = fmt.Sprintf("%sPASSWORD=%s%s", "[SERVER]\nNAME=Friday night\nTRACK=monza\nCARS=abarth500;ks_mazda_miata\n", samplePassword, "\nTCP_PORT=9601\nUDP_PORT=9602\nHTTP_PORT=8082\n")
+var joinCfg = "[SERVER]\nNAME=Friday night\nTRACK=monza\nCARS=abarth500;ks_mazda_miata\n" + iniLine("PASSWORD", samplePassword) + "\nTCP_PORT=9601\nUDP_PORT=9602\nHTTP_PORT=8082\n"
 
 type fakeStatus struct {
 	state lifecycle.State
@@ -255,3 +254,6 @@ func TestPlatformStatusShowsPairingFailureNotTheStaleCode(t *testing.T) {
 var samplePassword = strings.Repeat("pw", 6)
 
 func isSamplePassword(v string) bool { return v == samplePassword }
+
+// iniLine renders one server_cfg.ini key line.
+func iniLine(key, value string) string { return key + "=" + value + "\n" }
