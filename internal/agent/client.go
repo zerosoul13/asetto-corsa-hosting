@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ const (
 	defaultStatusPoll = time.Second
 	defaultMinBackoff = time.Second
 	defaultMaxBackoff = time.Minute
+	defaultJoinResend = 30 * time.Second
 	commandTimeout    = 30 * time.Second
 	writeTimeout      = 10 * time.Second
 	commandQueue      = 8
@@ -60,7 +62,17 @@ type Client struct {
 	// finished, and false until then. Nil means hostd has no content to
 	// report, and it sends nothing. The client sends the inventory on every
 	// connection, as soon as it is ready.
-	Inventory  func() (Inventory, bool)
+	Inventory func() (Inventory, bool)
+	// Join returns how to join the running server, and false while that is not
+	// known or the server is not running. Nil means hostd reports no join info.
+	// The client sends it on every connection once it is known, and again each
+	// time it changes. It holds a password: it is never logged.
+	Join func() (Join, bool)
+	// OnLink, if set, is told when the channel to appd comes up (true) and
+	// goes down (false), for hostd's own screen.
+	OnLink func(up bool)
+	// JoinResend is how often unchanged join info is sent again. Default: 30s.
+	JoinResend time.Duration
 	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
 
 	Heartbeat  time.Duration
@@ -153,6 +165,7 @@ func (c *Client) setDefaults() {
 	set(&c.StatusPoll, defaultStatusPoll)
 	set(&c.MinBackoff, defaultMinBackoff)
 	set(&c.MaxBackoff, defaultMaxBackoff)
+	set(&c.JoinResend, defaultJoinResend)
 	set(&c.StableAfter, 2*c.MaxBackoff)
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -205,6 +218,8 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 	go func() { <-ctx.Done(); _ = rwc.Close() }()
 
 	c.Log.Info("agent channel up", "url", c.URL)
+	c.setLink(true)
+	defer c.setLink(false)
 	codec := NewCodec(rwc, timeoutWriter{w: rwc, c: rwc, d: writeTimeout})
 	silence := time.AfterFunc(silenceFactor*c.Heartbeat, func() { _ = rwc.Close() })
 	defer silence.Stop()
@@ -237,6 +252,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 	})
 
 	wg.Go(func() { c.reportInventory(ctx, codec) })
+	wg.Go(func() { c.reportJoin(ctx, codec) })
 
 	reported := c.Controller.Status().State
 	if err := codec.Write(Frame{Type: TypeStatus, State: reported.String()}); err != nil {
@@ -291,6 +307,65 @@ func (c *Client) reportInventory(ctx context.Context, codec *Codec) {
 		case <-t.C:
 		}
 	}
+}
+
+func (c *Client) setLink(up bool) {
+	if c.OnLink != nil {
+		c.OnLink(up)
+	}
+}
+
+// reportJoin sends the join info once it is known, again whenever it changes,
+// and again every JoinResend even when it has not: appd drops the info when the
+// server leaves Running, and a stop and start between two polls would leave
+// hostd believing appd still has it. It polls at the status rate. When the
+// info goes away (the server stopped) it forgets what it sent. A failed write
+// ends the attempt: the connection is going down and the next one starts over.
+func (c *Client) reportJoin(ctx context.Context, codec *Codec) {
+	if c.Join == nil {
+		return
+	}
+	t := time.NewTicker(c.StatusPoll)
+	defer t.Stop()
+	var sent joinSent
+	for {
+		var ok bool
+		if sent, ok = c.sendJoin(codec, sent); !ok {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// joinSent is the last join frame written: what it said and when.
+type joinSent struct {
+	join *Join
+	at   time.Time
+}
+
+// sendJoin writes the join info if it is new or due for a resend, and returns
+// what was last sent. It reports false when the connection failed.
+func (c *Client) sendJoin(codec *Codec, last joinSent) (joinSent, bool) {
+	j, ok := c.Join()
+	if !ok {
+		return joinSent{}, true
+	}
+	if j = j.Bounded().Fit(); last.join != nil && reflect.DeepEqual(*last.join, j) && time.Since(last.at) < c.JoinResend {
+		return last, true
+	}
+	switch err := codec.Write(Frame{Type: TypeJoin, Join: &j}); {
+	case errors.Is(err, ErrFrameTooLarge):
+		// Not a connection failure: this frame cannot be sent, later ones can.
+		c.Log.Warn("agent join info too large; not sent")
+	case err != nil:
+		c.Log.Warn("agent join info not sent", "error", err)
+		return joinSent{}, false
+	}
+	return joinSent{join: &j, at: time.Now()}, true
 }
 
 const dialTimeout = 10 * time.Second

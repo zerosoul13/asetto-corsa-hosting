@@ -79,9 +79,13 @@ func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
 func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serverView {
 	view := agents.View{State: agents.Unknown}
 	connected := false
+	var join *agents.JoinInfo
 	if p.servers != nil {
 		view = p.servers.View(a.ID)
 		connected = p.servers.Connected(a.ID)
+		if info, ok := p.servers.Join(a.ID); ok {
+			join = &info
+		}
 	}
 	if view.State == "" {
 		view.State = agents.Unknown
@@ -89,7 +93,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 	s := serverView{
 		TenantID: a.TenantID, ID: a.ID, Name: a.Name,
 		State: view.State, Tone: stateTone(view.State), Connected: connected,
-		Checks:     []serverCheck{connectedCheck(connected), readyCheck(view.State), reachableCheck()},
+		Checks:     []serverCheck{connectedCheck(connected), readyCheck(view.State), reachableCheck(join)},
 		CanCommand: canCommand, Notice: notice,
 	}
 	s.Content, s.ContentReported = p.contentSummary(a.ID)
@@ -131,8 +135,31 @@ func readyCheck(state string) serverCheck {
 	return serverCheck{Name: "ready", Status: checkRetry, Reason: "server is " + state}
 }
 
-func reachableCheck() serverCheck {
-	return serverCheck{Name: "reachable", Status: checkRetry, Reason: "not reported over the channel yet"}
+// reachableCheck shows the reachability result hostd reported in its join
+// info: a pass only when hostd said Reachable, a fail when it said the server
+// cannot be reached, and a retry while nothing conclusive has been reported.
+func reachableCheck(join *agents.JoinInfo) serverCheck {
+	notReported := serverCheck{Name: "reachable", Status: checkRetry, Reason: "not reported over the channel yet"}
+	if join == nil || join.Reach == nil {
+		return notReported
+	}
+	switch join.Reach.State {
+	case "Reachable":
+		return serverCheck{Name: "reachable", Status: checkPass, Reason: "players on the tailnet can reach the server"}
+	case "Unreachable", "Tailscale unavailable":
+		return serverCheck{Name: "reachable", Status: checkFail, Reason: failedReason(join.Reach)}
+	}
+	return notReported
+}
+
+// failedReason says what hostd reported, naming the first check that failed.
+func failedReason(r *agent.JoinReach) string {
+	for _, c := range r.Checks {
+		if c.State == agent.CheckFail {
+			return truncateNotice(r.State + ": " + c.Name + " " + c.Detail)
+		}
+	}
+	return r.State
 }
 
 // serversStatus is the polling fragment: the live status block of every server

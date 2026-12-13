@@ -97,11 +97,12 @@ func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier age
 		if credential, err = pairAndStore(ctx, cfg, log); err != nil {
 			if ctx.Err() == nil {
 				log.Error("pairing failed", "error", err)
+				cfg.platform.failed(err)
 			}
 			return
 		}
 	}
-	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Inventory: inventory, Log: log}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Inventory: inventory, Join: cfg.join, OnLink: cfg.platform.link, Log: log}
 	_ = ag.Run(ctx)
 }
 

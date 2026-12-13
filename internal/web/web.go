@@ -97,6 +97,7 @@ type Options struct {
 	Content       func() ContentView
 	Setup         Setup                // nil: no match form
 	Downloads     func() DownloadsView // nil hides the downloads list
+	Platform      func() Platform      // nil reads as not configured
 }
 
 //go:embed templates static
@@ -268,6 +269,7 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 		r = newReachView(h.opts.Reachability.Latest())
 	}
 	v := newView(s, r, time.Now())
+	v.Platform = h.platform()
 	if h.opts.Setup != nil {
 		v.Apply = newApplyView(h.opts.Setup.Report())
 		if h.opts.Setup.Busy() {
@@ -285,6 +287,13 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 		}
 	}
 	return v
+}
+
+func (h *handler) platform() platformView {
+	if h.opts.Platform == nil {
+		return newPlatformView(Platform{State: PlatformOff})
+	}
+	return newPlatformView(h.opts.Platform())
 }
 
 func (h *handler) action(w http.ResponseWriter, r *http.Request) {

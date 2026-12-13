@@ -36,6 +36,7 @@ type session struct {
 	mu      sync.Mutex
 	state   string
 	seen    time.Time
+	join    *JoinInfo // the latest join frame; dropped when the server leaves Running
 	pending map[string]chan agent.Frame
 
 	// Touched only by the read loop.
@@ -107,6 +108,9 @@ func (s *session) handle(f agent.Frame) bool {
 	case agent.TypeInventory:
 		s.junk = 0
 		s.acceptInventory(f)
+	case agent.TypeJoin:
+		s.junk = 0
+		s.acceptJoin(f)
 	default:
 		return s.skip("agent sent an unknown frame type; ignoring", errors.New(agent.ClipString(f.Type)))
 	}
@@ -127,6 +131,9 @@ func (s *session) touch(state string) {
 		s.state = state
 	default:
 		s.state = ""
+	}
+	if s.state != "Running" {
+		s.join = nil // players cannot join a server that is not running
 	}
 }
 

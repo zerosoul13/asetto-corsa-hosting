@@ -122,10 +122,15 @@ func pairAndStore(ctx context.Context, cfg config, log *slog.Logger) (string, er
 	if out == nil {
 		out = os.Stdout
 	}
-	cred, err := c.Pair(ctx, announcePairing(out, log))
+	announce := announcePairing(out, log)
+	cred, err := c.Pair(ctx, func(code string, valid time.Duration) {
+		cfg.platform.pairing(code)
+		announce(code, valid)
+	})
 	if err != nil {
 		return "", err
 	}
+	cfg.platform.link(false) // paired; the channel opens next
 	if err = storeCredential(cfg.agentStatePath, cred); err != nil {
 		log.Error("paired, but the credential could not be saved; this server will need pairing again after a restart", "path", cfg.agentStatePath, "error", err)
 		return cred, nil
