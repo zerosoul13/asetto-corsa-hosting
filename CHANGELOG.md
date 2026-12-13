@@ -8,6 +8,12 @@
 - `hostd`'s own screen has a Platform line: not configured, waiting for pairing (with the code), connected to appd, or disconnected and retrying.
 - **Joinable server card (issue #155, part 2).** A running server's card names the server and the machine it runs on, and offers a "Join in Content Manager" link, the copyable `ip:port`, a password reveal and copy for every member of the workspace, a "Copy invite for friends" text (never with the password), a "Players can join" line and a short tailnet help line. Raw checks, the state hint, Connected and Last seen (now relative) moved into an owner and admin only Details section.
 
+## v0.5.1 (2026-12-12)
+
+### Fixed
+
+- Fixed pairing with built-in accounts: `appd -local-accounts` never connected the pairing channel, so Add server answered every code with "404 page not found" and the claim API was off. OIDC mode was not affected. A test now signs in with a local account and looks a code up through the portal.
+
 ## v0.5.0 (2026-12-12)
 
 ### Highlights
