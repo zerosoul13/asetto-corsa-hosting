@@ -27,6 +27,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // Service is what the portal needs from appd's sign-in service: the page
@@ -81,6 +82,13 @@ type ServerChannel interface {
 	// confirmation first; see agents.Service.RestartCheck. Every portal path
 	// that ends the game server asks it, so none can skip the question.
 	RestartCheck(id string, confirmedPlayers int, confirmed bool) (needConfirm bool, players int, known bool)
+	// Config returns the match config the server last reported, and false when
+	// it has none or is not connected. It holds password flags, never passwords.
+	Config(id string) (agents.ConfigInfo, bool)
+	// ApplyIfVersion sends a match to the server's hostd, which refuses it as
+	// stale when its config files no longer have the base version, and refuses
+	// it when it would restart a running server and allowRestart is false.
+	ApplyIfVersion(ctx context.Context, id string, match servercfg.Match, base string, allowRestart bool) (agents.Result, error)
 }
 
 //go:embed templates static
@@ -180,6 +188,8 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/servers/claim", p.protected(p.claimServer))
 	mux.Handle("GET /portal/servers/status", p.protected(p.serversStatus))
 	mux.Handle("GET /portal/servers/{serverID}/content", p.protected(p.serverContent))
+	mux.Handle("GET /portal/servers/{serverID}/config", p.protected(p.serverConfig))
+	mux.Handle("POST /portal/servers/{serverID}/config", p.protected(p.applyServerConfig))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
@@ -299,7 +309,7 @@ var (
 		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
 		"requests": parse("requests"), "forbidden": parse("forbidden"),
 		"bootstrap": parse("bootstrap"), "add-server": parse("add_server"),
-		"server-content": parse("server_content"),
+		"server-content": parse("server_content"), "server-config": parse("server_config"),
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))

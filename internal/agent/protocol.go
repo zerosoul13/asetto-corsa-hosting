@@ -47,6 +47,8 @@ const (
 	TypeInventory = "inventory"
 	// TypeJoin is an up frame: what a player needs to join the running server.
 	TypeJoin = "join"
+	// TypeConfig is an up frame: the server's current match config.
+	TypeConfig = "config"
 )
 
 // Command actions.
@@ -80,6 +82,13 @@ type Frame struct {
 	// Running and its player count is known; both are absent otherwise.
 	Players    *int `json:"players,omitempty"`     // status: connected players
 	MaxPlayers *int `json:"max_players,omitempty"` // status: player slots
+
+	Config      *Config `json:"config,omitempty"`       // config: the server's current match config
+	BaseVersion string  `json:"base_version,omitempty"` // command apply: the config version the sender read
+	// AllowRestart on an apply command says whether it may restart a running
+	// server. appd always sends it. Absent (a local or older sender) means
+	// allowed, as before: that sender asked the person first.
+	AllowRestart *bool `json:"allow_restart,omitempty"`
 }
 
 // LogValue logs a frame's envelope only: a join frame carries the server
@@ -112,6 +121,10 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 
 		Players    *int `json:"players"`
 		MaxPlayers *int `json:"max_players"`
+
+		Config       json.RawMessage `json:"config"`
+		BaseVersion  string          `json:"base_version"`
+		AllowRestart *bool           `json:"allow_restart"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -120,10 +133,23 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Type: wire.Type, ID: wire.ID, Action: wire.Action, State: wire.State,
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
-		Players: wire.Players, MaxPlayers: wire.MaxPlayers,
+		Players: wire.Players, MaxPlayers: wire.MaxPlayers, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
+	}
+	if len(f.BaseVersion) > MaxVersionBytes {
+		return errConfigVersion
 	}
 	if err := decodeStrict(wire.Join, "join", &f.Join); err != nil {
 		return err
+	}
+	// A config frame is a report, not a command: a newer hostd may add fields,
+	// so unknown ones are ignored, while types and bounds are still enforced.
+	if err := decodeNested(wire.Config, "config", &f.Config, false); err != nil {
+		return err
+	}
+	if f.Config != nil {
+		if err := f.Config.Validate(); err != nil {
+			return err
+		}
 	}
 	return f.decodeMatch(wire.Match)
 }
@@ -131,6 +157,11 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 // decodeStrict decodes a nested JSON object into *dst, refusing unknown
 // fields. An absent or null value leaves *dst nil.
 func decodeStrict[T any](raw json.RawMessage, what string, dst **T) error {
+	return decodeNested(raw, what, dst, true)
+}
+
+// decodeNested is decodeStrict, refusing unknown fields only when strict.
+func decodeNested[T any](raw json.RawMessage, what string, dst **T, strict bool) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
@@ -139,7 +170,9 @@ func decodeStrict[T any](raw json.RawMessage, what string, dst **T) error {
 		return fmt.Errorf("agent: %s must be a JSON object", what)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
 	var v T
 	if err := decoder.Decode(&v); err != nil {
 		var typeErr *json.UnmarshalTypeError

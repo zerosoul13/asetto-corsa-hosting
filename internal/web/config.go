@@ -3,21 +3,14 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"html/template"
-	"maps"
 	"net/http"
-	"net/url"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/matchform"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
@@ -31,189 +24,27 @@ type Setup interface {
 	Busy() bool
 }
 
-// Bounds of the match form. Without a known pit box count, a layout takes at
-// most defaultMaxClients players.
-const (
-	maxNameRunes      = 64
-	defaultMaxClients = 64
-	maxSessionMinutes = 240
-	maxRaceLaps       = 200
-	maxWaitSeconds    = 300
-	maxConfigForm     = 64 << 10 // one checkbox per installed car
-)
+const maxConfigForm = 64 << 10 // one checkbox per installed car
 
 var configPage = template.Must(template.New("config.html").Funcs(template.FuncMap{
 	"originTone": originTone,
-	"trackKey":   trackKey,
+	"trackKey":   matchform.TrackKey,
 }).ParseFS(assets, "templates/config.html"))
 
-// matchForm is the match form as text, as submitted or as read from disk, so
-// a rejected submission renders again exactly as the operator left it.
-type matchForm struct {
-	Name, Track, MaxClients         string
-	Cars                            map[string]bool
-	PracticeMinutes, QualifyMinutes string
-	PracticeOpen, QualifyOpen       bool
-	RaceMode, RaceLength, RaceWait  string
-}
-
-// trackKey is the form value of one layout: the track folder, then "/" and
-// the layout folder when the track has several. Folder names hold no "/".
-func trackKey(track, layout string) string {
-	if layout == "" {
-		return track
-	}
-	return track + "/" + layout
-}
-
-func formFromMatch(m servercfg.Match) matchForm {
-	f := matchForm{
-		Name: m.Name, Track: trackKey(m.Track, m.TrackLayout), MaxClients: strconv.Itoa(m.MaxClients),
-		Cars: map[string]bool{}, PracticeMinutes: "0", QualifyMinutes: "0",
-		RaceMode: "laps", RaceLength: "0", RaceWait: "60",
-	}
-	for _, car := range m.Cars {
-		f.Cars[car] = true
-	}
-	if p := m.Practice; p != nil {
-		f.PracticeMinutes, f.PracticeOpen = strconv.Itoa(p.Minutes), p.Open
-	}
-	if q := m.Qualify; q != nil {
-		f.QualifyMinutes, f.QualifyOpen = strconv.Itoa(q.Minutes), q.Open
-	}
-	if r := m.Race; r != nil {
-		f.RaceLength, f.RaceWait = strconv.Itoa(r.Laps), strconv.Itoa(r.WaitSeconds)
-		if r.Laps == 0 && r.Minutes > 0 {
-			f.RaceMode, f.RaceLength = "minutes", strconv.Itoa(r.Minutes)
-		}
-	}
-	return f
-}
-
-func formFromValues(v url.Values) matchForm {
-	f := matchForm{
-		Name: v.Get("name"), Track: v.Get("track"), MaxClients: v.Get("max_clients"), Cars: map[string]bool{},
-		PracticeMinutes: v.Get("practice_minutes"), PracticeOpen: v.Get("practice_open") != "",
-		QualifyMinutes: v.Get("qualify_minutes"), QualifyOpen: v.Get("qualify_open") != "",
-		RaceMode: v.Get("race_mode"), RaceLength: v.Get("race_length"), RaceWait: v.Get("race_wait"),
-	}
-	for _, car := range v["car"] {
-		f.Cars[car] = true
-	}
-	return f
-}
-
-// parse turns the form into a Match, accepting only what inv holds. It never
-// trusts the form: every choice is looked up, every number bounded.
-func (f matchForm) parse(inv content.Inventory) (servercfg.Match, []string) {
-	var m servercfg.Match
-	var problems []string
-	fail := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-
-	m.Name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, f.Name))
-	switch {
-	case m.Name == "":
-		fail("The server name must not be empty.")
-	case utf8.RuneCountInString(m.Name) > maxNameRunes:
-		fail("The server name must be at most %d characters.", maxNameRunes)
-	}
-
-	var layout *content.Layout
-	for i := range inv.Tracks {
-		for j, l := range inv.Tracks[i].Layouts {
-			if trackKey(inv.Tracks[i].ID, l.ID) == f.Track {
-				m.Track, m.TrackLayout, layout = inv.Tracks[i].ID, l.ID, &inv.Tracks[i].Layouts[j]
-			}
-		}
-	}
-	switch {
-	case f.Track == "":
-		fail("Choose a track.")
-	case layout == nil:
-		fail("The track %q is not installed.", f.Track)
-	}
-
-	installed := map[string]bool{}
+// catalogOf is what the form may choose from: the installed content.
+func catalogOf(inv content.Inventory) matchform.Catalog {
+	var cat matchform.Catalog
 	for _, car := range inv.Cars {
-		installed[car.ID] = true
-		if f.Cars[car.ID] {
-			m.Cars = append(m.Cars, car.ID)
+		cat.Cars = append(cat.Cars, car.ID)
+	}
+	for _, t := range inv.Tracks {
+		track := matchform.Track{ID: t.ID}
+		for _, l := range t.Layouts {
+			track.Layouts = append(track.Layouts, matchform.Layout{ID: l.ID, Name: l.Name, Pitboxes: l.Pitboxes})
 		}
+		cat.Tracks = append(cat.Tracks, track)
 	}
-	for _, car := range slices.Sorted(maps.Keys(f.Cars)) {
-		if !installed[car] {
-			fail("The car %q is not installed.", car)
-		}
-	}
-	if len(f.Cars) == 0 {
-		fail("Choose at least one car.")
-	}
-
-	limit := defaultMaxClients
-	if layout != nil && layout.Pitboxes > 0 {
-		limit = layout.Pitboxes
-	}
-	var ok bool
-	if m.MaxClients, ok = bounded(f.MaxClients, 1, limit); !ok {
-		if limit == defaultMaxClients {
-			fail("Max players must be a whole number from 1 to %d.", limit)
-		} else {
-			fail("%s has %d pit boxes. Choose at most %d players.", layout.Name, limit, limit)
-		}
-	}
-
-	timed := func(label, raw string, open bool) *servercfg.TimedSession {
-		minutes, valid := bounded(raw, 0, maxSessionMinutes)
-		if !valid {
-			fail("%s minutes must be a whole number from 0 to %d.", label, maxSessionMinutes)
-		}
-		if minutes == 0 {
-			return nil
-		}
-		return &servercfg.TimedSession{Minutes: minutes, Open: open}
-	}
-	m.Practice = timed("Practice", f.PracticeMinutes, f.PracticeOpen)
-	m.Qualify = timed("Qualify", f.QualifyMinutes, f.QualifyOpen)
-
-	race := &servercfg.RaceSession{}
-	if race.WaitSeconds, ok = bounded(f.RaceWait, 0, maxWaitSeconds); !ok {
-		fail("The race wait time must be a whole number of seconds from 0 to %d.", maxWaitSeconds)
-	}
-	length := 0
-	switch f.RaceMode {
-	case "laps":
-		if length, ok = bounded(f.RaceLength, 0, maxRaceLaps); !ok {
-			fail("Race laps must be a whole number from 0 to %d.", maxRaceLaps)
-		}
-		race.Laps = length
-	case "minutes":
-		if length, ok = bounded(f.RaceLength, 0, maxSessionMinutes); !ok {
-			fail("Race minutes must be a whole number from 0 to %d.", maxSessionMinutes)
-		}
-		race.Minutes = length
-	default:
-		fail("Choose whether the race lasts a number of laps or minutes.")
-	}
-	if length > 0 {
-		m.Race = race
-	}
-	if m.Practice == nil && m.Qualify == nil && m.Race == nil && len(problems) == 0 {
-		fail("Choose at least one session: give practice, qualify or the race a length above 0.")
-	}
-	return m, problems
-}
-
-func bounded(raw string, lo, hi int) (int, bool) {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < lo || n > hi {
-		return 0, false
-	}
-	return n, true
+	return cat
 }
 
 type configData struct {
@@ -222,7 +53,7 @@ type configData struct {
 	Busy                             bool
 	State                            string
 	Problems                         []string
-	Form                             matchForm
+	Form                             matchform.Form
 	Inventory                        content.Inventory
 }
 
@@ -248,7 +79,7 @@ func (h *handler) configPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			data.Off = "Could not read the server config: " + err.Error()
 		}
-		data.Form = formFromMatch(m)
+		data.Form = matchform.FromMatch(m)
 	}
 	h.renderConfig(w, http.StatusOK, data)
 }
@@ -283,18 +114,15 @@ func (h *handler) applyConfig(w http.ResponseWriter, r *http.Request) {
 		h.renderConfig(w, http.StatusServiceUnavailable, data)
 		return
 	}
-	data.Form = formFromValues(r.PostForm)
-	m, problems := data.Form.parse(data.Inventory)
+	data.Form = matchform.FromValues(r.PostForm)
+	m, found := data.Form.Parse(catalogOf(data.Inventory))
+	problems := matchform.Texts(found)
 	code := http.StatusUnprocessableEntity
 	if len(problems) == 0 {
-		var err error
-		problems, err = h.opts.Setup.Apply(r.Context(), m)
-		switch {
-		case errors.Is(err, configapply.ErrBusy):
-			code, problems = http.StatusConflict, []string{"A match config change is in progress. Wait for it to finish, then try again."}
-		case err != nil:
-			h.opts.Log.Error("apply config", "error", err)
-			code, problems = http.StatusInternalServerError, []string{"Could not save the config: " + err.Error()}
+		var unchanged bool
+		if problems, code, unchanged = h.tryApply(r.Context(), m); unchanged {
+			http.Redirect(w, r, "/?notice=config-unchanged", http.StatusSeeOther)
+			return
 		}
 	}
 	if len(problems) > 0 {
@@ -307,6 +135,22 @@ func (h *handler) applyConfig(w http.ResponseWriter, r *http.Request) {
 		key = "config-restarting"
 	}
 	http.Redirect(w, r, "/?notice="+key, http.StatusSeeOther)
+}
+
+// tryApply applies m. It returns the problems to show with the status to show
+// them under, or unchanged when m matched what the server already has.
+func (h *handler) tryApply(ctx context.Context, m servercfg.Match) (problems []string, code int, unchanged bool) {
+	problems, err := h.opts.Setup.Apply(ctx, m)
+	switch {
+	case errors.Is(err, configapply.ErrNoChanges):
+		return nil, 0, true
+	case errors.Is(err, configapply.ErrBusy):
+		return []string{"A match config change is in progress. Wait for it to finish, then try again."}, http.StatusConflict, false
+	case err != nil:
+		h.opts.Log.Error("apply config", "error", err)
+		return []string{"Could not save the config: " + err.Error()}, http.StatusInternalServerError, false
+	}
+	return problems, http.StatusUnprocessableEntity, false
 }
 
 func (h *handler) restoreConfig(w http.ResponseWriter, r *http.Request) {

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/tailnet"
@@ -32,6 +33,14 @@ type Controller interface {
 // ConfigApplier applies a match through hostd's config application path.
 type ConfigApplier interface {
 	Apply(context.Context, servercfg.Match) ([]string, error)
+}
+
+// VersionedApplier is a ConfigApplier that can refuse a match whose base
+// version is no longer the one on disk (configapply.ErrStale) or that would
+// restart a running server it was told not to (configapply.ErrWouldRestart).
+type VersionedApplier interface {
+	ConfigApplier
+	ApplyWith(ctx context.Context, m servercfg.Match, opts configapply.ApplyOptions) ([]string, error)
 }
 
 const (
@@ -63,6 +72,11 @@ type Client struct {
 	// report, and it sends nothing. The client sends the inventory on every
 	// connection, as soon as it is ready.
 	Inventory func() (Inventory, bool)
+	// Config returns the server's current config, and false while hostd cannot
+	// read it. Nil means hostd reports none. The client sends it on every
+	// connection and again whenever it changes: another edit on the host, or
+	// the outcome of an apply. It never carries a password.
+	Config func() (Config, bool)
 	// Join returns how to join the running server, and false while that is not
 	// known or the server is not running. Nil means hostd reports no join info.
 	// The client sends it on every connection once it is known, and again each
@@ -229,6 +243,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 	silence := time.AfterFunc(silenceFactor*c.Heartbeat, func() { _ = rwc.Close() })
 	defer silence.Stop()
 
+	cfgr := &configReporter{c: c, codec: codec}
 	commands := make(chan Frame, commandQueue)
 	readErr := make(chan error, 1)
 	wg.Go(func() {
@@ -250,14 +265,11 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 			}
 		}
 	})
-	wg.Go(func() {
-		for f := range commands {
-			_ = codec.Write(c.execute(ctx, f))
-		}
-	})
+	wg.Go(func() { c.runCommands(ctx, codec, cfgr, commands) })
 
 	wg.Go(func() { c.reportInventory(ctx, codec) })
 	wg.Go(func() { c.reportJoin(ctx, codec) })
+	wg.Go(func() { c.reportConfig(ctx, cfgr) })
 
 	reported := c.currentStatus()
 	if err := codec.Write(reported.frame()); err != nil {
@@ -400,6 +412,77 @@ func (c *Client) sendJoin(codec *Codec, last joinSent) (joinSent, bool) {
 	return joinSent{join: &j, at: time.Now()}, true
 }
 
+// runCommands executes each command in turn and answers it.
+func (c *Client) runCommands(ctx context.Context, codec *Codec, cfgr *configReporter, commands <-chan Frame) {
+	for f := range commands {
+		res := c.execute(ctx, f)
+		if f.Action == ActionApply {
+			// The new config goes ahead of the result, so by the time appd
+			// tells the caller the apply was accepted it already knows the
+			// restart began.
+			cfgr.send()
+		}
+		_ = codec.Write(res)
+	}
+}
+
+// configReporter writes config frames, each only when it differs from the last
+// one written. The poll loop and the apply path share it, so a change is sent
+// once whichever notices first.
+type configReporter struct {
+	c     *Client
+	codec *Codec
+	mu    sync.Mutex
+	sent  *Config
+}
+
+// send writes the config if it is known and new. It reports false when the
+// connection failed.
+func (r *configReporter) send() bool {
+	if r.c.Config == nil {
+		return true
+	}
+	cfg, ok := r.c.Config()
+	if !ok {
+		return true
+	}
+	cfg = cfg.Bounded()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sent != nil && reflect.DeepEqual(*r.sent, cfg) {
+		return true
+	}
+	switch err := r.codec.Write(Frame{Type: TypeConfig, Config: &cfg}); {
+	case errors.Is(err, ErrFrameTooLarge):
+		// Not a connection failure: this frame cannot be sent, later ones can.
+		r.c.Log.Warn("agent config too large; not sent")
+	case err != nil:
+		r.c.Log.Warn("agent config not sent", "error", err)
+		return false
+	}
+	r.sent = &cfg
+	return true
+}
+
+// reportConfig sends the config when it is first known and whenever it
+// differs from what was last sent, polling at the status rate (two small files
+// and a hash). A failed write ends the attempt: the connection is going down
+// and the next one starts over.
+func (c *Client) reportConfig(ctx context.Context, r *configReporter) {
+	if c.Config == nil {
+		return
+	}
+	t := time.NewTicker(c.StatusPoll)
+	defer t.Stop()
+	for r.send() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 const dialTimeout = 10 * time.Second
 
 // plainAllowed reports whether an address may carry the credential without
@@ -492,25 +575,7 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 	case ActionStop:
 		out, err = c.Controller.Stop(ctx)
 	case ActionApply:
-		if c.Applier == nil {
-			res.Error = "match apply is unavailable; start hostd with -server-cfg"
-			return res
-		}
-		if f.Match == nil {
-			res.Error = "apply command has no match payload"
-			return res
-		}
-		problems, applyErr := c.Applier.Apply(ctx, *f.Match)
-		if applyErr != nil {
-			res.Error = applyErr.Error()
-			return res
-		}
-		if len(problems) > 0 {
-			res.Outcome, res.Problems = "Rejected", problems
-			return res
-		}
-		res.OK, res.Outcome = true, "Applied"
-		return res
+		return c.executeApply(ctx, f, res)
 	default:
 		res.Error = "unsupported action"
 		return res
@@ -524,6 +589,54 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		res.OK, res.Outcome = true, out.Kind.String()
 	}
 	return res
+}
+
+// executeApply runs an apply command and fills res with how it went.
+func (c *Client) executeApply(ctx context.Context, f Frame, res Frame) Frame {
+	if c.Applier == nil {
+		res.Error = "match apply is unavailable; start hostd with -server-cfg"
+		return res
+	}
+	if f.Match == nil {
+		res.Error = "apply command has no match payload"
+		return res
+	}
+	problems, err := c.apply(ctx, *f.Match, configapply.ApplyOptions{
+		BaseVersion: f.BaseVersion, NoRestart: f.AllowRestart != nil && !*f.AllowRestart,
+	})
+	return applyResult(res, problems, err)
+}
+
+// applyResult fills res with how an apply ended.
+func applyResult(res Frame, problems []string, err error) Frame {
+	switch {
+	case errors.Is(err, configapply.ErrNoChanges):
+		res.OK, res.Outcome = true, OutcomeNoChange
+	case errors.Is(err, configapply.ErrWouldRestart):
+		res.Outcome, res.Problems = "Rejected", []string{RestartRefusedProblem}
+	case errors.Is(err, configapply.ErrStale):
+		res.Outcome, res.Problems = "Rejected", []string{StaleProblem}
+	case err != nil:
+		res.Error = err.Error()
+	case len(problems) > 0:
+		res.Outcome, res.Problems = "Rejected", problems
+	default:
+		res.OK, res.Outcome = true, "Applied"
+	}
+	return res
+}
+
+// apply runs the match through the applier under opts. An applier that cannot
+// check them refuses: applying unchecked is what they exist to prevent.
+func (c *Client) apply(ctx context.Context, m servercfg.Match, opts configapply.ApplyOptions) ([]string, error) {
+	if opts == (configapply.ApplyOptions{}) {
+		return c.Applier.Apply(ctx, m)
+	}
+	v, ok := c.Applier.(VersionedApplier)
+	if !ok {
+		return nil, errors.New("this hostd cannot check the config version; update hostd")
+	}
+	return v.ApplyWith(ctx, m, opts)
 }
 
 // timeoutWriter bounds a write on a stream that has no deadlines: if the write

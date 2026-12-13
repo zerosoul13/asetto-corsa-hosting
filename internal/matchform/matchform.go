@@ -1,0 +1,273 @@
+// Package matchform turns the match setup form into a servercfg.Match. hostd's
+// local screen and appd's portal both parse their form here, so the same input
+// produces the same server_cfg.ini on either path.
+package matchform
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+)
+
+// Bounds of the form. Without a known pit box count, a layout takes at most
+// DefaultMaxClients players.
+const (
+	MaxNameRunes      = 64
+	DefaultMaxClients = 64
+	MaxSessionMinutes = 240
+	MaxRaceLaps       = 200
+	MaxWaitSeconds    = 300
+)
+
+// Field names a form control, so a problem can be shown next to it.
+const (
+	FieldName     = "name"
+	FieldTrack    = "track"
+	FieldCars     = "cars"
+	FieldPlayers  = "max_clients"
+	FieldPractice = "practice"
+	FieldQualify  = "qualify"
+	FieldRace     = "race"
+	FieldSessions = "sessions"
+	FieldNone     = "" // not about one field
+)
+
+// Problem is one thing wrong with a submission, and the field it is about.
+type Problem struct {
+	Field string
+	Text  string
+}
+
+// Texts returns the problems' text.
+func Texts(problems []Problem) []string {
+	out := make([]string, len(problems))
+	for i, p := range problems {
+		out[i] = p.Text
+	}
+	return out
+}
+
+// Layout is one choosable layout of a track. A single-layout track has one
+// Layout with an empty ID, which is how the server config names it. Pitboxes
+// is 0 when unknown.
+type Layout struct {
+	ID, Name string
+	Pitboxes int
+}
+
+// Track is an installed track and its layouts.
+type Track struct {
+	ID      string
+	Layouts []Layout
+}
+
+// Catalog is what a form may choose from: the installed car ids and tracks.
+type Catalog struct {
+	Cars   []string
+	Tracks []Track
+}
+
+// Form is the match form as text, as submitted or as read from disk, so a
+// rejected submission renders again exactly as the operator left it.
+type Form struct {
+	Name, Track, MaxClients         string
+	Cars                            map[string]bool
+	PracticeMinutes, QualifyMinutes string
+	PracticeOpen, QualifyOpen       bool
+	RaceMode, RaceLength, RaceWait  string
+}
+
+// TrackKey is the form value of one layout: the track folder, then "/" and the
+// layout folder when the track has several. Folder names hold no "/".
+func TrackKey(track, layout string) string {
+	if layout == "" {
+		return track
+	}
+	return track + "/" + layout
+}
+
+// FromMatch fills a form from a match.
+func FromMatch(m servercfg.Match) Form {
+	f := Form{
+		Name: m.Name, Track: TrackKey(m.Track, m.TrackLayout), MaxClients: strconv.Itoa(m.MaxClients),
+		Cars: map[string]bool{}, PracticeMinutes: "0", QualifyMinutes: "0",
+		RaceMode: "laps", RaceLength: "0", RaceWait: "60",
+	}
+	for _, car := range m.Cars {
+		f.Cars[car] = true
+	}
+	if p := m.Practice; p != nil {
+		f.PracticeMinutes, f.PracticeOpen = strconv.Itoa(p.Minutes), p.Open
+	}
+	if q := m.Qualify; q != nil {
+		f.QualifyMinutes, f.QualifyOpen = strconv.Itoa(q.Minutes), q.Open
+	}
+	if r := m.Race; r != nil {
+		f.RaceLength, f.RaceWait = strconv.Itoa(r.Laps), strconv.Itoa(r.WaitSeconds)
+		if r.Laps == 0 && r.Minutes > 0 {
+			f.RaceMode, f.RaceLength = "minutes", strconv.Itoa(r.Minutes)
+		}
+	}
+	return f
+}
+
+// FromValues reads a form from posted values.
+func FromValues(v url.Values) Form {
+	f := Form{
+		Name: v.Get("name"), Track: v.Get("track"), MaxClients: v.Get("max_clients"), Cars: map[string]bool{},
+		PracticeMinutes: v.Get("practice_minutes"), PracticeOpen: v.Get("practice_open") != "",
+		QualifyMinutes: v.Get("qualify_minutes"), QualifyOpen: v.Get("qualify_open") != "",
+		RaceMode: v.Get("race_mode"), RaceLength: v.Get("race_length"), RaceWait: v.Get("race_wait"),
+	}
+	for _, car := range v["car"] {
+		f.Cars[car] = true
+	}
+	return f
+}
+
+type problems []Problem
+
+func (p *problems) add(field, format string, args ...any) {
+	*p = append(*p, Problem{Field: field, Text: fmt.Sprintf(format, args...)})
+}
+
+// Parse turns the form into a Match, accepting only what cat holds. It never
+// trusts the form: every choice is looked up, every number bounded.
+func (f Form) Parse(cat Catalog) (servercfg.Match, []Problem) {
+	var m servercfg.Match
+	var found problems
+	f.parseName(&m, &found)
+	layout := f.parseTrack(&m, cat, &found)
+	f.parseCars(&m, cat, &found)
+	f.parsePlayers(&m, layout, &found)
+	f.parseSessions(&m, &found)
+	return m, found
+}
+
+func (f Form) parseName(m *servercfg.Match, found *problems) {
+	m.Name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, f.Name))
+	switch {
+	case m.Name == "":
+		found.add(FieldName, "The server name must not be empty.")
+	case utf8.RuneCountInString(m.Name) > MaxNameRunes:
+		found.add(FieldName, "The server name must be at most %d characters.", MaxNameRunes)
+	}
+}
+
+func (f Form) parseTrack(m *servercfg.Match, cat Catalog, found *problems) *Layout {
+	var layout *Layout
+	for i := range cat.Tracks {
+		for j, l := range cat.Tracks[i].Layouts {
+			if TrackKey(cat.Tracks[i].ID, l.ID) == f.Track {
+				m.Track, m.TrackLayout, layout = cat.Tracks[i].ID, l.ID, &cat.Tracks[i].Layouts[j]
+			}
+		}
+	}
+	switch {
+	case f.Track == "":
+		found.add(FieldTrack, "Choose a track.")
+	case layout == nil:
+		found.add(FieldTrack, "The track %q is not installed.", f.Track)
+	}
+	return layout
+}
+
+func (f Form) parseCars(m *servercfg.Match, cat Catalog, found *problems) {
+	installed := map[string]bool{}
+	for _, car := range cat.Cars {
+		installed[car] = true
+		if f.Cars[car] {
+			m.Cars = append(m.Cars, car)
+		}
+	}
+	for _, car := range slices.Sorted(maps.Keys(f.Cars)) {
+		if !installed[car] {
+			found.add(FieldCars, "The car %q is not installed.", car)
+		}
+	}
+	if len(f.Cars) == 0 {
+		found.add(FieldCars, "Choose at least one car.")
+	}
+}
+
+func (f Form) parsePlayers(m *servercfg.Match, layout *Layout, found *problems) {
+	limit := DefaultMaxClients
+	if layout != nil && layout.Pitboxes > 0 {
+		limit = layout.Pitboxes
+	}
+	var ok bool
+	if m.MaxClients, ok = bounded(f.MaxClients, 1, limit); ok {
+		return
+	}
+	if limit == DefaultMaxClients {
+		found.add(FieldPlayers, "Max players must be a whole number from 1 to %d.", limit)
+	} else {
+		found.add(FieldPlayers, "%s has %d pit boxes. Choose at most %d players.", layout.Name, limit, limit)
+	}
+}
+
+func (f Form) parseSessions(m *servercfg.Match, found *problems) {
+	timed := func(field, label, raw string, open bool) *servercfg.TimedSession {
+		minutes, valid := bounded(raw, 0, MaxSessionMinutes)
+		if !valid {
+			found.add(field, "%s minutes must be a whole number from 0 to %d.", label, MaxSessionMinutes)
+		}
+		if minutes == 0 {
+			return nil
+		}
+		return &servercfg.TimedSession{Minutes: minutes, Open: open}
+	}
+	m.Practice = timed(FieldPractice, "Practice", f.PracticeMinutes, f.PracticeOpen)
+	m.Qualify = timed(FieldQualify, "Qualify", f.QualifyMinutes, f.QualifyOpen)
+	m.Race = f.parseRace(found)
+	if m.Practice == nil && m.Qualify == nil && m.Race == nil && len(*found) == 0 {
+		found.add(FieldSessions, "Choose at least one session: give practice, qualify or the race a length above 0.")
+	}
+}
+
+func (f Form) parseRace(found *problems) *servercfg.RaceSession {
+	race := &servercfg.RaceSession{}
+	var ok bool
+	if race.WaitSeconds, ok = bounded(f.RaceWait, 0, MaxWaitSeconds); !ok {
+		found.add(FieldRace, "The race wait time must be a whole number of seconds from 0 to %d.", MaxWaitSeconds)
+	}
+	length := 0
+	switch f.RaceMode {
+	case "laps":
+		if length, ok = bounded(f.RaceLength, 0, MaxRaceLaps); !ok {
+			found.add(FieldRace, "Race laps must be a whole number from 0 to %d.", MaxRaceLaps)
+		}
+		race.Laps = length
+	case "minutes":
+		if length, ok = bounded(f.RaceLength, 0, MaxSessionMinutes); !ok {
+			found.add(FieldRace, "Race minutes must be a whole number from 0 to %d.", MaxSessionMinutes)
+		}
+		race.Minutes = length
+	default:
+		found.add(FieldRace, "Choose whether the race lasts a number of laps or minutes.")
+	}
+	if length > 0 {
+		return race
+	}
+	return nil
+}
+
+func bounded(raw string, lo, hi int) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < lo || n > hi {
+		return 0, false
+	}
+	return n, true
+}

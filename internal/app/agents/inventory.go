@@ -3,6 +3,7 @@ package agents
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
@@ -24,6 +25,9 @@ type assembly struct {
 	cars   []agent.InventoryCar
 	tracks []agent.InventoryTrack
 }
+
+// maxPitboxes caps a reported pit box count at what a game server can hold.
+const maxPitboxes = 1000
 
 var errBadInventory = errors.New("bad inventory frame")
 
@@ -57,7 +61,7 @@ func (a *assembly) check(f agent.Frame) error {
 		return fmt.Errorf("%w: too many items", errBadInventory)
 	}
 	for _, t := range f.Tracks {
-		if len(t.Layouts) > agent.MaxInventoryLayouts {
+		if len(t.Layouts) > agent.MaxInventoryLayouts || len(t.Configs) > agent.MaxInventoryLayouts {
 			return fmt.Errorf("%w: too many layouts", errBadInventory)
 		}
 	}
@@ -78,6 +82,14 @@ func cleanTrack(t agent.InventoryTrack) agent.InventoryTrack {
 	}
 	for _, l := range t.Layouts {
 		out.Layouts = append(out.Layouts, agent.ClipString(l))
+	}
+	for _, l := range t.Configs {
+		if strings.Contains(l.ID, "/") || strings.Contains(t.ID, "/") {
+			continue // "/" joins a track and its layout in a form value; folder names never hold one
+		}
+		out.Configs = append(out.Configs, agent.InventoryLayout{
+			ID: agent.ClipString(l.ID), Name: agent.ClipString(l.Name), Pitboxes: min(max(l.Pitboxes, 0), maxPitboxes),
+		})
 	}
 	return out
 }

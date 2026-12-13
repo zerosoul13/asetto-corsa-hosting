@@ -105,6 +105,7 @@ func wireInventory(inv content.Inventory) agent.Inventory {
 		wt := agent.InventoryTrack{ID: t.ID, Name: t.Name, Author: t.Author, Version: t.Version, Origin: string(t.Origin)}
 		for _, l := range t.Layouts {
 			wt.Layouts = append(wt.Layouts, cmp.Or(l.Name, l.ID))
+			wt.Configs = append(wt.Configs, agent.InventoryLayout{ID: l.ID, Name: l.Name, Pitboxes: l.Pitboxes})
 		}
 		out.Tracks = append(out.Tracks, wt)
 	}

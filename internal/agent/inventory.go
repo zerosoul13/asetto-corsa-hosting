@@ -38,14 +38,25 @@ type InventoryCar struct {
 	Origin  string `json:"origin,omitempty"`
 }
 
-// InventoryTrack is one installed track; Layouts names each of its layouts.
+// InventoryLayout is one drivable layout of a track as server_cfg.ini names it:
+// ID is the CONFIG_TRACK value, empty for a single-layout track. Pitboxes is 0
+// when the track does not say.
+type InventoryLayout struct {
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Pitboxes int    `json:"pitboxes,omitempty"`
+}
+
+// InventoryTrack is one installed track; Layouts names each of its layouts and
+// Configs says which layout id each name belongs to, so a portal can pick one.
 type InventoryTrack struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name,omitempty"`
-	Author  string   `json:"author,omitempty"`
-	Version string   `json:"version,omitempty"`
-	Layouts []string `json:"layouts,omitempty"`
-	Origin  string   `json:"origin,omitempty"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name,omitempty"`
+	Author  string            `json:"author,omitempty"`
+	Version string            `json:"version,omitempty"`
+	Layouts []string          `json:"layouts,omitempty"`
+	Configs []InventoryLayout `json:"configs,omitempty"`
+	Origin  string            `json:"origin,omitempty"`
 }
 
 // Inventory is the cars and tracks one hostd has installed.
@@ -65,6 +76,10 @@ func ClipString(s string) string {
 	return strings.ToValidUTF8(s, "")
 }
 
+func cleanLayout(l InventoryLayout) InventoryLayout {
+	return InventoryLayout{ID: ClipString(l.ID), Name: ClipString(l.Name), Pitboxes: max(l.Pitboxes, 0)}
+}
+
 func clipCar(c InventoryCar) InventoryCar {
 	return InventoryCar{ID: ClipString(c.ID), Name: ClipString(c.Name), Author: ClipString(c.Author), Version: ClipString(c.Version), Origin: ClipString(c.Origin)}
 }
@@ -73,6 +88,9 @@ func clipTrack(t InventoryTrack) InventoryTrack {
 	out := InventoryTrack{ID: ClipString(t.ID), Name: ClipString(t.Name), Author: ClipString(t.Author), Version: ClipString(t.Version), Origin: ClipString(t.Origin)}
 	for _, l := range t.Layouts[:min(len(t.Layouts), MaxInventoryLayouts)] {
 		out.Layouts = append(out.Layouts, ClipString(l))
+	}
+	for _, l := range t.Configs[:min(len(t.Configs), MaxInventoryLayouts)] {
+		out.Configs = append(out.Configs, cleanLayout(l))
 	}
 	return out
 }
