@@ -140,18 +140,22 @@ func TestReachRunnerStopsWithContext(t *testing.T) {
 func TestReachabilityOffWhenConfigMissing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "cfg", "server_cfg.ini")
-	if checker, off := newChecker(missing, ""); checker != nil || !strings.Contains(off, "does not exist") {
+	if checker, off := newChecker(missing, reachability.TailscaleCLI{}); checker != nil || !strings.Contains(off, "does not exist") {
 		t.Fatalf("missing config: checker %v, off %q; want none and a sentence saying it does not exist", checker, off)
 	}
-	if checker, off := newChecker("", ""); checker != nil || off == "" {
+	if checker, off := newChecker("", reachability.TailscaleCLI{}); checker != nil || off == "" {
 		t.Fatalf("no config path: checker %v, off %q; want none and a reason", checker, off)
 	}
 	cfg := filepath.Join(dir, "server_cfg.ini")
 	if err := os.WriteFile(cfg, []byte("[SERVER]\nTCP_PORT=9700\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checker, off := newChecker(cfg, "/usr/bin/tailscale")
+	cli := reachability.TailscaleCLI{Path: "/usr/bin/tailscale", Socket: "/run/ts.sock"}
+	checker, off := newChecker(cfg, cli)
 	if checker == nil || off != "" || checker.Ports.TCP != 9700 {
 		t.Fatalf("valid config: checker %+v, off %q; want ports from the file", checker, off)
+	}
+	if got, ok := checker.Tailscale.(reachability.TailscaleCLI); !ok || got.Path != cli.Path || got.Socket != cli.Socket {
+		t.Fatalf("checker Tailscale = %#v, want %#v", checker.Tailscale, cli)
 	}
 }

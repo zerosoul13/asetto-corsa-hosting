@@ -1,0 +1,115 @@
+# hostd and AssettoServer as one container (issue #129).
+#
+# Build from the repository root, for linux/amd64 only (AssettoServer ships
+# linux-x64):
+#   docker build -f deploy/container/Containerfile -t hostd:local \
+#     --build-arg GO_VERSION="$(cat .go-version)" .
+#
+# There is no published image. Each build downloads AssettoServer itself, at the
+# version and sha256 pinned in deploy/linux/assettoserver.env (the same file
+# install.sh uses), so this project never redistributes the binary.
+
+# apt runs as root without its _apt sandbox user: rootless Podman without a full
+# subuid range cannot switch to it ("setgroups failed").
+ARG GO_VERSION=1.27.5
+
+# --- hostd ---
+FROM docker.io/library/golang:${GO_VERSION}-bookworm AS build
+ARG HOSTD_VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w -X main.version=${HOSTD_VERSION}" \
+    -o /out/hostd ./cmd/hostd
+
+# --- AssettoServer, verified against the pin ---
+FROM docker.io/library/ubuntu:24.04 AS fetch
+RUN apt-get -o APT::Sandbox::User=root update \
+    && apt-get -o APT::Sandbox::User=root install --yes --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY deploy/linux/assettoserver.env /assettoserver.env
+RUN . /assettoserver.env \
+    && curl --fail --location --silent --show-error --retry 2 --output /as.tgz "$AS_URL" \
+    && printf '%s  %s\n' "$AS_SHA256" /as.tgz | sha256sum --check - \
+    && mkdir -p /opt/assettoserver \
+    && tar -xzf /as.tgz -C /opt/assettoserver --no-same-owner \
+    && rm /as.tgz
+
+# AssettoServer reads cfg/data_track_params.ini and, when it is missing, tries to
+# download and write it there, which fails in a read-only cfg mount. It looks
+# nowhere else, so ship a pinned copy for operators to place in their cfg
+# directory (see README.md). Pinned to a commit, like AS_SHA256.
+ARG TRACK_PARAMS_COMMIT=2b786743f0009ca9f87c38daa309f47e4f7c8c24
+ARG TRACK_PARAMS_SHA256=49a5ef3e796f11901d440a4cef628119004074fd78fb05b7f0f07525e5c42b9e
+RUN curl --fail --location --silent --show-error --retry 2 --output /data_track_params.ini \
+        "https://raw.githubusercontent.com/ac-custom-shaders-patch/acc-extension-config/${TRACK_PARAMS_COMMIT}/config/data_track_params.ini" \
+    && printf '%s  %s\n' "$TRACK_PARAMS_SHA256" /data_track_params.ini | sha256sum --check -
+
+# --- tailscale CLI only, for mode B and C (no tailscaled in this image) ---
+FROM docker.io/library/ubuntu:24.04 AS tailscale-cli
+ARG TS_VERSION=1.106.5
+ARG TS_SHA256=260dac5f494b7cac5f15afcf52231295e225d7d4200d3cee5af8ba53bc6ccf60
+RUN apt-get -o APT::Sandbox::User=root update \
+    && apt-get -o APT::Sandbox::User=root install --yes --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl --fail --location --silent --show-error --retry 2 --output /ts.tgz \
+        "https://pkgs.tailscale.com/stable/tailscale_${TS_VERSION}_amd64.tgz" \
+    && printf '%s  %s\n' "$TS_SHA256" /ts.tgz | sha256sum --check - \
+    && tar -xzf /ts.tgz --no-same-owner --strip-components=1 \
+        "tailscale_${TS_VERSION}_amd64/tailscale" \
+    && install -m 755 tailscale /usr/local/bin/tailscale
+
+# --- runtime ---
+FROM docker.io/library/ubuntu:24.04
+# Fixed at 10001 so secrets and volumes can be given to a known owner. Override
+# only where rootless Podman's subuid range doesn't reach 10001.
+ARG ACSERVER_UID=10001
+RUN apt-get -o APT::Sandbox::User=root update \
+    && apt-get -o APT::Sandbox::User=root install --yes --no-install-recommends ca-certificates libicu74 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid ${ACSERVER_UID} acserver \
+    && useradd --uid ${ACSERVER_UID} --gid ${ACSERVER_UID} --home-dir /opt/assettoserver --no-create-home \
+        --shell /usr/sbin/nologin acserver \
+    && install -d -o acserver -g acserver -m 750 \
+        /var/lib/assettoserver /var/lib/assettoserver/logs /var/lib/assettoserver/cache
+
+COPY --from=build /out/hostd /usr/local/bin/hostd
+COPY --from=tailscale-cli /usr/local/bin/tailscale /usr/local/bin/tailscale
+COPY --from=fetch --chown=root:root /opt/assettoserver /opt/assettoserver
+COPY --from=fetch /data_track_params.ini /usr/share/hostd/data_track_params.ini
+
+# AssettoServer writes next to its binary: logs/, cache/ (directories) and
+# admins.txt, blacklist.txt, whitelist.txt. Measured on v0.0.54 (issue #129).
+# Link them into the state volume so the root filesystem can stay read-only.
+# The text files are created empty because AssettoServer does not create a
+# file through a dangling link. A named volume is seeded with all of these from
+# the image; a bind mount must already contain them. HOME is there too, for
+# .NET's data-protection keys.
+RUN for f in admins.txt blacklist.txt whitelist.txt; do \
+        install -o acserver -g acserver -m 640 /dev/null "/var/lib/assettoserver/$f"; \
+    done \
+    && for p in logs cache admins.txt blacklist.txt whitelist.txt; do \
+        ln -s "/var/lib/assettoserver/$p" "/opt/assettoserver/$p"; \
+    done \
+    && install -d -o acserver -g acserver -m 700 /var/lib/assettoserver/hostd
+ENV HOME=/var/lib/assettoserver
+# hostd saves the credential pairing delivers in $STATE_DIRECTORY. Its default,
+# <server-dir>/.hostd, is on the read-only root filesystem, so point it into the
+# state volume: the credential then survives recreating the container.
+ENV STATE_DIRECTORY=/var/lib/assettoserver/hostd
+
+USER ${ACSERVER_UID}:${ACSERVER_UID}
+WORKDIR /opt/assettoserver
+# Same flags as deploy/linux/hostd.service, except -listen: loopback inside the
+# container is unreachable from outside, which is the point (the portal is the
+# control surface). Override or append flags with `command:` / trailing args.
+ENTRYPOINT ["/usr/local/bin/hostd"]
+CMD ["-server-path", "/opt/assettoserver/AssettoServer", \
+     "-server-dir", "/opt/assettoserver", \
+     "-server-cfg", "/opt/assettoserver/cfg/server_cfg.ini", \
+     "-ready-log", "Server invite link", \
+     "-auto-start", \
+     "-listen", "127.0.0.1:8080"]

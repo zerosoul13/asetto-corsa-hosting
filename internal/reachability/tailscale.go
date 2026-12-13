@@ -17,7 +17,11 @@ type RunFunc func(ctx context.Context, name string, args ...string) ([]byte, err
 // TailscaleCLI reads this host's observed Tailscale status.
 type TailscaleCLI struct {
 	Path string
-	Run  RunFunc
+	// Socket is the tailscaled socket to talk to, passed as --socket=<path>.
+	// Empty uses the CLI's default. A container with a Tailscale sidecar sets
+	// it to the socket in the shared volume.
+	Socket string
+	Run    RunFunc
 }
 
 // Status runs tailscale status --json and reports its observed tailnet state.
@@ -42,7 +46,7 @@ func (t TailscaleCLI) Status(ctx context.Context) (Tailnet, error) {
 	if run == nil {
 		run = runCommand
 	}
-	data, err := run(ctx, path, "status", "--json")
+	data, err := run(ctx, path, t.statusArgs()...)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Tailnet{}, ctxErr
 	}
@@ -62,6 +66,14 @@ func (t TailscaleCLI) Status(ctx context.Context) (Tailnet, error) {
 		}, nil
 	}
 	return tailnet, nil
+}
+
+// statusArgs puts --socket, a global flag, before the status subcommand.
+func (t TailscaleCLI) statusArgs() []string {
+	if t.Socket == "" {
+		return []string{"status", "--json"}
+	}
+	return []string{"--socket=" + t.Socket, "status", "--json"}
 }
 
 // ParseStatus parses the fields needed from tailscale status --json.

@@ -1,0 +1,68 @@
+# Mode B, recommended: a Tailscale sidecar (issue #129). The container is its
+# own tailnet node and the server is never published on a public port. hostd
+# shares the sidecar's network namespace and reads its tailscaled socket
+# through a shared volume.
+#
+#   export TS_AUTHKEY=...   # a Tailscale auth key; do not commit it
+#   docker compose -f deploy/container/compose.tailscale.yaml up -d --build
+#
+# Players join over the tailnet at the node's 100.x address, on the same game
+# ports (9600 and 8081 unless you changed server_cfg.ini).
+name: hostd
+services:
+  tailscale:
+    image: docker.io/tailscale/tailscale:v1.106.5 # keep in step with TS_VERSION in the Containerfile
+    hostname: ${TS_HOSTNAME:-ac-server}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY to a Tailscale auth key}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_USERSPACE: "false"
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN]
+    volumes:
+      - ts-state:/var/lib/tailscale
+      - ts-socket:/var/run/tailscale
+
+  hostd:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Containerfile
+      args:
+        GO_VERSION: "1.27.5" # keep in step with .go-version
+    image: hostd:local
+    depends_on: [tailscale]
+    network_mode: service:tailscale
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes:
+      - ./cfg:/opt/assettoserver/cfg:ro
+      - state:/var/lib/assettoserver
+      - ts-socket:/var/run/tailscale
+      # - ./content:/opt/assettoserver/content:ro
+    # The default flags plus the sidecar's socket. -listen tailnet:8080 serves the
+    # admin screen on the tailnet address and needs the password file.
+    command:
+      - -server-path=/opt/assettoserver/AssettoServer
+      - -server-dir=/opt/assettoserver
+      - -server-cfg=/opt/assettoserver/cfg/server_cfg.ini
+      - -ready-log=Server invite link
+      - -auto-start
+      - -listen=127.0.0.1:8080
+      - -tailscale=/usr/local/bin/tailscale
+      - -tailscale-socket=/var/run/tailscale/tailscaled.sock
+    # Join appd by pairing (default): append -agent=https://appd.example.com.
+    # Admin screen on the tailnet: replace -listen with -listen=tailnet:8080,
+    # add -allow-tailnet and -admin-password-file=/run/secrets/hostd-admin-password.
+
+volumes:
+  state:
+  ts-state:
+  ts-socket:
