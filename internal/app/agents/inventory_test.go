@@ -214,8 +214,12 @@ func TestUnknownAndGarbledFramesDoNotKillTheSession(t *testing.T) {
 func TestOnlyJunkEventuallyClosesTheSession(t *testing.T) {
 	r := newRig(t, agents.Options{})
 	p := r.peer(t)
+	// appd hangs up after the cut-off, so a later write may fail with a
+	// reset; that is the behaviour under test, not an error.
 	for range 40 {
-		p.raw(t, "{junk")
+		if _, err := p.conn.Write([]byte("{junk\n")); err != nil {
+			break
+		}
 	}
 	eventually(t, "close", func() bool { return !r.svc.Connected(r.id) })
 }
