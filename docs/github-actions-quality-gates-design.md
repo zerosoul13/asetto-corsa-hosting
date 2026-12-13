@@ -70,7 +70,7 @@ Decided in #73 (2026-12-12):
 
 - Every pull request into `main` needs **1 approving review**. Stale approvals are dismissed on push, and review threads must be resolved.
 - Workflow runs from **all outside contributors** need maintainer approval before they start on the private runners.
-- Repository **admins** are the only bypass actors, in `pull_request` mode: they can merge a pull request that lacks an approval, but they cannot push to `main` directly. GitHub records each bypass in the ruleset insights.
+- Repository **admins** are the only bypass actors, in `pull_request` mode: they can merge a pull request that lacks an approval, but they cannot push to `main` directly. The bypass covers the whole ruleset, required status checks and the up-to-date rule included, so GitHub does not stop an admin merge with red or missing checks: merging only once every check is green, with the owner's OK, is a practice, not an enforced rule. GitHub records each bypass in the ruleset insights.
 
 GitHub does not let an author approve their own pull request. While the project has a single active maintainer, that maintainer merges their own pull requests through the admin bypass, and does so only when all required checks are green. Contributor pull requests still need the maintainer's approving review.
 
