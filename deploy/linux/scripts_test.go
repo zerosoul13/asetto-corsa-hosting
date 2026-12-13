@@ -66,12 +66,19 @@ func TestAppdEnvExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := string(b)
-	for _, flag := range []string{
-		"-db ", "-listen ", "-tls-cert ", "-tls-key ", "-oidc-issuer ", "-oidc-client-id ",
-		"-oidc-client-secret-file ", "-oidc-audience ", "-public-url ",
-	} {
+	// Built-in accounts are the default; OIDC is a commented-out alternative,
+	// because appd refuses -local-accounts together with -oidc-*.
+	for _, flag := range []string{"-db ", "-listen ", "-tls-cert ", "-tls-key ", "-local-accounts ", "-public-url "} {
 		if !strings.Contains(env, "\n"+flag) {
 			t.Errorf("appd.env.example does not set %q", flag)
+		}
+	}
+	for _, flag := range []string{"-oidc-issuer ", "-oidc-client-id ", "-oidc-client-secret-file ", "-oidc-audience "} {
+		if strings.Contains(env, "\n"+flag) {
+			t.Errorf("appd.env.example sets %q alongside -local-accounts", flag)
+		}
+		if !strings.Contains(env, "\n# "+flag) {
+			t.Errorf("appd.env.example does not show the OIDC alternative %q", flag)
 		}
 	}
 	// Platform admins come from the bootstrap token and `appd admin grant`; the
