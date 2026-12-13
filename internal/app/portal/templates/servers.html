@@ -48,7 +48,7 @@
   {{if .PlayersText}}<p class="players-count">{{.PlayersText}}</p>{{end}}
   {{with .Join}}
   <div class="join">
-    {{if .CMLink}}<p><a class="btn btn-primary" href="{{.CMLink}}">Join in Content Manager</a></p>{{end}}
+    {{if .JoinURL}}<p><a class="btn btn-primary" href="{{.JoinURL}}">Join in Content Manager</a><br><span class="muted">Opens Content Manager through acstuff.ru</span></p>{{end}}
     {{if .Address}}<p class="copyline">Address <code id="address-{{$.ID}}">{{.Address}}</code> <button class="btn btn-ghost" type="button" data-copy="address-{{$.ID}}">Copy</button></p>{{end}}
     {{if and .HasPassword (not .Password)}}<p class="muted">Password set on the server (too long to show here)</p>{{else if .HasPassword}}<details id="password-details-{{$.ID}}" class="reveal"><summary>Show password</summary>
       <p class="copyline"><code id="password-{{$.ID}}">{{.Password}}</code> <button class="btn btn-ghost" type="button" data-copy="password-{{$.ID}}">Copy</button></p>
