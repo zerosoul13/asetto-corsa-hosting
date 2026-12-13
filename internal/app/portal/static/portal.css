@@ -277,3 +277,26 @@ h1 { font-size: 20px; letter-spacing: -.01em; }
 }
 .filter:hover { background: var(--surface-2); color: var(--text); }
 .filter[aria-current="true"] { border-color: var(--primary); color: var(--text); font-weight: 600; }
+
+/* Joinable server card */
+
+.server-name { font-size: 16px; }
+.join { display: grid; gap: 10px; }
+.join .btn-primary { text-decoration: none; }
+.copyline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.copyline code, .reveal code { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); overflow-wrap: anywhere; }
+.invite { display: grid; gap: 4px; justify-items: start; }
+.invite-text {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.players-yes { color: var(--ok); }
+.players-not-yet { color: var(--bad); }
+.players-checking { color: var(--busy); }
+summary { cursor: pointer; color: var(--text-2); }
+.details, .reveal { display: grid; gap: 8px; }

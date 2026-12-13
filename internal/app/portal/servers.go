@@ -50,6 +50,13 @@ type serverView struct {
 	// server never sent an inventory.
 	Content         string
 	ContentReported bool
+	// LastSeenAgo is LastSeen as "2 min ago"; LastSeen keeps the ISO time for
+	// the title attribute.
+	LastSeenAgo string
+	// Host is the machine the server runs on; Join is nil unless the server is
+	// Running and reported join info.
+	Host string
+	Join *joinView
 }
 
 // serversView is the Servers page: the tenant's servers and whether this role
@@ -97,8 +104,13 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 		CanCommand: canCommand, Notice: notice,
 	}
 	s.Content, s.ContentReported = p.contentSummary(a.ID)
+	s.Host = a.Name
 	if !view.LastSeen.IsZero() {
 		s.LastSeen = view.LastSeen.UTC().Format(time.RFC3339)
+		s.LastSeenAgo = relativeTime(time.Now(), view.LastSeen)
+	}
+	if join != nil && view.State == "Running" {
+		s.Join = newJoinView(a, *join)
 	}
 	return s
 }

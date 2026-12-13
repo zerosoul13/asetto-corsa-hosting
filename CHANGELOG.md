@@ -6,6 +6,7 @@
 
 - **Join info reaches the portal (issue #155, slice 1).** While a server is running, `hostd` reports its name, track, cars, tailnet address, ports, password, reachability result and tailnet Content Manager invite to appd over the agent channel (new `join` frame). appd keeps only the latest, drops it when the server stops or disconnects, and never logs the password. The server card's "reachable" check now shows the real result instead of "not reported over the channel yet". The portal does not show the join details yet.
 - `hostd`'s own screen has a Platform line: not configured, waiting for pairing (with the code), connected to appd, or disconnected and retrying.
+- **Joinable server card (issue #155, part 2).** A running server's card names the server and the machine it runs on, and offers a "Join in Content Manager" link, the copyable `ip:port`, a password reveal and copy for every member of the workspace, a "Copy invite for friends" text (never with the password), a "Players can join" line and a short tailnet help line. Raw checks, the state hint, Connected and Last seen (now relative) moved into an owner and admin only Details section.
 
 ## v0.5.0 (2026-12-12)
 
