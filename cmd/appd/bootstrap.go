@@ -26,10 +26,11 @@ var bootstrapEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 //
 // The token is printed to stdout exactly once and stored only as its SHA-256;
 // the log line names the redemption URL but never the token. Minting again
-// replaces any earlier unused token. Sign-in must be on, because the token is
-// redeemed from the signed-in portal.
+// replaces any earlier unused token. Sign-in must be on in one of its two
+// forms: with OIDC the token is redeemed from the signed-in portal, and with
+// local accounts it creates the first account at the same page.
 func maybePrintBootstrapToken(ctx context.Context, log *slog.Logger, db *store.Store, cfg config, stdout io.Writer) error {
-	if !cfg.oidc.enabled() {
+	if !signInEnabled(cfg) {
 		return nil // no portal, so nobody could redeem a token
 	}
 	admins, err := db.CountPlatformAdmins(ctx)
@@ -65,3 +66,6 @@ func newBootstrapToken() (string, error) {
 	}
 	return bootstrapEncoding.EncodeToString(raw), nil
 }
+
+// signInEnabled reports whether the portal has any way to sign in.
+func signInEnabled(cfg config) bool { return cfg.oidc.enabled() || cfg.localAccounts }

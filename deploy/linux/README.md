@@ -21,6 +21,7 @@ You don't need the game's `content/` folder on the server. The example config te
 | `install-appd.sh` | Installs or updates `appd`, the platform server. See [Deploy appd](#deploy-appd). |
 | `appd.service` | systemd unit for `appd`. Its flags come from `/etc/appd/appd.env`. |
 | `examples/appd.env.example` | Template for `/etc/appd/appd.env`, with every flag sign-in and the agent channel need. |
+| `agent-url.sh` | Helpers `install.sh` sources to check `--agent-url` and write the agent drop-in. |
 | `hostd.service` | systemd unit. It runs `hostd` as the `acserver` user, which runs AssettoServer. |
 | `examples/cfg/server_cfg.ini` | Server name, track, sessions, ports and passwords. |
 | `examples/cfg/entry_list.ini` | One `[CAR_n]` slot per player. Players can only pick cars listed here. |
@@ -214,9 +215,18 @@ In `appd.env` set:
 
 Point a DNS name at the host and get a certificate for it, for example with certbot in standalone mode or from your CA. Copy the chain and key to `/etc/appd/cert.pem` and `/etc/appd/key.pem`, owned by `appd`, mode 0600. Set `-listen 0.0.0.0:8443` and `-public-url` to the public name. The unit has no capabilities, so keep a port above 1024; to serve 443, forward it to 8443 in the firewall. Open that port. Renew the certificate on a schedule and restart `appd` after each renewal, because it reads the files only at start.
 
-### 3. Run Autentico beside it
+`appd` signs people in one of two ways, and never both at once:
 
-`appd` signs users in through [Autentico](https://github.com/eugenioenko/autentico), a self-hosted OIDC provider. Download its release from <https://github.com/eugenioenko/autentico/releases>, run it on the same host or another one, and follow its documentation to set it up. Follow its own docs for the exact steps; this runbook only covers what `appd` needs from it.
+- **Local accounts** (recommended for a single group on one machine): `appd` keeps the usernames and argon2id password hashes itself, so there is nothing extra to install. Skip step 3 and go to step 4.
+- **OpenID Connect** with [Autentico](https://github.com/eugenioenko/autentico): `appd` keeps no passwords, and `hostd -client login` works. This is what the hosted platform uses. Do step 3, then step 4.
+
+Browser sign-in needs HTTPS either way (the session cookie is `__Host-`/`Secure`). `hostd -client login` needs OIDC; local accounts issue no API access tokens.
+
+### 3. Run Autentico beside it (optional, OIDC only)
+
+For local accounts, skip this step and set `-local-accounts` and `-public-url` in `appd.env` instead of the `-oidc-*` flags. Continue at step 4.
+
+`appd` can sign users in through [Autentico](https://github.com/eugenioenko/autentico), a self-hosted OIDC provider. Download its release from <https://github.com/eugenioenko/autentico/releases>, run it on the same host or another one, and follow its documentation to set it up. Follow its own docs for the exact steps; this runbook only covers what `appd` needs from it.
 
 - The issuer must be an https URL that both `appd` and browsers can reach. On a tailnet, Autentico can listen on loopback and be exposed with `tailscale serve --bg --https=443 http://127.0.0.1:<autentico-port>`. The issuer is then `https://<machine>.<tailnet>.ts.net`.
 - Register the `appd` client: confidential, redirect URI `<public-url>/auth/callback`. Save its secret in `/etc/appd/oidc-client-secret`, owned by `appd`, mode 0600.
@@ -226,7 +236,7 @@ Point a DNS name at the host and get a certificate for it, for example with cert
 
 ### 4. First platform admin
 
-appd sets up its first platform admin with a one-time token, so there is no file to write and no restart. Start appd with sign-in configured (step 3), then watch its log:
+appd sets up its first platform admin with a one-time token, so there is no file to write and no restart. Start appd with sign-in configured (step 3, or `-local-accounts`), then watch its log:
 
 ```bash
 sudo journalctl -u appd -n 20 --no-pager     # the token was printed to stdout at startup
@@ -241,30 +251,49 @@ Redeem it at: https://<public-host>:8443/portal/bootstrap
 
 The token appears once and is stored only as its SHA-256; the log keeps the URL, never the token. Then:
 
-1. Sign in at `<public-url>/login` with the account that should run the platform.
-2. Open `<public-url>/portal/bootstrap` and paste the token. Your account becomes a platform admin, and the Requests page appears in the navigation.
-3. The page then answers 404, and the token cannot be used again. A token is valid for 24 hours and only the newest one works; restarting appd before anyone redeems it mints a new one.
+1. Open `<public-url>/portal/bootstrap`.
+   - **Local accounts:** no sign-in first. The page creates the first account: paste the token, choose a username and a password of 12 or more characters, and submit. You are signed in as the first platform admin, and the page answers 404 forever.
+   - **OIDC:** sign in at `<public-url>/login` first, then open the page and paste the token. Your account becomes a platform admin, and the Requests page appears in the navigation.
+2. The page then answers 404, and the token cannot be used again. A token is valid for 24 hours and only the newest one works; restarting appd before anyone redeems it mints a new one.
 
 Add everyone else from the command line, on the appd host:
 
 ```bash
+# local accounts: create a user and get a password to hand over once
+sudo -u appd appd user add -db /var/lib/appd/appd.db -username alice
+sudo -u appd appd user list -db /var/lib/appd/appd.db
+sudo -u appd appd user reset-password -db /var/lib/appd/appd.db -username alice
+
+# platform admins, either mode
 sudo -u appd appd admin list  -db /var/lib/appd/appd.db           # id, name, granted_at, granted_by
 sudo -u appd appd admin grant -db /var/lib/appd/appd.db -user 7  # refuses an unknown id
 ```
 
-Find a user id with `GET /api/me` after they sign in once. `appd admin revoke -db ... -user 7` removes a grant. Both work whether or not appd is running; the change takes effect on the next request.
+With local accounts, find a user id in `appd user list`. With OIDC, sign in once and read `id` from `GET /api/me`. `appd admin revoke -db ... -user 7` removes a grant. All of these work whether or not appd is running; the change takes effect on the next request.
 
 `-platform-admins-file` is deprecated. It still works read-only for this release, and appd logs a warning at startup when it is set, but you no longer need it to bootstrap. If you used it, list its identities, grant them with `appd admin grant`, then remove the flag from `appd.env` and the file. It will be removed in a future release, so do not set it in a new install.
 
-### 5. Connect an existing hostd
+### 5. Connect a game server
 
-Mint a credential on the `appd` host as the `appd` user, then give it to the game server. The full flow is in the README's [Agent channel](../../README.md#agent-channel) section.
+Pairing by code needs no credential file. On the game server, run the installer with the `appd` URL:
 
 ```bash
-sudo -u appd appd agent mint -db /var/lib/appd/appd.db -name vm-1 | sudo tee /tmp/vm-1.cred >/dev/null   # printed once
+sudo ./install.sh --cfg my-server-cfg --agent-url https://<public-host>:8443
+journalctl -u hostd -f     # Pair this server: enter code ABCD-EFGH in the portal, valid 10 minutes
 ```
 
-Move it to the game server and install it as `/etc/hostd-agent-credential`, mode 0600, owned by `acserver`. Then add `-agent https://<public-host>:8443 -agent-credential-file /etc/hostd-agent-credential` to the `hostd` command line and restart `hostd`. Delete `/tmp/vm-1.cred` from the `appd` host. Revoke with `appd agent revoke`.
+In the portal, an owner opens **Servers**, then **Add server**, enters the code, checks the hostname and source address, names the server and claims it. `hostd` saves the credential it receives as `/var/lib/hostd/agent-credential` (mode 0600). `hostd.service` sets `StateDirectory=hostd` for this, and the saved file survives restarts. To pair again, delete it. A code lasts 10 minutes; `sudo systemctl restart hostd` prints a new one.
+
+`--agent-url` accepts `https://`, or `http://` for a loopback host, a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or a `*.ts.net` name, such as `http://<machine>.<tailnet>.ts.net:8090`. Anything else is refused before the system is touched. The installer adds `-agent URL` to `hostd` through a drop-in at `/etc/systemd/system/hostd.service.d/agent.conf`, so `hostd.service` stays as shipped. See the README's [Get started](../../README.md#get-started) for the whole path.
+
+**Advanced: a minted credential.** For automation, mint a credential on the `appd` host (full flow in the README's [Agent channel](../../README.md#agent-channel)), copy it to the game server, and add it to the installer:
+
+```bash
+sudo -u appd appd agent mint -db /var/lib/appd/appd.db -name vm-1 > vm-1.cred   # printed once
+sudo ./install.sh --agent-url https://<public-host>:8443 --agent-credential-file vm-1.cred
+```
+
+The installer saves it as `/etc/hostd-agent-credential` (owner `acserver`, mode 0600) and names it in the drop-in. `--agent-credential-file` without `--agent-url` is an error. Delete `vm-1.cred` from the `appd` host afterwards. Revoke with `appd agent revoke`.
 
 Back up the database with the [timer below](#back-up-and-restore-appd).
 
@@ -298,6 +327,6 @@ Run `./restore-drill.sh` to rehearse this end to end: it backs up a throwaway da
 
 ```bash
 sudo systemctl disable --now hostd
-sudo rm -rf /etc/systemd/system/hostd.service /usr/local/bin/hostd /opt/assettoserver
+sudo rm -rf /etc/systemd/system/hostd.service /etc/systemd/system/hostd.service.d /usr/local/bin/hostd /opt/assettoserver /var/lib/hostd
 sudo userdel acserver
 ```

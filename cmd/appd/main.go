@@ -46,7 +46,12 @@ func main() {
 }
 
 // validateAuth checks the sign-in flags, then loads the platform admin list.
+// Local accounts and OIDC are exclusive: exactly one of the two modes is on,
+// and each validates its own flag set.
 func (c *config) validateAuth() error {
+	if c.localAccounts {
+		return c.validateLocal()
+	}
 	if err := c.oidc.validate(); err != nil {
 		return err
 	}
@@ -86,6 +91,9 @@ type config struct {
 	platformAdminsFile string
 	adminIdentities    map[string]struct{}
 	hostingRequests    bool
+	// localAccounts turns on appd's own username and password sign-in
+	// instead of an OIDC provider.
+	localAccounts bool
 }
 
 func parseConfig(args []string, usage io.Writer) (config, error) {
@@ -103,6 +111,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	fs.StringVar(&c.platformAdminsFile, "platform-admins-file", "", "owner-only file with one issuer|subject platform admin identity per line")
 	fs.BoolVar(&c.hostingRequests, "hosting-requests", false, "turn on the hosting-access request step (portal form and Requests page, and the /api/**/hosting-requests API); off until provisioning exists. Requires -oidc-issuer")
+	fs.BoolVar(&c.localAccounts, "local-accounts", false, "sign in with built-in username and password accounts instead of an OIDC provider; needs -public-url and excludes -oidc-*")
 	c.oidc.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -169,19 +178,18 @@ func run(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []str
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return runServe(ctx, log, level, args, stdout)
 	}
-	switch args[0] {
-	case "serve":
-		return runServe(ctx, log, level, args[1:], stdout)
-	case "backup":
-		return runBackup(ctx, log, time.Now, args[1:])
-	case "restore":
-		return runRestore(ctx, log, args[1:])
-	case "agent":
-		return runAgent(ctx, log, time.Now, args[1:], stdout)
-	case "admin":
-		return runAdmin(ctx, log, time.Now, args[1:], stdout)
+	commands := map[string]func([]string) error{
+		"serve":   func(a []string) error { return runServe(ctx, log, level, a, stdout) },
+		"backup":  func(a []string) error { return runBackup(ctx, log, time.Now, a) },
+		"restore": func(a []string) error { return runRestore(ctx, log, a) },
+		"agent":   func(a []string) error { return runAgent(ctx, log, time.Now, a, stdout) },
+		"admin":   func(a []string) error { return runAdmin(ctx, log, time.Now, a, stdout) },
+		"user":    func(a []string) error { return runUser(ctx, log, time.Now, a, stdout, os.Stdin) },
 	}
-	return fmt.Errorf("unknown command %q (want serve, backup, restore, agent or admin)", args[0])
+	if cmd, ok := commands[args[0]]; ok {
+		return cmd(args[1:])
+	}
+	return fmt.Errorf("unknown command %q (want serve, backup, restore, agent, admin or user)", args[0])
 }
 
 func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args []string, stdout io.Writer) error {
@@ -244,13 +252,20 @@ func openDatabase(ctx context.Context, path string) (*store.Store, error) {
 	return db, nil
 }
 
-// prepareAdmins warns about the deprecated admins file and, while nobody is a
-// platform admin, prints a one-time bootstrap token.
+// prepareAdmins warns about the deprecated admins file, explains local-account
+// mode, and, while nobody is a platform admin, prints a one-time bootstrap token. With local accounts the
+// token is redeemed by creating the first account anonymously, so the message
+// says so.
 func prepareAdmins(ctx context.Context, log *slog.Logger, db *store.Store, cfg config, stdout io.Writer) error {
 	if cfg.platformAdminsFile != "" {
 		log.Warn("-platform-admins-file is deprecated and will be removed in a future release; "+
 			"use \"appd admin grant -db PATH -user ID\" and the portal's bootstrap page instead",
 			"file", cfg.platformAdminsFile)
+	}
+	if cfg.localAccounts {
+		if err := localModeNotice(stdout, cfg); err != nil {
+			return err
+		}
 	}
 	return maybePrintBootstrapToken(ctx, log, db, cfg, stdout)
 }

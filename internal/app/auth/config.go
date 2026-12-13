@@ -22,9 +22,14 @@ type AgentChannel interface {
 	Connected(id string) bool
 }
 
-// Config is appd's OIDC client configuration. Any standards-compliant
-// provider works; nothing here is specific to one.
+// Config is appd's sign-in configuration. Any standards-compliant OIDC
+// provider works; nothing here is specific to one. With Local set, appd uses
+// its own username and password accounts instead and the OIDC fields are
+// empty: the two modes are exclusive and are never mixed.
 type Config struct {
+	// Local turns on built-in username and password accounts. It requires
+	// only PublicURL; every OIDC field must be empty.
+	Local bool
 	// Issuer is the provider's issuer URL; discovery is fetched from it.
 	Issuer string
 	// ClientID and ClientSecret identify appd to the provider for the
@@ -51,16 +56,40 @@ type Config struct {
 	// HostingRequests mounts the hosting-request API. Off by default: the
 	// request step is paused until provisioning exists.
 	HostingRequests bool
+	// Pairing is the servers waiting to be claimed by code. Nil turns the
+	// claim API off (it answers 404).
+	Pairing PairingChannel
 }
 
 // Validate checks the configuration without touching the network. URLs must
 // be https; plain http is accepted only for a loopback host, for tests and
 // local development.
 func (c Config) Validate() error {
-	if err := secureurl.Check("issuer", c.Issuer, false); err != nil {
+	// The public URL is the only Origin a cookie-authenticated write may come
+	// from, so both modes need it.
+	if err := secureurl.Check("public URL", c.PublicURL, true); err != nil {
 		return err
 	}
-	if err := secureurl.Check("public URL", c.PublicURL, true); err != nil {
+	if c.Local {
+		return c.validateLocal()
+	}
+	return c.validateOIDC()
+}
+
+// validateLocal refuses OIDC settings on a local-account service, so a
+// half-configured provider cannot silently mean nothing.
+func (c Config) validateLocal() error {
+	if c.Issuer != "" || c.ClientID != "" || c.ClientSecret != "" || c.Audience != "" {
+		return errors.New("local accounts cannot be combined with OIDC settings")
+	}
+	if len(c.PlatformAdmins) > 0 {
+		return errors.New("local accounts do not take platform admins from configuration")
+	}
+	return nil
+}
+
+func (c Config) validateOIDC() error {
+	if err := secureurl.Check("issuer", c.Issuer, false); err != nil {
 		return err
 	}
 	if c.ClientID == "" {

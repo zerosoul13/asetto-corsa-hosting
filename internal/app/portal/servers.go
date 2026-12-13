@@ -52,6 +52,8 @@ type serverView struct {
 // may command them.
 type serversView struct {
 	CanCommand bool
+	CanAdd     bool
+	Added      bool
 	List       []serverView
 }
 
@@ -62,7 +64,7 @@ func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
 	if err != nil {
 		return serversView{}, err
 	}
-	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin)}
+	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin), CanAdd: canAddServer(c), Added: r.URL.Query().Get("added") == "1"}
 	for _, a := range rows {
 		v.List = append(v.List, p.serverView(a, v.CanCommand, ""))
 	}

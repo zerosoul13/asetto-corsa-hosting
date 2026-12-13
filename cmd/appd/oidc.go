@@ -163,7 +163,11 @@ type registrar interface {
 // authRoutes returns the sign-in routes, or none when sign-in is off. servers
 // is the live agent channel: the servers API reads its state and the portal's
 // Servers page reads it and sends Start and Stop through it; nil is allowed.
+// Local accounts and OIDC are exclusive: -local-accounts builds the former.
 func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.Logger) ([]registrar, error) {
+	if cfg.localAccounts {
+		return localRoutes(cfg, db, servers, log)
+	}
 	if !cfg.oidc.enabled() {
 		return nil, nil
 	}
@@ -173,6 +177,7 @@ func authRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog.
 	ac.HostingRequests = cfg.hostingRequests
 	ach, pch := serverChannels(servers)
 	ac.Servers = ach
+	ac.Pairing = pairingChannel(servers)
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
@@ -192,4 +197,13 @@ func serverChannels(servers *agents.Service) (auth.AgentChannel, portal.ServerCh
 		return nil, nil
 	}
 	return servers, servers
+}
+
+// pairingChannel exposes the agent service's pairing to the claim API; a nil
+// service stays a nil interface so the API answers 404 instead of panicking.
+func pairingChannel(servers *agents.Service) auth.PairingChannel {
+	if servers == nil {
+		return nil
+	}
+	return servers
 }

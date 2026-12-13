@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
 )
 
@@ -189,5 +190,16 @@ func TestHostingRequestsFlagGatesTheRoutes(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("hostingRequests=%v: GET /portal/admin/requests = %d, want %d", on, rec.Code, want)
 		}
+	}
+}
+
+func TestPairingChannelIsNilWithoutAnAgentService(t *testing.T) {
+	if pairingChannel(nil) != nil {
+		t.Fatal("a nil service must stay a nil interface")
+	}
+	svc := agents.New(openMigrated(t), agents.Options{})
+	t.Cleanup(svc.Close)
+	if pairingChannel(svc) == nil {
+		t.Fatal("a live service must be wired to the claim API")
 	}
 }
