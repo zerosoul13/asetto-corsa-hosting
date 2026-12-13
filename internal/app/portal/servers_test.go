@@ -19,6 +19,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // fakeServers is the live agent state a test controls, so the Servers page can
@@ -34,11 +35,22 @@ type fakeServers struct {
 	joins  map[string]agents.JoinInfo
 	counts map[string]agents.Players
 	// guards is what the restart guard knows: absent means the count is unknown.
-	guards map[string]int
+	guards  map[string]int
+	cfgs    map[string]agents.ConfigInfo
+	applies []applyCall
+	onApply func(servercfg.Match)
+}
+
+// applyCall is one match the portal sent to a server.
+type applyCall struct {
+	ID    string
+	Match servercfg.Match
+	Base  string
+	Allow bool
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, guards: map[string]int{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, guards: map[string]int{}, cfgs: map[string]agents.ConfigInfo{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -125,6 +137,36 @@ func (f *fakeServers) guardPlayers(id string, n int) {
 	defer f.mu.Unlock()
 	delete(f.counts, id)
 	f.guards[id] = n
+}
+
+func (f *fakeServers) Config(id string) (agents.ConfigInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.cfgs[id]
+	return c, ok
+}
+
+func (f *fakeServers) ApplyIfVersion(_ context.Context, id string, m servercfg.Match, base string, allow bool) (agents.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.applies = append(f.applies, applyCall{ID: id, Match: m, Base: base, Allow: allow})
+	if f.onApply != nil {
+		f.onApply(m)
+	}
+	return f.result, f.err
+}
+
+// reportConfig makes a server have a reported config.
+func (f *fakeServers) reportConfig(id string, c agent.Config) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cfgs[id] = agents.ConfigInfo{Config: c}
+}
+
+func (f *fakeServers) applied() []applyCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]applyCall(nil), f.applies...)
 }
 
 // reportJoin makes a server have join info.

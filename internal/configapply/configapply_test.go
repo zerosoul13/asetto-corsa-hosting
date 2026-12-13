@@ -253,3 +253,108 @@ func TestServerThatWillNotStopLeavesConfigUnchanged(t *testing.T) {
 	}
 	p.Exit(lc.ExitInfo{})
 }
+
+func TestApplyIfVersionRefusesAStaleBaseAndWritesNothing(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	base, err := servercfg.Version(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Someone edits the file on the host after the portal read it.
+	cfg := append(e.read("server_cfg.ini"), []byte("; edited on the host\n")...)
+	if werr := os.WriteFile(filepath.Join(e.dir, "server_cfg.ini"), cfg, 0o600); werr != nil {
+		t.Fatal(werr)
+	}
+	problems, err := e.applier.ApplyIfVersion(t.Context(), e.match("monza"), base)
+	if !errors.Is(err, configapply.ErrStale) || len(problems) != 0 {
+		t.Fatalf("ApplyIfVersion = %v, %v; want ErrStale", problems, err)
+	}
+	if got := e.track(); got != "magione" {
+		t.Fatalf("TRACK = %q after a stale apply, want it untouched", got)
+	}
+	if !bytes.Equal(e.read("server_cfg.ini"), cfg) {
+		t.Fatal("a stale apply rewrote the file")
+	}
+	if e.applier.Busy() || e.applier.Report().Phase != configapply.Idle {
+		t.Fatalf("a refused apply left busy %t, report %+v", e.applier.Busy(), e.applier.Report())
+	}
+}
+
+func TestApplyIfVersionAppliesWhenTheBaseIsCurrent(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	base, _ := servercfg.Version(e.dir)
+	if problems, err := e.applier.ApplyIfVersion(t.Context(), e.match("monza"), base); err != nil || len(problems) != 0 {
+		t.Fatalf("ApplyIfVersion = %v, %v", problems, err)
+	}
+	if got := e.track(); got != "monza" {
+		t.Fatalf("TRACK = %q, want monza", got)
+	}
+	if after, _ := servercfg.Version(e.dir); after == base {
+		t.Fatal("the version did not change after the apply")
+	}
+	// The old base is stale now.
+	if _, err := e.applier.ApplyIfVersion(t.Context(), e.match("imola"), base); !errors.Is(err, configapply.ErrStale) {
+		t.Fatalf("reusing the old base: err = %v, want ErrStale", err)
+	}
+}
+
+func TestApplyWithoutABaseIsNotChecked(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	cfg := append(e.read("server_cfg.ini"), []byte("; edited\n")...)
+	if err := os.WriteFile(filepath.Join(e.dir, "server_cfg.ini"), cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.apply(e.match("monza"))
+	if got := e.track(); got != "monza" {
+		t.Fatalf("TRACK = %q, want monza", got)
+	}
+}
+
+func TestApplyOfTheSameMatchChangesNothingAndDoesNotRestart(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	e.apply(e.match("monza")) // normalizes the fixture's entry list too
+	p := e.running()
+	before, entries := e.read("server_cfg.ini"), e.read("entry_list.ini")
+	problems, err := e.applier.Apply(t.Context(), e.match("monza"))
+	if !errors.Is(err, configapply.ErrNoChanges) || len(problems) != 0 {
+		t.Fatalf("Apply = %v, %v; want ErrNoChanges", problems, err)
+	}
+	if !bytes.Equal(e.read("server_cfg.ini"), before) || !bytes.Equal(e.read("entry_list.ini"), entries) || e.applier.Busy() {
+		t.Fatal("an unchanged apply wrote files or started a restart")
+	}
+	if r := e.applier.Report(); r.Phase != configapply.Saved {
+		t.Fatalf("report = %+v; an unchanged apply must keep the previous outcome", r)
+	}
+	select {
+	case <-p.Terminated():
+		t.Fatal("an unchanged apply stopped the server")
+	default:
+	}
+}
+
+func TestNoRestartRefusesARunningServerButSavesAStoppedOne(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	if problems, err := e.applier.ApplyWith(t.Context(), e.match("imola"), configapply.ApplyOptions{NoRestart: true}); err != nil || len(problems) != 0 {
+		t.Fatalf("a stopped server: %v, %v", problems, err)
+	}
+	if e.track() != "imola" || e.applier.Report().Phase != configapply.Saved {
+		t.Fatalf("track %q, report %+v", e.track(), e.applier.Report())
+	}
+	p := e.running()
+	before := e.read("server_cfg.ini")
+	_, err := e.applier.ApplyWith(t.Context(), e.match("monza"), configapply.ApplyOptions{NoRestart: true})
+	if !errors.Is(err, configapply.ErrWouldRestart) {
+		t.Fatalf("err = %v, want ErrWouldRestart", err)
+	}
+	if !bytes.Equal(e.read("server_cfg.ini"), before) || e.applier.Busy() {
+		t.Fatal("a refused restart wrote files or stayed busy")
+	}
+	select {
+	case <-p.Terminated():
+		t.Fatal("a refused restart stopped the server")
+	default:
+	}
+	// Allowed (the zero value, as hostd's own screen uses), it restarts.
+	e.apply(e.match("monza"))
+	<-p.Terminated()
+}

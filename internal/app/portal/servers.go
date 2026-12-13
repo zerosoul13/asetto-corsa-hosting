@@ -79,6 +79,8 @@ type serversView struct {
 	CanCommand bool
 	CanAdd     bool
 	Added      bool
+	Applied    bool
+	Unchanged  bool
 	List       []serverView
 }
 
@@ -89,7 +91,7 @@ func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
 	if err != nil {
 		return serversView{}, err
 	}
-	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin), CanAdd: canAddServer(c), Added: r.URL.Query().Get("added") == "1"}
+	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin), CanAdd: canAddServer(c), Added: r.URL.Query().Get("added") == "1", Applied: r.URL.Query().Get("applied") == "1", Unchanged: r.URL.Query().Get("unchanged") == "1"}
 	for _, a := range rows {
 		v.List = append(v.List, p.serverView(a, v.CanCommand, ""))
 	}
@@ -123,6 +125,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 		s.LastSeen = view.LastSeen.UTC().Format(time.RFC3339)
 		s.LastSeenAgo = relativeTime(time.Now(), view.LastSeen)
 	}
+	p.markRestarting(&s, a.ID)
 	if join != nil && view.State == "Running" {
 		s.Join = newJoinView(a, *join)
 	}
@@ -173,6 +176,12 @@ func dropWarning(verb string, players int, known bool) string {
 // applying a config change.
 func restartWarning(players int, known bool) string {
 	return dropWarning("Restart", players, known)
+}
+
+// applyWarning is dropWarning for applying a match config, which restarts the
+// server: "Apply and restart now? 3 players will be dropped."
+func applyWarning(players int, known bool) string {
+	return dropWarning("Apply and restart", players, known)
 }
 
 // stopWarning is dropWarning for Stop.

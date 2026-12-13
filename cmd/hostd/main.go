@@ -72,6 +72,7 @@ type config struct {
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
 	join                func() (agent.Join, bool)           // join info for the agent channel; nil reports none
 	players             func() (online, slots int, ok bool) // player count for the agent channel; nil reports none
+	config              func() (agent.Config, bool)         // server config for the agent channel; nil reports none
 	platform            *platformStatus                     // the agent channel as the screen shows it; nil when off
 }
 
@@ -261,6 +262,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	var stopPlayers func()
 	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
+	cfg.config = newConfigSource(cfg.serverCfg, applier)
 	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 
 	if cfg.autoStart {

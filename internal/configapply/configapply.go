@@ -20,6 +20,29 @@ import (
 // ErrBusy is returned while another Apply or Restore is in progress.
 var ErrBusy = errors.New("another config change is in progress")
 
+// ErrStale is returned by ApplyIfVersion when the files on disk are not the
+// version the caller read.
+var ErrStale = errors.New("the config changed on the host since it was read")
+
+// ErrWouldRestart is returned by ApplyWith with NoRestart set when applying
+// would stop and start a server that is Running or Starting.
+var ErrWouldRestart = errors.New("applying would restart the running server")
+
+// ErrNoChanges is returned when the match produces the files already on disk:
+// nothing is written and nothing restarts.
+var ErrNoChanges = errors.New("no changes: the server already has this config")
+
+// ApplyOptions are the conditions an apply is made under.
+type ApplyOptions struct {
+	// BaseVersion, when set, must be the servercfg.Version of the files on disk.
+	BaseVersion string
+	// NoRestart refuses the apply, writing nothing, when it would restart the
+	// server. The check runs under the same lock as the change, so a server
+	// that started after the caller looked is still caught. The zero value
+	// allows a restart, which is what hostd's own screen wants: it asks first.
+	NoRestart bool
+}
+
 // Supervisor is the part of lifecycle.Supervisor a restart needs.
 type Supervisor interface {
 	Status() lifecycle.Snapshot
@@ -137,21 +160,44 @@ func (a *Applier) Wait() { a.wg.Wait() }
 // and returns them. Otherwise it saves, and when the server is Starting or
 // Running it first stops it and afterwards starts it again; that restart
 // runs in the background and Report follows it.
-func (a *Applier) Apply(_ context.Context, m servercfg.Match) ([]string, error) {
+func (a *Applier) Apply(ctx context.Context, m servercfg.Match) ([]string, error) {
+	return a.ApplyIfVersion(ctx, m, "")
+}
+
+// ApplyIfVersion is Apply, but with a non-empty base it first checks that the
+// files on disk are still that servercfg.Version, and returns ErrStale, having
+// written nothing, when they are not. The check and the change run under the
+// same lock as every other change.
+func (a *Applier) ApplyIfVersion(ctx context.Context, m servercfg.Match, base string) ([]string, error) {
+	return a.ApplyWith(ctx, m, ApplyOptions{BaseVersion: base})
+}
+
+// ApplyWith is Apply under the conditions in opts. It returns ErrNoChanges when
+// m changes nothing, and ErrWouldRestart when opts forbids the restart m needs.
+func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOptions) ([]string, error) {
+	base := opts.BaseVersion
 	if !a.acquire() {
 		return nil, ErrBusy
 	}
-	server, err := servercfg.Load(a.opts.Dir)
+	server, current, err := servercfg.LoadVersioned(a.opts.Dir)
 	if err != nil {
 		a.release(Report{})
 		return nil, err
 	}
+	if base != "" && current != base {
+		a.release(Report{})
+		return nil, ErrStale
+	}
 	server.SetMatch(m, a.opts.Skin)
+	if server.Version() == current {
+		a.release(Report{})
+		return nil, ErrNoChanges
+	}
 	if problems := server.Validate(); len(problems) > 0 {
 		a.release(Report{})
 		return problems, nil
 	}
-	return nil, a.commit(server, false)
+	return nil, a.commit(server, false, opts.NoRestart)
 }
 
 // Restore puts back the files the last save replaced, the same way Apply
@@ -165,7 +211,7 @@ func (a *Applier) Restore(_ context.Context) error {
 		a.release(Report{})
 		return err
 	}
-	return a.commit(server, true)
+	return a.commit(server, true, false)
 }
 
 func (a *Applier) acquire() bool {
@@ -192,7 +238,7 @@ func (a *Applier) release(r Report) {
 
 // commit saves server. A restart outlives the request that asked for it, so
 // it runs under the Applier's context.
-func (a *Applier) commit(server *servercfg.Server, restore bool) error {
+func (a *Applier) commit(server *servercfg.Server, restore, noRestart bool) error {
 	state := a.sup.Status().State
 	if state != lifecycle.Running && state != lifecycle.Starting {
 		if err := server.Save(a.opts.Dir); err != nil {
@@ -202,6 +248,10 @@ func (a *Applier) commit(server *servercfg.Server, restore bool) error {
 		a.opts.Log.Info("config saved", "restore", restore, "state", state.String())
 		a.release(Report{Phase: Saved, Restore: restore, State: state})
 		return nil
+	}
+	if noRestart {
+		a.release(Report{})
+		return ErrWouldRestart
 	}
 	a.mu.Lock()
 	a.report = Report{Phase: Restarting, Restore: restore, At: time.Now()}

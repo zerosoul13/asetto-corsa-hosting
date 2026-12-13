@@ -1,0 +1,79 @@
+package agent
+
+import (
+	"log/slog"
+	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+)
+
+// Bounds on a config frame. hostd checks them before sending and appd enforces
+// them on receipt, so neither side trusts the other.
+const (
+	// MaxVersionBytes bounds a config version (a hex SHA-256 is 64).
+	MaxVersionBytes = 128
+	// MaxConfigDetailBytes bounds the free text of the last apply outcome.
+	MaxConfigDetailBytes = 512
+)
+
+// StaleProblem is the problem a result carries when an apply named a
+// base_version that is no longer the version on the host.
+const StaleProblem = "stale: the config changed on the host; reload and try again"
+
+// OutcomeNoChange is the result outcome of an apply that matched the files
+// already on disk: nothing was written and nothing restarted.
+const OutcomeNoChange = "NoChange"
+
+// RestartRefusedProblem is the problem a result carries when an apply was not
+// allowed to restart the server but would have, because it started or began
+// starting after the sender looked.
+const RestartRefusedProblem = "The server started; review and confirm again."
+
+// Config is what hostd reports of its server config: the current match, the
+// version of the files it was read from, whether the two passwords are set (the
+// passwords themselves never travel here) and how the last apply ended.
+type Config struct {
+	Match            servercfg.Match `json:"match"`
+	Version          string          `json:"version"`
+	PasswordSet      bool            `json:"password_set"`
+	AdminPasswordSet bool            `json:"admin_password_set"`
+	Last             *ConfigOutcome  `json:"last,omitempty"`
+}
+
+// ConfigOutcome is how the last config change ended on the host.
+type ConfigOutcome struct {
+	Phase   string    `json:"phase"` // a configapply phase name, such as Restarting or Restarted
+	Restore bool      `json:"restore,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+	At      time.Time `json:"at,omitzero"`
+}
+
+// LogValue keeps the match out of logs; it holds no secret, but there is no
+// reason to log a whole server setup either.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("version", ClipString(c.Version)), slog.Int("cars", len(c.Match.Cars)))
+}
+
+// Validate reports whether c meets every bound.
+func (c Config) Validate() error {
+	if len(c.Version) > MaxVersionBytes {
+		return errConfigVersion
+	}
+	return ValidateMatch(c.Match)
+}
+
+type configError string
+
+func (e configError) Error() string { return string(e) }
+
+const errConfigVersion = configError("agent: config version too long")
+
+// Bounded returns a copy of c with the outcome's text clipped.
+func (c Config) Bounded() Config {
+	if c.Last != nil {
+		last := *c.Last
+		last.Phase, last.Detail = ClipString(last.Phase), clipTo(last.Detail, MaxConfigDetailBytes)
+		c.Last = &last
+	}
+	return c
+}

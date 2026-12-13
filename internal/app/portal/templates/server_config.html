@@ -1,0 +1,136 @@
+{{define "problems"}}{{range .}}<p class="field-error" role="alert">{{.}}</p>
+{{end}}{{end}}
+
+{{define "content"}}
+{{with .Config}}
+<h1 id="page-title">Match setup: {{.ServerName}}</h1>
+<p><a href="/portal/servers?tenant={{id .TenantID}}">Back to servers</a></p>
+{{if .Off}}
+<section class="card" aria-labelledby="config-off-title">
+  <h2 id="config-off-title" class="card-title">Match config unavailable</h2>
+  <p class="placeholder" role="status">{{.Off}}</p>
+</section>
+{{else}}
+{{if .Last}}<p class="notice{{if eq .LastTone "ok"}} notice-ok{{else if eq .LastTone "bad"}} notice-bad{{end}}" role="status">{{.Last}}</p>{{end}}
+{{if .Problems}}
+<div class="notice notice-bad" role="alert">
+  {{range .Problems}}<p>{{.}}</p>
+  {{end}}
+  {{if .Stale}}<p><a class="btn btn-primary" href="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">Reload the config</a></p>{{end}}
+</div>
+{{end}}
+
+{{if .Confirm}}
+<section class="card" aria-labelledby="config-confirm-title">
+  <h2 id="config-confirm-title" class="card-title">Confirm the restart</h2>
+  <p class="notice notice-bad" role="alert">{{.Warning}} The server restarts with the new match config and everyone must rejoin.</p>
+  <form class="form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
+    {{template "config-carry" .}}
+    <input type="hidden" name="confirm" value="1">
+    <input type="hidden" name="players" value="{{.Players}}">
+    <p class="actions">
+      <button class="btn btn-primary" type="submit">Apply and restart</button>
+      <button class="btn btn-ghost" type="submit" name="back" value="1" formnovalidate>Back to editing</button>
+    </p>
+  </form>
+</section>
+{{else if .CanEdit}}
+<form class="form config-form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
+  <input type="hidden" name="version" value="{{.Version}}">
+  <section class="card" aria-labelledby="config-name-title">
+    <h2 id="config-name-title" class="card-title">Server name</h2>
+    {{template "problems" index .Fields "name"}}
+    <p class="field"><label for="cfg-name">Shown in the server list</label>
+      <input id="cfg-name" type="text" name="name" value="{{.Form.Name}}" maxlength="64" required></p>
+  </section>
+
+  <section class="card" aria-labelledby="config-track-title">
+    <h2 id="config-track-title" class="card-title">Track</h2>
+    <p class="hint">Only tracks installed on this server are listed. Items marked Do not share are ripped from other games: you can host with them, but never send them to friends.</p>
+    {{template "problems" index .Fields "track"}}
+    <div role="radiogroup" aria-label="Track and layout">
+      {{range .Tracks}}
+      <p class="muted"><strong>{{.Name}}</strong> <span class="badge">{{.Origin}}</span></p>
+      {{range .Layouts}}<p><label><input type="radio" name="track" value="{{.Key}}"{{if eq .Key $.Config.Form.Track}} checked{{end}} required> {{.Name}}{{if .Pitboxes}} <span class="muted">{{.Pitboxes}} pit boxes</span>{{end}}</label></p>
+      {{end}}
+      {{end}}
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="config-cars-title">
+    <h2 id="config-cars-title" class="card-title">Cars</h2>
+    <p class="hint">Entry slots are filled with the chosen cars in turn.</p>
+    {{template "problems" index .Fields "cars"}}
+    {{range .Cars}}<p><label><input type="checkbox" name="car" value="{{.ID}}"{{if index $.Config.Form.Cars .ID}} checked{{end}}> {{.Name}} <span class="muted">{{.ID}}</span> <span class="badge">{{.Origin}}</span></label></p>
+    {{end}}
+  </section>
+
+  <section class="card" aria-labelledby="config-players-title">
+    <h2 id="config-players-title" class="card-title">Players</h2>
+    {{template "problems" index .Fields "max_clients"}}
+    <p class="field"><label for="cfg-max">Max players (at most the layout's pit boxes, or 64 when unknown)</label>
+      <input id="cfg-max" type="number" name="max_clients" value="{{.Form.MaxClients}}" min="1" required></p>
+  </section>
+
+  <section class="card" aria-labelledby="config-sessions-title">
+    <h2 id="config-sessions-title" class="card-title">Sessions</h2>
+    <p class="hint">A length of 0 skips that session.</p>
+    {{template "problems" index .Fields "sessions"}}
+    {{template "problems" index .Fields "practice"}}
+    <p class="field"><label for="cfg-practice">Practice minutes</label>
+      <input id="cfg-practice" type="number" name="practice_minutes" value="{{.Form.PracticeMinutes}}" min="0" max="240" required></p>
+    <p><label><input type="checkbox" name="practice_open"{{if .Form.PracticeOpen}} checked{{end}}> Players can join during practice</label></p>
+    {{template "problems" index .Fields "qualify"}}
+    <p class="field"><label for="cfg-qualify">Qualify minutes</label>
+      <input id="cfg-qualify" type="number" name="qualify_minutes" value="{{.Form.QualifyMinutes}}" min="0" max="240" required></p>
+    <p><label><input type="checkbox" name="qualify_open"{{if .Form.QualifyOpen}} checked{{end}}> Players can join during qualify</label></p>
+    {{template "problems" index .Fields "race"}}
+    <p class="field"><label for="cfg-race">Race length</label>
+      <input id="cfg-race" type="number" name="race_length" value="{{.Form.RaceLength}}" min="0" max="240" required></p>
+    <p><label><input type="radio" name="race_mode" value="laps"{{if eq .Form.RaceMode "laps"}} checked{{end}}> laps</label>
+      <label><input type="radio" name="race_mode" value="minutes"{{if eq .Form.RaceMode "minutes"}} checked{{end}}> minutes</label></p>
+    <p class="field"><label for="cfg-wait">Wait before the race starts (seconds)</label>
+      <input id="cfg-wait" type="number" name="race_wait" value="{{.Form.RaceWait}}" min="0" max="300" required></p>
+  </section>
+
+  <section class="card" aria-labelledby="config-passwords-title">
+    <h2 id="config-passwords-title" class="card-title">Passwords</h2>
+    <p class="muted">Server password: {{if .PasswordSet}}set{{else}}not set{{end}}. Admin password: {{if .AdminPasswordSet}}set{{else}}not set{{end}}. They are changed on the host and never sent here.</p>
+  </section>
+
+  <p class="actions">
+    <button class="btn btn-primary" type="submit">Review and apply</button>
+    <a class="btn btn-ghost" href="/portal/servers?tenant={{id .TenantID}}">Cancel</a>
+  </p>
+</form>
+{{else}}
+<section class="card" aria-labelledby="config-ro-title">
+  <h2 id="config-ro-title" class="card-title">Current setup</h2>
+  <p class="hint">Only owners and admins can change this.</p>
+  <dl class="facts">
+    <div><dt>Server name</dt><dd>{{.Form.Name}}</dd></div>
+    <div><dt>Track</dt><dd>{{.TrackLabel}}</dd></div>
+    <div><dt>Cars</dt><dd>{{range $i, $c := .CarLabels}}{{if $i}}, {{end}}{{$c}}{{end}}</dd></div>
+    <div><dt>Max players</dt><dd>{{.Form.MaxClients}}</dd></div>
+    <div><dt>Practice</dt><dd>{{.Form.PracticeMinutes}} min</dd></div>
+    <div><dt>Qualify</dt><dd>{{.Form.QualifyMinutes}} min</dd></div>
+    <div><dt>Race</dt><dd>{{.Form.RaceLength}} {{.Form.RaceMode}}, {{.Form.RaceWait}} s wait</dd></div>
+  </dl>
+</section>
+{{end}}
+{{end}}
+{{end}}
+{{end}}
+
+{{define "config-carry"}}<input type="hidden" name="version" value="{{.Version}}">
+    <input type="hidden" name="name" value="{{.Form.Name}}">
+    <input type="hidden" name="track" value="{{.Form.Track}}">
+    <input type="hidden" name="max_clients" value="{{.Form.MaxClients}}">
+    {{range .Cars}}{{if index $.Form.Cars .ID}}<input type="hidden" name="car" value="{{.ID}}">{{end}}{{end}}
+    <input type="hidden" name="practice_minutes" value="{{.Form.PracticeMinutes}}">
+    {{if .Form.PracticeOpen}}<input type="hidden" name="practice_open" value="on">{{end}}
+    <input type="hidden" name="qualify_minutes" value="{{.Form.QualifyMinutes}}">
+    {{if .Form.QualifyOpen}}<input type="hidden" name="qualify_open" value="on">{{end}}
+    <input type="hidden" name="race_mode" value="{{.Form.RaceMode}}">
+    <input type="hidden" name="race_length" value="{{.Form.RaceLength}}">
+    <input type="hidden" name="race_wait" value="{{.Form.RaceWait}}">{{end}}

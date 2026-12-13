@@ -261,3 +261,70 @@ func TestDocumentNeverPrintsSecrets(t *testing.T) {
 		}
 	}
 }
+
+func writeCfgDir(t *testing.T, cfg, entries string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, data := range map[string]string{"server_cfg.ini": cfg, "entry_list.ini": entries} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestVersionChangesWithEitherFileAndOnlyThen(t *testing.T) {
+	cfg, entries := "[SERVER]\nNAME=a\nTRACK=t\n", "[CAR_0]\nMODEL=m\n"
+	dir := writeCfgDir(t, cfg, entries)
+	v1, err := Version(dir)
+	if err != nil || len(v1) != 64 {
+		t.Fatalf("Version = %q, %v; want a hex SHA-256", v1, err)
+	}
+	if v2, _ := Version(dir); v2 != v1 {
+		t.Fatal("Version is not stable across reads")
+	}
+	for name, data := range map[string]string{"server_cfg.ini": cfg + "X=1\n", "entry_list.ini": entries + "SKIN=s\n"} {
+		other := writeCfgDir(t, cfg, entries)
+		if err := os.WriteFile(filepath.Join(other, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := Version(other); v == v1 {
+			t.Errorf("changing %s did not change the version", name)
+		}
+	}
+	// Moving a byte across the boundary between the files is a different config.
+	if v, _ := Version(writeCfgDir(t, cfg+"\n", entries[1:])); v == v1 {
+		t.Error("the boundary between the files is not part of the version")
+	}
+	if _, err := Version(t.TempDir()); err == nil {
+		t.Error("Version of a directory with no config succeeded")
+	}
+}
+
+func TestLoadVersionedDescribesTheBytesItParsed(t *testing.T) {
+	dir := writeCfgDir(t, "[SERVER]\nNAME=a\nTRACK=t\n", "[CAR_0]\nMODEL=m\n")
+	server, version, err := LoadVersioned(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := Version(dir); version != want || server.Config().Name != "a" {
+		t.Fatalf("version %q, name %q", version, server.Config().Name)
+	}
+}
+
+func TestPasswordSetReportsFlagsNeverValues(t *testing.T) {
+	secret := "s-" + strings.Repeat("x", 6)
+	cases := map[string][2]bool{
+		"[SERVER]\n" + "PASSWORD=" + secret + "\n":                                {true, false},
+		"[SERVER]\n" + "ADMIN_PASSWORD=" + secret + "\n":                          {false, true},
+		"[SERVER]\n" + "PASSWORD=\nADMIN_PASSWORD=\n":                             {false, false},
+		"[SERVER]\nNAME=a\n":                                                      {false, false},
+		"[SERVER]\n" + "PASSWORD=" + secret + "\nADMIN_PASSWORD=" + secret + "\n": {true, true},
+	}
+	for ini, want := range cases {
+		password, admin := Parse([]byte(ini)).PasswordSet()
+		if password != want[0] || admin != want[1] {
+			t.Errorf("PasswordSet(%d bytes) = %t, %t; want %t, %t", len(ini), password, admin, want[0], want[1])
+		}
+	}
+}

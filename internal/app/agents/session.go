@@ -39,6 +39,7 @@ type session struct {
 	join    *JoinInfo    // the latest join frame; dropped when the server leaves Running
 	players *Players     // the latest player count; dropped when the server leaves Running or stops reporting it
 	lastPos *seenPlayers // the last count above zero, kept for PlayersGrace after the count goes unknown
+	config  *ConfigInfo  // the latest config frame; dropped with the connection
 	pending map[string]chan agent.Frame
 
 	// Touched only by the read loop.
@@ -114,6 +115,9 @@ func (s *session) handle(f agent.Frame) bool {
 	case agent.TypeJoin:
 		s.junk = 0
 		s.acceptJoin(f)
+	case agent.TypeConfig:
+		s.junk = 0
+		s.acceptConfig(f)
 	default:
 		return s.skip("agent sent an unknown frame type; ignoring", errors.New(agent.ClipString(f.Type)))
 	}
@@ -151,7 +155,7 @@ func (s *session) deliver(f agent.Frame) {
 	}
 }
 
-func (s *session) send(ctx context.Context, action string, match *servercfg.Match) (Result, error) {
+func (s *session) send(ctx context.Context, action string, match *servercfg.Match, base string, allow *bool) (Result, error) {
 	id, ch := newCommandID(), make(chan agent.Frame, 1)
 	s.mu.Lock()
 	if len(s.pending) >= maxPending {
@@ -165,7 +169,7 @@ func (s *session) send(ctx context.Context, action string, match *servercfg.Matc
 		delete(s.pending, id)
 		s.mu.Unlock()
 	}
-	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match}); err != nil {
+	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match, BaseVersion: base, AllowRestart: allow}); err != nil {
 		forget() // a frame cut short never decodes on hostd, so nothing ran
 		return Result{}, fmt.Errorf("%w: %w", ErrNotConnected, err)
 	}

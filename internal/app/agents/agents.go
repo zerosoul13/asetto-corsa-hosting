@@ -244,19 +244,32 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	if action != agent.ActionStart && action != agent.ActionStop {
 		return Result{}, ErrBadAction
 	}
-	return s.command(ctx, id, action, nil)
+	return s.command(ctx, id, action, nil, "", nil)
 }
 
 // Apply sends a match to the VM's hostd to validate and apply through its
 // config application path.
 func (s *Service) Apply(ctx context.Context, id string, match servercfg.Match) (Result, error) {
+	return s.ApplyIfVersion(ctx, id, match, "", true)
+}
+
+// ApplyIfVersion is Apply with the config version the caller read. hostd
+// refuses with a stale problem when its files no longer have that version. An
+// empty base applies unconditionally. allowRestart is sent on every apply: when
+// false, hostd refuses, under its own lock, an apply that would restart a
+// running server, so a server that started after the caller looked is not
+// dropped without a confirmation.
+func (s *Service) ApplyIfVersion(ctx context.Context, id string, match servercfg.Match, base string, allowRestart bool) (Result, error) {
+	if len(base) > agent.MaxVersionBytes {
+		return Result{}, fmt.Errorf("%w: base version too long", ErrBadMatch)
+	}
 	if err := agent.ValidateMatch(match); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrBadMatch, err)
 	}
-	return s.command(ctx, id, agent.ActionApply, &match)
+	return s.command(ctx, id, agent.ActionApply, &match, base, &allowRestart)
 }
 
-func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match) (Result, error) {
+func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match, base string, allow *bool) (Result, error) {
 	s.mu.Lock()
 	sess := s.sessions[id]
 	s.mu.Unlock()
@@ -280,7 +293,7 @@ func (s *Service) command(ctx context.Context, id, action string, match *serverc
 	case err != nil:
 		return Result{}, fmt.Errorf("agents: check credential before command: %w", err)
 	}
-	return sess.send(ctx, action, match)
+	return sess.send(ctx, action, match, base, allow)
 }
 
 func (s *Service) connect(w http.ResponseWriter, r *http.Request) {

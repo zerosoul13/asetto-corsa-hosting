@@ -406,3 +406,24 @@ func TestConfigPageExplainsWhatIsMissing(t *testing.T) {
 		t.Errorf("POST /config/apply without a config: %d, want 503", res.code)
 	}
 }
+
+// Submitting the form twice, as a replayed or double-clicked confirmation does,
+// saves once; the second changes nothing and restarts nothing.
+func TestConfigApplyOfAnUnchangedMatchSavesAndRestartsNothing(t *testing.T) {
+	e := newConfigEnv(t)
+	form := with(validForm(), "name", "Replay Cup")
+	if res := e.apply(form); res.code != http.StatusSeeOther || res.header.Get("Location") != "/?notice=config-saved" {
+		t.Fatalf("first apply: %d to %q", res.code, res.header.Get("Location"))
+	}
+	saved := e.file("server_cfg.ini")
+	res := e.apply(form)
+	if res.code != http.StatusSeeOther || res.header.Get("Location") != "/?notice=config-unchanged" {
+		t.Fatalf("second apply: %d to %q", res.code, res.header.Get("Location"))
+	}
+	if !bytes.Equal(e.file("server_cfg.ini"), saved) || e.applier.Busy() || e.sup.Status().Gen != 0 {
+		t.Fatal("an unchanged apply wrote the file or touched the server")
+	}
+	if page := e.get("/?notice=config-unchanged").body; !strings.Contains(page, "No changes") {
+		t.Error("the screen does not say there were no changes")
+	}
+}

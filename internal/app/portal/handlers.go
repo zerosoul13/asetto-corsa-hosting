@@ -86,6 +86,7 @@ type pageView struct {
 	Bootstrap       bootstrapView
 	AddServer       addServerView
 	Content         contentView
+	Config          configView
 }
 
 func newPageView(c request, key, title string) pageView {

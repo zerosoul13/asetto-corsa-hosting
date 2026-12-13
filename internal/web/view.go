@@ -278,6 +278,7 @@ var notices = map[string]notice{
 	"reach-unfinished":  {"The reachability check did not finish. Try again.", "bad"},
 	"reach-off":         {"Reachability checks are off. The Reachability card says why.", "bad"},
 	"config-saved":      {"Match config saved.", "ok"},
+	"config-unchanged":  {"No changes: the server already has this match config.", "ok"},
 	"config-restarting": {"Match config accepted. Restarting the server.", "info"},
 	"config-restored":   {"Previous match config restored.", "ok"},
 	"config-restoring":  {"Restoring the previous match config. Restarting the server.", "info"},

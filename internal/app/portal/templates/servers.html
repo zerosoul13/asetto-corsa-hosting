@@ -2,6 +2,8 @@
 <h1 id="page-title">Servers</h1>
 {{with .Servers}}
 {{if .Added}}<p class="notice notice-ok" role="status">Server claimed. It now belongs to this workspace.</p>{{end}}
+{{if .Applied}}<p class="notice notice-ok" role="status">Match config applied. A running server restarts with it.</p>{{end}}
+{{if .Unchanged}}<p class="notice" role="status">No changes: the server already has this match config.</p>{{end}}
 {{if .CanAdd}}<p><a class="btn btn-primary" href="/portal/servers/add?tenant={{id $.Tenant.ID}}">Add server</a></p>{{end}}
 {{if .List}}
 {{range .List}}{{template "server-card" .}}
@@ -19,6 +21,7 @@
   <div class="card-head">
     <h2 id="server-title-{{.ID}}" class="card-title">{{.Name}}</h2>
     {{if .CanCommand}}<div class="actions">
+      <a class="btn btn-ghost" href="/portal/servers/{{.ID}}/config?tenant={{id .TenantID}}" aria-label="Configure {{.Name}}">Configure</a>
       <form class="inline" method="post" action="/portal/servers/{{.ID}}/start?tenant={{id .TenantID}}" hx-post="/portal/servers/{{.ID}}/start?tenant={{id .TenantID}}" hx-target="#server-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
         <button class="btn btn-primary" type="submit" aria-label="Start {{.Name}}">Start</button>
       </form>
@@ -28,6 +31,7 @@
     </div>{{end}}
   </div>
   {{template "server-status" .}}
+  {{if not .CanCommand}}<p class="content-summary"><a href="/portal/servers/{{.ID}}/config?tenant={{id .TenantID}}">Match setup</a></p>{{end}}
   <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
   {{with .Confirm}}<div class="confirm" id="confirm-{{$.ID}}" role="alert">
     <p class="notice">{{.Warning}}</p>

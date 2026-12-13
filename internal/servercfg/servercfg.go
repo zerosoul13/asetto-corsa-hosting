@@ -2,6 +2,9 @@ package servercfg
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -173,6 +176,13 @@ func (d *Document) HasPassword() bool {
 	return false
 }
 
+// PasswordSet reports whether the join password and the admin password are set.
+// The values themselves never leave the Document.
+func (d *Document) PasswordSet() (password, admin bool) {
+	set := func(key string) bool { v, ok := d.Get("SERVER", key); return ok && v != "" }
+	return set("PASSWORD"), set("ADMIN_PASSWORD")
+}
+
 // Format keeps a Document out of logs and %v output: its bytes hold
 // PASSWORD and ADMIN_PASSWORD. Use Bytes to write the file.
 func (d *Document) Format(f fmt.State, _ rune) {
@@ -253,19 +263,24 @@ func Load(dir string) (*Server, error) { return load(dir, "") }
 func LoadBackup(dir string) (*Server, error) { return load(dir, ".bak") }
 
 func load(dir, suffix string) (*Server, error) {
+	server, _, err := loadVersioned(dir, suffix)
+	return server, err
+}
+
+func loadVersioned(dir, suffix string) (*Server, string, error) {
 	configData, err := fs.ReadFile(os.DirFS(dir), "server_cfg.ini"+suffix)
 	if err != nil {
-		return nil, fmt.Errorf("read server_cfg.ini%s: %w", suffix, err)
+		return nil, "", fmt.Errorf("read server_cfg.ini%s: %w", suffix, err)
 	}
 	entryData, err := fs.ReadFile(os.DirFS(dir), "entry_list.ini"+suffix)
 	if err != nil {
-		return nil, fmt.Errorf("read entry_list.ini%s: %w", suffix, err)
+		return nil, "", fmt.Errorf("read entry_list.ini%s: %w", suffix, err)
 	}
 	server := &Server{configFile: Parse(configData), entryFile: Parse(entryData)}
 	if _, err := configFromDocument(server.configFile); err != nil {
-		return nil, fmt.Errorf("parse server_cfg.ini: %w", err)
+		return nil, "", fmt.Errorf("parse server_cfg.ini: %w", err)
 	}
-	return server, nil
+	return server, contentVersion(configData, entryData), nil
 }
 
 func (s *Server) Config() Config {
@@ -526,4 +541,35 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	}
 	keep = true
 	return nil
+}
+
+// Version identifies the config on disk: the hex SHA-256 of server_cfg.ini and
+// entry_list.ini, each prefixed with its length so the boundary between them
+// is part of the hash. It changes whenever either file's bytes do, whoever
+// wrote them. A portal that read one version and applies against another is
+// working from a stale view.
+func Version(dir string) (string, error) {
+	_, version, err := LoadVersioned(dir)
+	return version, err
+}
+
+// LoadVersioned is Load, and also returns the Version of the very bytes it
+// parsed, so a match and its version always describe the same files.
+func LoadVersioned(dir string) (*Server, string, error) {
+	return loadVersioned(dir, "")
+}
+
+// Version is the version these documents would have if written to disk now.
+// Comparing it with the version loaded tells whether an edit changed anything.
+func (s *Server) Version() string {
+	return contentVersion(s.configFile.Bytes(), s.entryFile.Bytes())
+}
+
+func contentVersion(configData, entryData []byte) string {
+	h := sha256.New()
+	for _, data := range [][]byte{configData, entryData} {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(data)))
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
