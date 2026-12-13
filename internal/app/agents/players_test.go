@@ -98,14 +98,18 @@ func (r *rig) check(confirmedPlayers int, confirmed bool) (bool, int, bool) {
 
 func TestRestartCheckKnownCounts(t *testing.T) {
 	r := newRig(t, agents.Options{})
-	if need, _, _ := r.check(0, false); need {
-		t.Fatal("a server that is not connected needs no confirmation")
+	if need, _, known := r.check(0, false); !need || known {
+		t.Fatal("a server with no session must ask: unknown is not idle")
 	}
 	p := r.peer(t)
 	p.status(t, "Stopped")
 	p.alive(t)
-	if need, _, _ := r.check(0, false); need {
-		t.Fatal("a stopped server needs no confirmation")
+	for _, state := range []string{"Stopped", "Failed", "Stopping"} {
+		p.status(t, state)
+		eventually(t, state, r.viewIs(state))
+		if need, _, _ := r.check(0, false); need {
+			t.Fatalf("a fresh %s server needs no confirmation", state)
+		}
 	}
 	p.running(t, intp(0), intp(10))
 	eventually(t, "known zero", func() bool { _, ok := r.players(); return ok })
@@ -165,5 +169,40 @@ func TestRestartCheckGraceEndsWhenTheServerStopsOrReconnects(t *testing.T) {
 	p.alive(t)
 	if need, _, known := r.check(0, false); !need || known {
 		t.Fatalf("a remembered count survived a stop: need=%v known=%v", need, known)
+	}
+}
+
+func TestRestartCheckAsksUnlessFreshlyIdle(t *testing.T) {
+	cases := map[string]func(t *testing.T, r *rig, p *rawPeer){
+		"Starting":                    func(t *testing.T, _ *rig, p *rawPeer) { p.status(t, "Starting") },
+		"Unknown state":               func(t *testing.T, _ *rig, p *rawPeer) { p.status(t, "bogus") },
+		"empty state after reconnect": func(*testing.T, *rig, *rawPeer) {},
+		"stale heartbeat while Running": func(t *testing.T, r *rig, p *rawPeer) {
+			p.running(t, intp(0), intp(10))
+			p.alive(t) // processed; then the heartbeat goes silent
+			r.now.Advance(time.Hour)
+		},
+		"stale heartbeat while Stopped": func(t *testing.T, r *rig, p *rawPeer) {
+			p.status(t, "Stopped")
+			p.alive(t)
+			r.now.Advance(time.Hour)
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, agents.Options{})
+			p := r.peer(t)
+			setup(t, r, p)
+			if name != "stale heartbeat while Running" && name != "stale heartbeat while Stopped" {
+				p.alive(t)
+			}
+			need, _, known := r.check(0, false)
+			if !need || known {
+				t.Fatalf("need=%v known=%v, want a confirmation saying players may be connected", need, known)
+			}
+			if need, _, _ := r.check(0, true); need {
+				t.Fatal("a confirmed restart must go ahead")
+			}
+		})
 	}
 }

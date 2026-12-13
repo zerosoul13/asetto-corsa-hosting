@@ -88,8 +88,9 @@ func (f *fakeServers) Players(id string) (agents.Players, bool) {
 func (f *fakeServers) RestartCheck(id string, confirmedPlayers int, confirmed bool) (bool, int, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.views[id].State != "Running" {
-		return false, 0, false // nothing running to drop
+	switch f.views[id].State {
+	case "Stopped", "Failed", "Stopping":
+		return false, 0, false // fresh and idle: nothing to drop
 	}
 	n, known := f.guards[id]
 	switch {
@@ -349,6 +350,7 @@ func TestOwnerCommandsAServerWithAndWithoutHtmx(t *testing.T) {
 	}
 
 	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	e.channel.report("srv-1", "Stopped", time.Now()) // an idle server needs no confirmation
 	plain := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
 	if plain.Code != http.StatusOK || !strings.Contains(plain.Body.String(), "<html") {
 		t.Fatalf("plain command = %d, want the full page", plain.Code)

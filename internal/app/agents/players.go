@@ -95,8 +95,10 @@ func (s *Service) live(sess *session) bool {
 // count the confirmation showed them. players and known describe what to
 // warn about, for restartWarning or stopWarning:
 //
-//   - needConfirm false: go ahead (not Running, a known count of zero, or
-//     confirmed at a count no lower than the one now guarded).
+//   - needConfirm false: go ahead (a fresh Stopped, Failed or Stopping state, a
+//     known count of zero, or confirmed at a count no lower than the one now
+//     guarded). Every other case, including no session, a stale heartbeat, an
+//     empty or Unknown state and Starting, asks.
 //   - needConfirm true, known true: "N players will be dropped". Also returned
 //     when the count was seen above zero within PlayersGrace and is unknown now,
 //     and when a confirmation is stale because more players joined since.
@@ -105,14 +107,17 @@ func (s *Service) live(sess *session) bool {
 func (s *Service) RestartCheck(id string, confirmedPlayers int, confirmed bool) (needConfirm bool, players int, known bool) {
 	sess := s.session(id)
 	if sess == nil {
-		return false, 0, false // nothing running to drop; the command itself will fail
+		return !confirmed, 0, false // not connected: nobody can say the server is idle
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	if !s.live(sess) {
+	fresh := s.opt.Now().Sub(sess.seen) <= s.opt.StaleAfter
+	if fresh && idleState(sess.state) {
 		return false, 0, false
 	}
-	players, known = guardedCount(sess, s.opt.Now())
+	// Running, Starting, no state yet (right after a reconnect), an unrecognised
+	// state, or a heartbeat gone stale: players may be connected.
+	players, known = guardedCount(sess, s.opt.Now(), fresh)
 	switch {
 	case known && players == 0:
 		return false, 0, true
@@ -122,12 +127,19 @@ func (s *Service) RestartCheck(id string, confirmedPlayers int, confirmed bool) 
 	return !confirmed || players > confirmedPlayers, players, true
 }
 
+// idleState reports whether a lifecycle state means the game server is not
+// running and not starting, so nobody can be dropped.
+func idleState(state string) bool {
+	return state == "Stopped" || state == "Failed" || state == "Stopping"
+}
+
 // guardedCount is the count a restart must respect: the current one, else the
 // last one above zero while it is within PlayersGrace. known is false when
 // neither exists. sess.mu is held.
-func guardedCount(sess *session, now time.Time) (players int, known bool) {
+func guardedCount(sess *session, now time.Time, fresh bool) (players int, known bool) {
 	if sess.players != nil {
-		return sess.players.Online, true
+		// A zero from a silent hostd proves nothing.
+		return sess.players.Online, fresh || sess.players.Online > 0
 	}
 	if sess.lastPos != nil && now.Sub(sess.lastPos.at) <= PlayersGrace {
 		return sess.lastPos.Online, true
