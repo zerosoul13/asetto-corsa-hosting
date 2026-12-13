@@ -83,6 +83,10 @@ func TestPlayersCanJoinStates(t *testing.T) {
 		"reachable": {&agent.JoinReach{State: "Reachable"}, "Players can join: Yes"},
 		"unreachable": {&agent.JoinReach{State: "Unreachable", Checks: []agent.JoinCheck{
 			{Name: "TCP", State: agent.CheckFail, Detail: "refused"}}}, "Players can join: Not yet: TCP refused"},
+		"firewall": {&agent.JoinReach{State: "Unreachable", Checks: []agent.JoinCheck{
+			{Name: "TCP 100.64.0.1:9600", State: agent.CheckPass, Detail: "connected"},
+			{Name: "Firewall UDP 9600", State: agent.CheckFail, Detail: "Windows Firewall blocks inbound UDP 9600 from the tailnet; run deploy/windows/firewall.ps1 as administrator"}}},
+			"Players can join: Not yet: Firewall UDP 9600 Windows Firewall blocks inbound UDP 9600 from the tailnet; run deploy/windows/firewall.ps1 as administrator"},
 		"no result": {nil, "Players can join: Checking…"},
 	} {
 		t.Run(name, func(t *testing.T) {

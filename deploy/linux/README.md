@@ -114,6 +114,8 @@ The reachability check on hostd's screen tests these ports over Tailscale and te
 - **Refused:** nothing is listening, so the game server isn't running. A firewall rule won't fix it.
 - **No answer:** a firewall is likely dropping the traffic. Add the `tailscale0` rule above.
 
+On a Windows host, see [deploy/windows](../windows/README.md) instead.
+
 ## Run it
 
 | Task | How |
