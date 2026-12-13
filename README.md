@@ -20,7 +20,7 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | --- | --- |
 | Server control | Start, stop and retry from a web screen. "Running" means the server finished starting, not just that the process exists. Optional start on boot. |
 | Join links | Copyable internet and Tailscale links for players. |
-| Reachability check | Says which port or firewall rule is blocking players, and how to fix it. |
+| Reachability check | Says which port or firewall rule is blocking players, and how to fix it. On Windows it also reads Windows Firewall and points at [`deploy/windows/firewall.ps1`](deploy/windows/README.md). |
 | Content inventory | Lists installed cars and tracks as official (Kunos), third-party, or do-not-share. |
 | Match setup | Edit track, cars and sessions from the screen; the server restarts safely around the change. |
 | Remote admin | The admin screen over Tailscale, behind a password. |

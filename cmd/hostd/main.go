@@ -246,7 +246,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	applier := newConfigApplier(ctx, cfg, sup, log)
 	cfg.platform = newPlatformStatus(cfg.agentURL)
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
-	checker, off := newChecker(cfg.serverCfg, cfg.tailscaleCLI())
+	checker, off := newChecker(cfg.serverCfg, cfg.Path, cfg.tailscaleCLI())
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)
 		opts.ReachabilityOff = off

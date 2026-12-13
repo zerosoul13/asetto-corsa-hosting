@@ -52,9 +52,11 @@ type Checker struct {
 	Tailscale interface {
 		Status(context.Context) (Tailnet, error)
 	}
-	Ports   Ports
-	Timeout time.Duration    // per probe; default 3s
-	Now     func() time.Time // default time.Now
+	Ports Ports
+	// Firewall adds host firewall checks to the probes. Nil reports none.
+	Firewall *FirewallChecker
+	Timeout  time.Duration    // per probe; default 3s
+	Now      func() time.Time // default time.Now
 }
 
 // Run observes and decides. It never fails: a Status error becomes a
@@ -86,6 +88,7 @@ func (c *Checker) Run(ctx context.Context) Report {
 			probeTCP(ctx, tn.IPv4, c.Ports.TCP, timeout),
 			probeHTTP(ctx, tn.IPv4, c.Ports.HTTP, timeout),
 		}
+		probes = append(probes, c.Firewall.Check(ctx, c.Ports)...)
 		if ctx.Err() != nil {
 			return Report{State: Unknown, CheckedAt: now()}
 		}
