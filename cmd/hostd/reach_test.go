@@ -140,10 +140,10 @@ func TestReachRunnerStopsWithContext(t *testing.T) {
 func TestReachabilityOffWhenConfigMissing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "cfg", "server_cfg.ini")
-	if checker, off := newChecker(missing, reachability.TailscaleCLI{}); checker != nil || !strings.Contains(off, "does not exist") {
+	if checker, off := newChecker(missing, "", reachability.TailscaleCLI{}); checker != nil || !strings.Contains(off, "does not exist") {
 		t.Fatalf("missing config: checker %v, off %q; want none and a sentence saying it does not exist", checker, off)
 	}
-	if checker, off := newChecker("", reachability.TailscaleCLI{}); checker != nil || off == "" {
+	if checker, off := newChecker("", "", reachability.TailscaleCLI{}); checker != nil || off == "" {
 		t.Fatalf("no config path: checker %v, off %q; want none and a reason", checker, off)
 	}
 	cfg := filepath.Join(dir, "server_cfg.ini")
@@ -151,11 +151,43 @@ func TestReachabilityOffWhenConfigMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	cli := reachability.TailscaleCLI{Path: "/usr/bin/tailscale", Socket: "/run/ts.sock"}
-	checker, off := newChecker(cfg, cli)
+	checker, off := newChecker(cfg, "", cli)
 	if checker == nil || off != "" || checker.Ports.TCP != 9700 {
 		t.Fatalf("valid config: checker %+v, off %q; want ports from the file", checker, off)
 	}
 	if got, ok := checker.Tailscale.(reachability.TailscaleCLI); !ok || got.Path != cli.Path || got.Socket != cli.Socket {
 		t.Fatalf("checker Tailscale = %#v, want %#v", checker.Tailscale, cli)
+	}
+}
+
+type countingProber struct{ calls atomic.Int32 }
+
+func (p *countingProber) Probe(context.Context) ([]byte, error) {
+	p.calls.Add(1)
+	return []byte(`{"Profiles":[{"Name":"Private","Enabled":"False"}],"Rules":[]}`), nil
+}
+
+// A manual re-check must read the firewall rules again; the timer must not.
+func TestReachRunnerManualCheckBypassesFirewallCache(t *testing.T) {
+	prober := &countingProber{}
+	fw := &reachability.FirewallChecker{Prober: prober}
+	ports := reachability.Ports{TCP: 9600, UDP: 9600, HTTP: 8081}
+	r := newReachRunner(func(ctx context.Context) reachability.Report {
+		fw.Check(ctx, ports)
+		return reachability.Report{State: reachability.Reachable}
+	}, 20*time.Millisecond)
+	startRunner(t, r)
+	eventually(t, "timer-driven runs", func() bool { return r.Latest().State == reachability.Reachable })
+	time.Sleep(100 * time.Millisecond)
+	if got := prober.calls.Load(); got != 1 {
+		t.Fatalf("timer-driven runs read the rules %d times, want 1 (cached)", got)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	if err := r.CheckNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := prober.calls.Load(); got < 2 {
+		t.Fatalf("a manual re-check read the rules %d times in total, want at least 2", got)
 	}
 }

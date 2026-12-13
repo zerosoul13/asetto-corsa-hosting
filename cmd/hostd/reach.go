@@ -72,6 +72,7 @@ func (r *reachRunner) CheckNow(ctx context.Context) error {
 // Run checks until ctx ends. A check cut short by ctx is not published.
 func (r *reachRunner) Run(ctx context.Context) {
 	defer close(r.done)
+	forced := false
 	timer := time.NewTimer(r.every)
 	defer timer.Stop()
 	for {
@@ -80,11 +81,12 @@ func (r *reachRunner) Run(ctx context.Context) {
 		r.next = make(chan struct{})
 		select {
 		case <-r.kick: // requested before this run started: this run serves it
+			forced = true
 		default:
 		}
 		r.mu.Unlock()
 
-		report := r.check(ctx)
+		report := r.check(freshIf(ctx, forced))
 		if ctx.Err() != nil {
 			return
 		}
@@ -94,18 +96,29 @@ func (r *reachRunner) Run(ctx context.Context) {
 		close(finished)
 
 		timer.Reset(r.every)
+		forced = false
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
 		case <-r.kick:
+			forced = true
 		}
 	}
 }
 
+// freshIf makes the check ignore cached firewall rules when an operator
+// asked for it.
+func freshIf(ctx context.Context, forced bool) context.Context {
+	if forced {
+		return reachability.ForceFreshFirewall(ctx)
+	}
+	return ctx
+}
+
 // newChecker reads the game ports from the server config at path. Without
 // them it returns no checker and one sentence saying why checks are off.
-func newChecker(path string, tailscale reachability.TailscaleCLI) (*reachability.Checker, string) {
+func newChecker(path, program string, tailscale reachability.TailscaleCLI) (*reachability.Checker, string) {
 	if path == "" {
 		return nil, "Reachability checks are off because hostd was not told where server_cfg.ini is; pass -server-cfg or -server-dir."
 	}
@@ -116,5 +129,5 @@ func newChecker(path string, tailscale reachability.TailscaleCLI) (*reachability
 	case err != nil:
 		return nil, fmt.Sprintf("Reachability checks are off because %s could not be read (%v).", path, errors.Unwrap(err))
 	}
-	return &reachability.Checker{Tailscale: tailscale, Ports: ports}, ""
+	return &reachability.Checker{Tailscale: tailscale, Ports: ports, Firewall: reachability.NewFirewallChecker(program)}, ""
 }
