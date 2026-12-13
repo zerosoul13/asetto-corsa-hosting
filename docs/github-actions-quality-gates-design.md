@@ -54,7 +54,7 @@ B lost because it delays validation on the intended Linux platform. C lost becau
 
 ### GitHub-enforced quality gates
 
-Use a GitHub ruleset on `main` that requires the `changes` classifier and all named quality-check jobs for pull requests, and disallows ordinary direct pushes. The classifier skips quality jobs only when every changed file is Markdown, MDX, reStructuredText, or AsciiDoc; other changes run all quality jobs. Skipped jobs are successful required checks, while the required classifier prevents a classification failure from bypassing the gates. No merge should proceed when a required job is missing, pending, or failing. Configure GitHub's selected merge method and bypass permissions deliberately; do not make routine maintainer bypass the default.
+Use a GitHub ruleset on `main` that requires the `changes` classifier and all named quality-check jobs for pull requests, and disallows ordinary direct pushes. The classifier skips quality jobs only when every changed file is Markdown, MDX, reStructuredText, or AsciiDoc; other changes run all quality jobs. Skipped jobs are successful required checks, while the required classifier prevents a classification failure from bypassing the gates. No merge should proceed when a required job is missing, pending, or failing. Configure GitHub's selected merge method and bypass permissions deliberately; see [Review approvals and bypass](#review-approvals-and-bypass).
 
 | Option | User experience | Correctness | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -63,6 +63,16 @@ Use a GitHub ruleset on `main` that requires the `changes` classifier and all na
 | C. Publish results but rely on team convention | good | poor | poor | good |
 
 B lost because a bypass path weakens the requested quality bar. C lost because workflow results without branch enforcement can be accidentally ignored.
+
+#### Review approvals and bypass
+
+Decided in #73 (2026-12-12):
+
+- Every pull request into `main` needs **1 approving review**. Stale approvals are dismissed on push, and review threads must be resolved.
+- Workflow runs from **all outside contributors** need maintainer approval before they start on the private runners.
+- Repository **admins** are the only bypass actors, in `pull_request` mode: they can merge a pull request that lacks an approval, but they cannot push to `main` directly. The bypass covers the whole ruleset, required status checks and the up-to-date rule included, so GitHub does not stop an admin merge with red or missing checks: merging only once every check is green, with the owner's OK, is a practice, not an enforced rule. GitHub records each bypass in the ruleset insights.
+
+GitHub does not let an author approve their own pull request. While the project has a single active maintainer, that maintainer merges their own pull requests through the admin bypass, and does so only when all required checks are green. Contributor pull requests still need the maintainer's approving review.
 
 ### Isolated runner network
 
@@ -145,7 +155,6 @@ To raise the baseline after a change improves a number, regenerate the tool outp
 
 ## Tracked work
 
-- Ruleset, fork approval and emergency bypass: #73.
 - Per-job VMs, Windows runner and deploy workflow: #78.
 - Measurement and thresholds: #72.
 - Runner patch and rebuild routine: #71.
