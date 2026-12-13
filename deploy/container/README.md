@@ -83,7 +83,7 @@ Until pairing ships in your appd, or for automation, mount a credential minted w
 |---|---|---|
 | `/opt/assettoserver/cfg` | your config, read-only | `server_cfg.ini`, `entry_list.ini`, `extra_cfg.yml`, `data_track_params.ini` |
 | `/opt/assettoserver/content` | custom cars and tracks (optional) | also pass `-content-dir=/opt/assettoserver/content` |
-| `/var/lib/assettoserver` | named volume, writable | `admins.txt`, `blacklist.txt`, `whitelist.txt`, `logs/`, `cache/`, and hostd state. The image links AssettoServer's write paths here, so the root filesystem stays read-only. Use a named volume: it is seeded from the image. A bind mount must already contain `logs/`, `cache/` and the three empty `.txt` files |
+| `/var/lib/assettoserver` | named volume, writable | `admins.txt`, `blacklist.txt`, `whitelist.txt`, `logs/`, `cache/`, and hostd state (`hostd/`, the paired credential, via `$STATE_DIRECTORY`). The image links AssettoServer's write paths here, so the root filesystem stays read-only. Use a named volume: it is seeded from the image. A bind mount must already contain `logs/`, `cache/` and the three empty `.txt` files |
 
 The container drops all capabilities, sets `no-new-privileges`, runs under an init process (so a stray AssettoServer child is reaped), restarts unless stopped, and gets 30 seconds to stop (hostd stops AssettoServer on SIGTERM, within its own grace period). A Stop from the portal stops AssettoServer inside, not the container.
 

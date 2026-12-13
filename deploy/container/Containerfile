@@ -93,8 +93,13 @@ RUN for f in admins.txt blacklist.txt whitelist.txt; do \
     done \
     && for p in logs cache admins.txt blacklist.txt whitelist.txt; do \
         ln -s "/var/lib/assettoserver/$p" "/opt/assettoserver/$p"; \
-    done
+    done \
+    && install -d -o acserver -g acserver -m 700 /var/lib/assettoserver/hostd
 ENV HOME=/var/lib/assettoserver
+# hostd saves the credential pairing delivers in $STATE_DIRECTORY. Its default,
+# <server-dir>/.hostd, is on the read-only root filesystem, so point it into the
+# state volume: the credential then survives recreating the container.
+ENV STATE_DIRECTORY=/var/lib/assettoserver/hostd
 
 USER ${ACSERVER_UID}:${ACSERVER_UID}
 WORKDIR /opt/assettoserver
