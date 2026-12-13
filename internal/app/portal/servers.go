@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
@@ -57,6 +58,19 @@ type serverView struct {
 	// Running and reported join info.
 	Host string
 	Join *joinView
+	// PlayersText is "3 / 18 players" while the server is Running and reported
+	// a count; empty otherwise.
+	PlayersText string
+	// Confirm is set when a Stop was refused until it is confirmed.
+	Confirm *confirmView
+}
+
+// confirmView is the confirmation step shown in place of an unconfirmed Stop.
+type confirmView struct {
+	Action  string // the URL segment to post again, with confirm=1
+	Label   string // the button text
+	Warning string // "Stop now? 3 players will be dropped."
+	Players int    // the count the warning names; posted back so a higher one asks again
 }
 
 // serversView is the Servers page: the tenant's servers and whether this role
@@ -112,7 +126,58 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 	if join != nil && view.State == "Running" {
 		s.Join = newJoinView(a, *join)
 	}
+	if view.State == "Running" {
+		s.PlayersText = p.playersText(a.ID)
+	}
 	return s
+}
+
+// playersText is the card's player count, or "" when none is known.
+func (p *Portal) playersText(id string) string {
+	if p.servers == nil {
+		return ""
+	}
+	if pl, ok := p.servers.Players(id); ok {
+		return formatPlayers(pl)
+	}
+	return ""
+}
+
+// formatPlayers is "3 / 18 players", or "1 / 18 player".
+func formatPlayers(pl agents.Players) string {
+	noun := " players"
+	if pl.Online == 1 {
+		noun = " player"
+	}
+	return strconv.Itoa(pl.Online) + " / " + strconv.Itoa(pl.Max) + noun
+}
+
+// dropWarning is the question a person must confirm before an action that
+// ends the running game server: "Stop now? 3 players will be dropped." With an
+// unknown count it says "Players may be connected": unknown is not zero. It is
+// empty only for a known zero. Call it with what agents.Service.RestartCheck
+// returned.
+func dropWarning(verb string, players int, known bool) string {
+	switch {
+	case !known:
+		return verb + " now? Players may be connected."
+	case players <= 0:
+		return ""
+	case players == 1:
+		return verb + " now? 1 player will be dropped."
+	}
+	return verb + " now? " + strconv.Itoa(players) + " players will be dropped."
+}
+
+// restartWarning is dropWarning for an action that restarts the server, such as
+// applying a config change.
+func restartWarning(players int, known bool) string {
+	return dropWarning("Restart", players, known)
+}
+
+// stopWarning is dropWarning for Stop.
+func stopWarning(players int, known bool) string {
+	return dropWarning("Stop", players, known)
 }
 
 // stateTone picks the status colour for a lifecycle state.
@@ -230,15 +295,44 @@ func (p *Portal) commandServer(w http.ResponseWriter, r *http.Request, c request
 	if !ok {
 		return
 	}
+	if action == agent.ActionStop {
+		if confirm := p.stopConfirmation(r, a.ID); confirm != nil {
+			p.answerCommandView(w, r, c, a, func(v *serverView) { v.Confirm = confirm })
+			return
+		}
+	}
 	p.answerCommand(w, r, c, a, p.sendCommand(r.Context(), a.ID, action))
+}
+
+// stopConfirmation is the confirmation a Stop needs before it may run, or nil
+// when it may go ahead. The decision is agents.Service.RestartCheck's, so the
+// check does not rely on the page. The confirm form carries the count it showed
+// (players); if more players are connected now, it asks again with the new count.
+func (p *Portal) stopConfirmation(r *http.Request, id string) *confirmView {
+	if p.servers == nil {
+		return nil
+	}
+	shown, _ := strconv.Atoi(r.PostFormValue("players")) // absent or garbage counts as 0: the strictest
+	need, players, known := p.servers.RestartCheck(id, shown, r.PostFormValue("confirm") == "1")
+	if !need {
+		return nil
+	}
+	return &confirmView{Action: "stop", Label: "Stop now", Warning: stopWarning(players, known), Players: players}
 }
 
 // answerCommand shows the result: the server's card alone for htmx, which
 // swaps it in, and the whole Servers page for a plain form post.
 func (p *Portal) answerCommand(w http.ResponseWriter, r *http.Request, c request, a store.Agent, notice string) {
+	p.answerCommandView(w, r, c, a, func(v *serverView) { v.Notice = notice })
+}
+
+// answerCommandView is answerCommand with the card adjusted by edit.
+func (p *Portal) answerCommandView(w http.ResponseWriter, r *http.Request, c request, a store.Agent, edit func(*serverView)) {
 	if isHTMX(r) {
 		var buf bytes.Buffer
-		if err := serversFragment.ExecuteTemplate(&buf, "server-card", p.serverView(a, true, notice)); err != nil {
+		view := p.serverView(a, true, "")
+		edit(&view)
+		if err := serversFragment.ExecuteTemplate(&buf, "server-card", view); err != nil {
 			p.fail(w, "render server card", err)
 			return
 		}
@@ -252,7 +346,7 @@ func (p *Portal) answerCommand(w http.ResponseWriter, r *http.Request, c request
 	}
 	for i := range v.List {
 		if v.List[i].ID == a.ID {
-			v.List[i].Notice = notice
+			edit(&v.List[i])
 		}
 	}
 	view := newPageView(c, "servers", titleFor("servers"))

@@ -74,6 +74,13 @@ type ServerChannel interface {
 	// false when it has none. It carries the server password: render it only
 	// for workspace members and never log it.
 	Join(id string) (agents.JoinInfo, bool)
+	// Players returns the player count the server reported while it is
+	// Running, and false when it is unknown.
+	Players(id string) (agents.Players, bool)
+	// RestartCheck decides whether stopping or restarting the server needs a
+	// confirmation first; see agents.Service.RestartCheck. Every portal path
+	// that ends the game server asks it, so none can skip the question.
+	RestartCheck(id string, confirmedPlayers int, confirmed bool) (needConfirm bool, players int, known bool)
 }
 
 //go:embed templates static

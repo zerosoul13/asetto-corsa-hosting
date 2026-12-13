@@ -32,10 +32,13 @@ type fakeServers struct {
 	sent   []string
 	invs   map[string]agents.Inventory
 	joins  map[string]agents.JoinInfo
+	counts map[string]agents.Players
+	// guards is what the restart guard knows: absent means the count is unknown.
+	guards map[string]int
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, guards: map[string]int{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -72,6 +75,56 @@ func (f *fakeServers) Join(id string) (agents.JoinInfo, bool) {
 	defer f.mu.Unlock()
 	j, ok := f.joins[id]
 	return j, ok
+}
+
+func (f *fakeServers) Players(id string) (agents.Players, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.counts[id]
+	return p, ok
+}
+
+// RestartCheck mirrors agents.Service.RestartCheck over the guards a test sets.
+func (f *fakeServers) RestartCheck(id string, confirmedPlayers int, confirmed bool) (bool, int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch f.views[id].State {
+	case "Stopped", "Failed", "Stopping":
+		return false, 0, false // fresh and idle: nothing to drop
+	}
+	n, known := f.guards[id]
+	switch {
+	case !known:
+		return !confirmed, 0, false
+	case n == 0:
+		return false, 0, true
+	}
+	return !confirmed || n > confirmedPlayers, n, true
+}
+
+// reportPlayers makes a server report a player count, which also guards it.
+func (f *fakeServers) reportPlayers(id string, online, slots int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.counts[id] = agents.Players{Online: online, Max: slots}
+	f.guards[id] = online
+}
+
+// forgetPlayers makes the count unknown for display and for the guard.
+func (f *fakeServers) forgetPlayers(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.counts, id)
+	delete(f.guards, id)
+}
+
+// guardPlayers keeps the guard at n while the display shows no count: a
+// count that went unknown within the grace window.
+func (f *fakeServers) guardPlayers(id string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.counts, id)
+	f.guards[id] = n
 }
 
 // reportJoin makes a server have join info.
@@ -297,6 +350,7 @@ func TestOwnerCommandsAServerWithAndWithoutHtmx(t *testing.T) {
 	}
 
 	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	e.channel.report("srv-1", "Stopped", time.Now()) // an idle server needs no confirmation
 	plain := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
 	if plain.Code != http.StatusOK || !strings.Contains(plain.Body.String(), "<html") {
 		t.Fatalf("plain command = %d, want the full page", plain.Code)
@@ -477,5 +531,171 @@ func TestReachableCheckWithoutJoinInfoIsNotReported(t *testing.T) {
 	body := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"}).Body.String()
 	if strings.Count(body, "not reported over the channel yet") < 1 || strings.Contains(body, "players on the tailnet") {
 		t.Errorf("no join info must read as not reported: %s", body)
+	}
+}
+
+func TestCardShowsThePlayerCountOnlyWhileRunningAndKnown(t *testing.T) {
+	e := newServersEnv(t, true) // a member reads it too
+	e.addServer("srv-1", "vm-1", 1)
+	seen := time.Now()
+	e.channel.report("srv-1", "Running", seen)
+	if _, body := e.get("/portal/servers", nil); strings.Contains(body, "players-count") {
+		t.Fatalf("a count with none reported: %s", body)
+	}
+	e.channel.reportPlayers("srv-1", 3, 18)
+	_, body := e.get("/portal/servers", nil)
+	if !strings.Contains(body, "3 / 18 players") {
+		t.Fatalf("card lacks the count: %s", body)
+	}
+	rec := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"})
+	if !strings.Contains(rec.Body.String(), "3 / 18 players") {
+		t.Fatalf("the polling fragment lacks the count: %s", rec.Body.String())
+	}
+	e.channel.reportPlayers("srv-1", 1, 18)
+	if _, body := e.get("/portal/servers", nil); !strings.Contains(body, "1 / 18 player<") {
+		t.Fatalf("singular: %s", body)
+	}
+	e.channel.report("srv-1", "Stopped", seen)
+	if _, body := e.get("/portal/servers", nil); strings.Contains(body, "/ 18") {
+		t.Fatalf("a stopped server shows players: %s", body)
+	}
+}
+
+func TestStopWithPlayersNeedsConfirmationServerSide(t *testing.T) {
+	for name, hdr := range map[string]map[string]string{"page": nil, "htmx": {"HX-Request": "true"}} {
+		t.Run(name, func(t *testing.T) {
+			e := newServersEnv(t, false)
+			e.addServer("srv-1", "vm-1", 1)
+			e.channel.report("srv-1", "Running", time.Now())
+			e.channel.reportPlayers("srv-1", 2, 10)
+			e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+
+			rec := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, hdr)
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(body, "Stop now? 2 players will be dropped.") {
+				t.Fatalf("unconfirmed stop = %d %s", rec.Code, body)
+			}
+			if !strings.Contains(body, `name="confirm" value="1"`) {
+				t.Errorf("no confirm form: %s", body)
+			}
+			if calls := e.channel.calls(); len(calls) != 0 {
+				t.Fatalf("an unconfirmed stop reached the agent: %v", calls)
+			}
+			for _, bad := range []string{"0", "", "yes"} {
+				e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {bad}}, hdr)
+			}
+			if calls := e.channel.calls(); len(calls) != 0 {
+				t.Fatalf("a bogus confirm reached the agent: %v", calls)
+			}
+
+			rec = e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {"1"}, "players": {"2"}}, hdr)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Stop sent: stopped") {
+				t.Fatalf("confirmed stop = %d %s", rec.Code, rec.Body.String())
+			}
+			if calls := e.channel.calls(); len(calls) != 1 || calls[0] != "srv-1/stop" {
+				t.Fatalf("sent = %v", calls)
+			}
+		})
+	}
+}
+
+func TestStopWithZeroPlayersNeedsNoConfirmation(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Now())
+	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	e.channel.reportPlayers("srv-1", 0, 10)
+	if rec := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil); !strings.Contains(rec.Body.String(), "Stop sent: stopped") {
+		t.Fatalf("stop with zero players: %s", rec.Body.String())
+	}
+}
+
+func TestStopWithUnknownPlayersFailsSafe(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Now())
+	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	e.channel.forgetPlayers("srv-1")
+
+	rec := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
+	if !strings.Contains(rec.Body.String(), "Stop now? Players may be connected.") {
+		t.Fatalf("unknown count: %s", rec.Body.String())
+	}
+	if calls := e.channel.calls(); len(calls) != 0 {
+		t.Fatalf("an unconfirmed stop with unknown players reached the agent: %v", calls)
+	}
+	e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {"1"}}, nil)
+	if calls := e.channel.calls(); len(calls) != 1 {
+		t.Fatalf("sent = %v, want the confirmed stop", calls)
+	}
+}
+
+func TestStopUsesTheGuardedCountWhileTheDisplayedOneIsUnknown(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Now())
+	e.channel.guardPlayers("srv-1", 18)
+
+	_, page := e.get("/portal/servers", nil)
+	if strings.Contains(page, "/ 18") {
+		t.Fatal("the card shows a count the server no longer reports")
+	}
+	rec := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
+	if !strings.Contains(rec.Body.String(), "Stop now? 18 players will be dropped.") || len(e.channel.calls()) != 0 {
+		t.Fatalf("guarded stop: %s", rec.Body.String())
+	}
+}
+
+func TestConfirmationIsTiedToTheCountItShowed(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Now())
+	e.channel.answer(agents.Result{OK: true, Outcome: "stopped"}, nil)
+	e.channel.reportPlayers("srv-1", 2, 10)
+
+	rec := e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{}, nil)
+	if !strings.Contains(rec.Body.String(), `name="players" value="2"`) {
+		t.Fatalf("the confirm form does not carry the count: %s", rec.Body.String())
+	}
+	e.channel.reportPlayers("srv-1", 5, 10) // three more joined
+	rec = e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {"1"}, "players": {"2"}}, nil)
+	if !strings.Contains(rec.Body.String(), "Stop now? 5 players will be dropped.") || !strings.Contains(rec.Body.String(), `name="players" value="5"`) {
+		t.Fatalf("a stale confirmation proceeded or did not ask again: %s", rec.Body.String())
+	}
+	if calls := e.channel.calls(); len(calls) != 0 {
+		t.Fatalf("a stale confirmation reached the agent: %v", calls)
+	}
+	e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {"1"}, "players": {"5"}}, nil)
+	if calls := e.channel.calls(); len(calls) != 1 {
+		t.Fatalf("sent = %v, want the stop after the fresh confirmation", calls)
+	}
+	// A confirmation with no count (a hand-made post) counts as zero.
+	e.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {"1"}}, nil)
+	if calls := e.channel.calls(); len(calls) != 1 {
+		t.Fatalf("a confirmation without a count proceeded: %v", calls)
+	}
+}
+
+func TestStartNeverNeedsConfirmationAndMembersStayRefused(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Now())
+	e.channel.reportPlayers("srv-1", 4, 10)
+	e.channel.answer(agents.Result{OK: true, Outcome: "NoOp"}, nil)
+	if rec := e.post("/portal/servers/srv-1/start?tenant=1", url.Values{}, nil); !strings.Contains(rec.Body.String(), "Start sent: NoOp") {
+		t.Fatalf("start = %s", rec.Body.String())
+	}
+
+	m := newServersEnv(t, true)
+	m.addServer("srv-1", "vm-1", 1)
+	m.channel.report("srv-1", "Running", time.Now())
+	m.channel.reportPlayers("srv-1", 4, 10)
+	for _, confirm := range []string{"", "1"} {
+		if rec := m.post("/portal/servers/srv-1/stop?tenant=1", url.Values{"confirm": {confirm}}, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("member stop (confirm=%q) = %d, want 403", confirm, rec.Code)
+		}
+	}
+	if calls := m.channel.calls(); len(calls) != 0 {
+		t.Fatalf("member reached the agent: %v", calls)
 	}
 }

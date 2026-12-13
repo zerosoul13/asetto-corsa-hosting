@@ -29,6 +29,15 @@
   </div>
   {{template "server-status" .}}
   <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
+  {{with .Confirm}}<div class="confirm" id="confirm-{{$.ID}}" role="alert">
+    <p class="notice">{{.Warning}}</p>
+    <form class="inline" method="post" action="/portal/servers/{{$.ID}}/{{.Action}}?tenant={{id $.TenantID}}" hx-post="/portal/servers/{{$.ID}}/{{.Action}}?tenant={{id $.TenantID}}" hx-target="#server-{{$.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="confirm" value="1">
+      <input type="hidden" name="players" value="{{.Players}}">
+      <button class="btn btn-primary" type="submit">{{.Label}}</button>
+      <a class="btn btn-ghost" href="/portal/servers?tenant={{id $.TenantID}}">Cancel</a>
+    </form>
+  </div>{{end}}
   {{if .Notice}}<p class="notice" id="server-notice-{{.ID}}" role="status">{{.Notice}}</p>{{end}}
 </section>{{end}}
 
@@ -36,6 +45,7 @@
   {{with .Join}}<p class="server-name"><strong>{{.Name}}</strong> <span class="muted">on {{$.Host}}</span></p>
   {{if .Summary}}<p class="muted">{{.Summary}}</p>{{end}}{{end}}
   <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span></p>
+  {{if .PlayersText}}<p class="players-count">{{.PlayersText}}</p>{{end}}
   {{with .Join}}
   <div class="join">
     {{if .JoinURL}}<p><a class="btn btn-primary" href="{{.JoinURL}}">Join in Content Manager</a><br><span class="muted">Opens Content Manager through acstuff.ru</span></p>{{end}}
