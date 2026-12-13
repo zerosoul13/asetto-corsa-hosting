@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Join in Content Manager works for the owner (issue #160).** The portal's Join button and the invite text now use an `https://acstuff.ru/s/q:race/online/join` link, which opens Content Manager, instead of the `acmanager://` link that did not work.
+
 ## v0.5.2 (2026-12-13)
 
 ### Highlights
