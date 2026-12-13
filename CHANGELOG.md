@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Connected players on the server card, and a confirmation before Stop drops them (issue #162).** While a server is running, `hostd` reads the player count from AssettoServer's local `/INFO` every few seconds and sends it with its status (new optional `players` and `max_players` fields; an older appd ignores them). The card shows "N / M players". Stopping a server that has players now asks "Stop now? N players will be dropped." first; appd refuses an unconfirmed Stop when it believes players are connected, so the check does not rely on the page.
+
 ## v0.5.2 (2026-12-13)
 
 ### Highlights

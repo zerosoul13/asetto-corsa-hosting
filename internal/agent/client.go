@@ -68,6 +68,11 @@ type Client struct {
 	// The client sends it on every connection once it is known, and again each
 	// time it changes. It holds a password: it is never logged.
 	Join func() (Join, bool)
+	// Players returns how many players are connected and how many slots the
+	// server has, and false while that is unknown or the server is not
+	// Running. Nil means hostd reports no counts. They ride on the status frame,
+	// which is sent again whenever they change.
+	Players func() (online, slots int, ok bool)
 	// OnLink, if set, is told when the channel to appd comes up (true) and
 	// goes down (false), for hostd's own screen.
 	OnLink func(up bool)
@@ -254,8 +259,8 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 	wg.Go(func() { c.reportInventory(ctx, codec) })
 	wg.Go(func() { c.reportJoin(ctx, codec) })
 
-	reported := c.Controller.Status().State
-	if err := codec.Write(Frame{Type: TypeStatus, State: reported.String()}); err != nil {
+	reported := c.currentStatus()
+	if err := codec.Write(reported.frame()); err != nil {
 		return true, 0, err
 	}
 	beat, poll := time.NewTicker(c.Heartbeat), time.NewTicker(c.StatusPoll)
@@ -271,15 +276,42 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		case <-beat.C:
 			werr = codec.Write(Frame{Type: TypeHeartbeat})
 		case <-poll.C:
-			if now := c.Controller.Status().State; now != reported {
+			if now := c.currentStatus(); now != reported {
 				reported = now
-				werr = codec.Write(Frame{Type: TypeStatus, State: now.String()})
+				werr = codec.Write(now.frame())
 			}
 		}
 		if werr != nil {
 			return true, 0, werr
 		}
 	}
+}
+
+// statusReport is what a status frame says: the lifecycle state and, only
+// while Running with a known count, the players.
+type statusReport struct {
+	state      lifecycle.State
+	players    int
+	slots      int
+	hasPlayers bool
+}
+
+func (c *Client) currentStatus() statusReport {
+	r := statusReport{state: c.Controller.Status().State}
+	if c.Players != nil && r.state == lifecycle.Running {
+		if online, slots, ok := c.Players(); ok {
+			r.players, r.slots, r.hasPlayers = online, slots, true
+		}
+	}
+	return r
+}
+
+func (r statusReport) frame() Frame {
+	f := Frame{Type: TypeStatus, State: r.state.String()}
+	if r.hasPlayers {
+		f.Players, f.MaxPlayers = &r.players, &r.slots
+	}
+	return f
 }
 
 // reportInventory sends the inventory once it is ready, polling at the status

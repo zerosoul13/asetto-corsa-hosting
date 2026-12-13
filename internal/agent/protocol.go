@@ -75,6 +75,11 @@ type Frame struct {
 	Tracks []InventoryTrack `json:"tracks,omitempty"` // inventory: a slice of the tracks
 
 	Join *Join `json:"join,omitempty"` // join: how to join the running server
+
+	// Players and MaxPlayers ride on a status frame while the server is
+	// Running and its player count is known; both are absent otherwise.
+	Players    *int `json:"players,omitempty"`     // status: connected players
+	MaxPlayers *int `json:"max_players,omitempty"` // status: player slots
 }
 
 // LogValue logs a frame's envelope only: a join frame carries the server
@@ -104,6 +109,9 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Tracks []InventoryTrack `json:"tracks"`
 
 		Join json.RawMessage `json:"join"`
+
+		Players    *int `json:"players"`
+		MaxPlayers *int `json:"max_players"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -112,6 +120,7 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Type: wire.Type, ID: wire.ID, Action: wire.Action, State: wire.State,
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
+		Players: wire.Players, MaxPlayers: wire.MaxPlayers,
 	}
 	if err := decodeStrict(wire.Join, "join", &f.Join); err != nil {
 		return err
