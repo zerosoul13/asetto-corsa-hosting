@@ -75,6 +75,10 @@ type configView struct {
 	Unchanged bool
 	// Stale says hostd refused the apply because its files changed.
 	Stale bool
+	// Presets and History are for owners and admins only; see versions.go.
+	Presets, History []versionRow
+	// Notice is a one-line result of a preset action, shown above the page.
+	Notice string
 }
 
 // catalog is what the form may choose from: only what the server reported.
@@ -93,8 +97,18 @@ func (v configView) catalog() matchform.Catalog {
 	return cat
 }
 
-// serverConfigView reads what the page needs from the agent channel.
-func (p *Portal) serverConfigView(c request, a store.Agent) configView {
+// serverConfigView reads what the page needs from the agent channel and, for
+// owners and admins, the server's version history.
+func (p *Portal) serverConfigView(ctx context.Context, c request, a store.Agent) configView {
+	v := p.readConfigView(c, a)
+	if v.CanEdit && v.Off == "" {
+		p.loadVersions(ctx, c, a.ID, &v)
+	}
+	return v
+}
+
+// readConfigView is the part of the page that comes from the agent channel.
+func (p *Portal) readConfigView(c request, a store.Agent) configView {
 	v := configView{
 		TenantID: c.tenant.ID, ServerID: a.ID, ServerName: a.Name,
 		CanEdit: atLeast(c.tenant.Role, tenant.Admin), State: agents.Unknown, Fields: map[string][]string{},
@@ -145,19 +159,26 @@ func (v *configView) fill(cfg agents.ConfigInfo, inv agents.Inventory) {
 	v.label()
 }
 
-// label fills the read-only text for the posted or current form.
-func (v *configView) label() {
-	v.TrackLabel, v.CarLabels = v.Form.Track, nil
+// trackLabel names the layout with the form key, or the key itself when the
+// server does not have it.
+func (v *configView) trackLabel(key string) string {
 	for _, t := range v.Tracks {
 		for _, l := range t.Layouts {
-			if l.Key == v.Form.Track {
-				v.TrackLabel = t.Name
-				if l.Name != "" && l.Name != t.Name {
-					v.TrackLabel += " · " + l.Name
-				}
+			if l.Key != key {
+				continue
 			}
+			if l.Name != "" && l.Name != t.Name {
+				return t.Name + " · " + l.Name
+			}
+			return t.Name
 		}
 	}
+	return key
+}
+
+// label fills the read-only text for the posted or current form.
+func (v *configView) label() {
+	v.TrackLabel, v.CarLabels = v.trackLabel(v.Form.Track), nil
 	for _, c := range v.Cars {
 		if v.Form.Cars[c.ID] {
 			v.CarLabels = append(v.CarLabels, c.Name)
@@ -232,7 +253,9 @@ func (p *Portal) serverConfig(w http.ResponseWriter, r *http.Request, c request)
 	if !ok {
 		return
 	}
-	p.renderConfig(w, c, http.StatusOK, p.serverConfigView(c, a))
+	v := p.serverConfigView(r.Context(), c, a)
+	v.Notice = presetNotices[r.URL.Query().Get("preset")]
+	p.renderConfig(w, c, http.StatusOK, v)
 }
 
 // applyServerConfig applies the posted form. The role is checked from the
@@ -252,6 +275,14 @@ func (p *Portal) applyServerConfig(w http.ResponseWriter, r *http.Request, c req
 	if !ok {
 		return
 	}
+	p.applyForm(w, r, c, a, v, base)
+}
+
+// applyForm is the apply every way of changing the config shares: the form, a
+// restore and a preset. It parses v.Form against what the server reported, asks
+// the restart question, sends the match with its base version and records the
+// version that was applied.
+func (p *Portal) applyForm(w http.ResponseWriter, r *http.Request, c request, a store.Agent, v configView, base string) {
 	match, found := v.Form.Parse(v.catalog())
 	if len(found) > 0 {
 		v.addProblems(found)
@@ -263,6 +294,7 @@ func (p *Portal) applyServerConfig(w http.ResponseWriter, r *http.Request, c req
 	}
 	status := p.applyMatch(r.Context(), a.ID, match, base, restartAllowed(r, v.State), &v)
 	if status == http.StatusOK {
+		p.recordApplied(r.Context(), c, a.ID, match, base, v.Unchanged)
 		result := "applied"
 		if v.Unchanged {
 			result = "unchanged"
@@ -308,7 +340,7 @@ func (p *Portal) postedConfig(w http.ResponseWriter, r *http.Request, c request,
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return configView{}, "", false
 	}
-	v := p.serverConfigView(c, a)
+	v := p.serverConfigView(r.Context(), c, a)
 	if v.Off != "" {
 		p.renderConfig(w, c, http.StatusConflict, v)
 		return v, base, false

@@ -1,12 +1,15 @@
 package agents_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
@@ -238,5 +241,49 @@ func TestInventoryLayoutIDsWithASlashAreRejected(t *testing.T) {
 	}
 	if len(inv.Tracks[1].Configs) != 0 {
 		t.Fatalf("a track id with / kept its layouts: %+v", inv.Tracks[1].Configs)
+	}
+}
+
+type settleCall struct {
+	id, version string
+	failed      bool
+}
+
+type fakeSettler struct {
+	mu    sync.Mutex
+	calls []settleCall
+}
+
+func (f *fakeSettler) SettleConfigVersion(_ context.Context, id, version string, failed bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, settleCall{id, version, failed})
+	return nil
+}
+
+func (f *fakeSettler) got() []settleCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]settleCall(nil), f.calls...)
+}
+
+func TestFinishedApplyFramesSettleTheirVersionAndOthersDoNot(t *testing.T) {
+	st := &fakeSettler{}
+	r := newRig(t, agents.Options{OnConfig: agents.SettleVersions(t.Context(), slog.New(slog.DiscardHandler), st)})
+	p := r.peer(t)
+	for _, step := range []struct{ version, phase string }{
+		{"v1", "Restarting"}, {"v1", "NotApplied"}, {"v2", "Restarted"}, {"v3", "RestartFailed"}, {"v4", "Saved"},
+	} {
+		c := sampleConfig(step.version)
+		c.Last = &agent.ConfigOutcome{Phase: step.phase}
+		p.config(t, c)
+	}
+	none := sampleConfig("v5")
+	none.Last = nil
+	p.config(t, none)
+	eventually(t, "last frame", func() bool { c, _ := r.svc.Config(r.id); return c.Version == "v5" })
+	want := []settleCall{{r.id, "v2", false}, {r.id, "v3", true}, {r.id, "v4", false}}
+	if got := st.got(); !slices.Equal(got, want) {
+		t.Fatalf("settled %+v, want %+v", got, want)
 	}
 }

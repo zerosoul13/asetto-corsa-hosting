@@ -216,7 +216,10 @@ func runServe(ctx context.Context, log *slog.Logger, level *slog.LevelVar, args 
 		return err
 	}
 
-	agentSvc := agents.New(db, agents.Options{AllowInsecure: cfg.agentInsecure, TrustedProxies: cfg.trustedProxies, Log: log})
+	agentSvc := agents.New(db, agents.Options{
+		AllowInsecure: cfg.agentInsecure, TrustedProxies: cfg.trustedProxies, Log: log,
+		OnConfig: agents.SettleVersions(ctx, log, db),
+	})
 	log.Info("agent channel transports", "accepts", agentSvc.Transports())
 	defer agentSvc.Close() // hijacked connections are not covered by the HTTP server's shutdown
 

@@ -55,6 +55,11 @@ type Store interface {
 	AgentsForTenant(ctx context.Context, tenantID int64) ([]store.Agent, error)
 	AgentByID(ctx context.Context, id string) (store.Agent, error)
 	ConsumeBootstrapToken(ctx context.Context, tokenHash []byte, userID int64, now time.Time) error
+	RecordConfigVersion(ctx context.Context, v store.ConfigVersion) (store.ConfigVersion, error)
+	ListConfigVersions(ctx context.Context, tenantID int64, agentID string) ([]store.ConfigVersion, error)
+	ConfigVersionByID(ctx context.Context, tenantID int64, agentID string, id int64) (store.ConfigVersion, error)
+	SetConfigPreset(ctx context.Context, tenantID int64, agentID string, id int64, name string) error
+	ClearConfigPreset(ctx context.Context, tenantID int64, agentID string, id int64) error
 }
 
 // ServerChannel is the live agent state the Servers page reads and the
@@ -190,6 +195,9 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/servers/{serverID}/content", p.protected(p.serverContent))
 	mux.Handle("GET /portal/servers/{serverID}/config", p.protected(p.serverConfig))
 	mux.Handle("POST /portal/servers/{serverID}/config", p.protected(p.applyServerConfig))
+	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/restore", p.protected(p.restoreVersion))
+	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset", p.protected(p.savePreset))
+	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset/delete", p.protected(p.deletePreset))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
