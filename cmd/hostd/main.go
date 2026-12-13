@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -69,6 +70,8 @@ type config struct {
 	agentPairing        bool      // no credential yet: pair with appd first
 	out                 io.Writer // where the pairing prompt goes (default: stdout)
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
+	join                func() (agent.Join, bool) // join info for the agent channel; nil reports none
+	platform            *platformStatus           // the agent channel as the screen shows it; nil when off
 }
 
 // tailscaleCLI is the CLI hostd shells out to for the tailnet state, the
@@ -239,15 +242,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	defer func() { endSup(); <-supDone }()
 
 	applier := newConfigApplier(ctx, cfg, sup, log)
-	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
-
-	if cfg.autoStart {
-		log.Info("auto-start requested")
-	}
-	if err := autoStartServer(ctx, cfg.autoStart, sup); err != nil && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("auto-start game server: %w", err)
-	}
-
+	cfg.platform = newPlatformStatus(cfg.agentURL)
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
 	checker, off := newChecker(cfg.serverCfg, cfg.tailscaleCLI())
 	if checker == nil {
@@ -260,6 +255,15 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		go func() { reach.Run(reachCtx); close(reachDone) }()
 		defer func() { endReach(); <-reachDone }()
 		opts.Reachability = reach
+	}
+	cfg.join = newJoinSource(cfg.serverCfg, cfg.tailnetHost, sup, invites, opts.Reachability)
+	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
+
+	if cfg.autoStart {
+		log.Info("auto-start requested")
+	}
+	if err := autoStartServer(ctx, cfg.autoStart, sup); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("auto-start game server: %w", err)
 	}
 
 	srv := &http.Server{
@@ -294,7 +298,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 // adminScreenOptions wires the admin screen to the parts of hostd this run
 // enabled. Each nil part leaves its screen section off.
 func adminScreenOptions(cfg *config, log *slog.Logger, invites *inviteHolder, contentState *contentHolder, applier *configapply.Applier, offered *downloads) web.Options {
-	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword}
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword, Platform: cfg.platform.View}
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
 		return invite.URL, ok

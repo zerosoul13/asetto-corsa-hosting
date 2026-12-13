@@ -53,7 +53,7 @@
   {{end}}
   <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
 
-  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" data-apply="{{with .View.Apply}}{{.Key}}{{end}}" aria-labelledby="instance-title">
+  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" data-apply="{{with .View.Apply}}{{.Key}}{{end}}" data-platform="{{.View.Platform.Text}}" aria-labelledby="instance-title">
     <div class="instance-head">
       <div>
         <p class="eyebrow">Game server</p>
@@ -78,6 +78,10 @@
       <div class="fact">
         <dt>Last observed</dt>
         <dd><time class="num" id="observed" datetime="{{iso .View.ObservedAt}}">{{clock .View.ObservedAt}} UTC</time></dd>
+      </div>
+      <div class="fact" id="platform" data-platform-state="{{.View.Platform.State}}">
+        <dt>Platform</dt>
+        <dd>{{.View.Platform.Text}}</dd>
       </div>
     </dl>
 

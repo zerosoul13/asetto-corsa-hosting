@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Join info reaches the portal (issue #155, slice 1).** While a server is running, `hostd` reports its name, track, cars, tailnet address, ports, password, reachability result and tailnet Content Manager invite to appd over the agent channel (new `join` frame). appd keeps only the latest, drops it when the server stops or disconnects, and never logs the password. The server card's "reachable" check now shows the real result instead of "not reported over the channel yet". The portal does not show the join details yet.
+- `hostd`'s own screen has a Platform line: not configured, waiting for pairing (with the code), connected to appd, or disconnected and retrying.
+
 ## v0.5.1 (2026-12-12)
 
 ### Fixed

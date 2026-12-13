@@ -70,6 +70,10 @@ type ServerChannel interface {
 	// Inventory returns the last complete car and track list the server
 	// reported, and false if it never has.
 	Inventory(id string) (agents.Inventory, bool)
+	// Join returns the join info the server reported while it is Running, and
+	// false when it has none. It carries the server password: render it only
+	// for workspace members and never log it.
+	Join(id string) (agents.JoinInfo, bool)
 }
 
 //go:embed templates static

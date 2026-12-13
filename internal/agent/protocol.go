@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
@@ -44,6 +45,8 @@ const (
 	TypeAck       = "ack"
 	// TypeInventory is an up frame: one part of the installed cars and tracks.
 	TypeInventory = "inventory"
+	// TypeJoin is an up frame: what a player needs to join the running server.
+	TypeJoin = "join"
 )
 
 // Command actions.
@@ -70,6 +73,14 @@ type Frame struct {
 	Parts  int              `json:"parts,omitempty"`  // inventory: how many parts the batch has
 	Cars   []InventoryCar   `json:"cars,omitempty"`   // inventory: a slice of the cars
 	Tracks []InventoryTrack `json:"tracks,omitempty"` // inventory: a slice of the tracks
+
+	Join *Join `json:"join,omitempty"` // join: how to join the running server
+}
+
+// LogValue logs a frame's envelope only: a join frame carries the server
+// password, and a structured handler would otherwise encode all of it.
+func (f Frame) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("type", ClipString(f.Type)), slog.String("id", ClipString(f.ID)), slog.String("state", ClipString(f.State)))
 }
 
 // UnmarshalJSON decodes apply matches strictly so a misspelled field or an
@@ -91,6 +102,8 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Parts  int              `json:"parts"`
 		Cars   []InventoryCar   `json:"cars"`
 		Tracks []InventoryTrack `json:"tracks"`
+
+		Join json.RawMessage `json:"join"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -100,22 +113,46 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
 	}
-	if len(wire.Match) == 0 || bytes.Equal(bytes.TrimSpace(wire.Match), []byte("null")) {
-		return nil
-	}
-	if trimmed := bytes.TrimSpace(wire.Match); len(trimmed) == 0 || trimmed[0] != '{' {
-		return errors.New("agent: apply match must be a JSON object")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(wire.Match))
-	decoder.DisallowUnknownFields()
-	var match servercfg.Match
-	if err := decoder.Decode(&match); err != nil {
-		return fmt.Errorf("agent: invalid apply match: %w", err)
-	}
-	if err := ValidateMatch(match); err != nil {
+	if err := decodeStrict(wire.Join, "join", &f.Join); err != nil {
 		return err
 	}
-	f.Match = &match
+	return f.decodeMatch(wire.Match)
+}
+
+// decodeStrict decodes a nested JSON object into *dst, refusing unknown
+// fields. An absent or null value leaves *dst nil.
+func decodeStrict[T any](raw json.RawMessage, what string, dst **T) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if trimmed[0] != '{' {
+		return fmt.Errorf("agent: %s must be a JSON object", what)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	var v T
+	if err := decoder.Decode(&v); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			// Its text quotes the offending value, which may be a secret.
+			return fmt.Errorf("agent: invalid %s: field %q has the wrong type", what, ClipString(typeErr.Field))
+		}
+		return fmt.Errorf("agent: invalid %s: %w", what, err)
+	}
+	*dst = &v
+	return nil
+}
+
+func (f *Frame) decodeMatch(raw json.RawMessage) error {
+	var match *servercfg.Match
+	if err := decodeStrict(raw, "apply match", &match); err != nil || match == nil {
+		return err
+	}
+	if err := ValidateMatch(*match); err != nil {
+		return err
+	}
+	f.Match = match
 	return nil
 }
 

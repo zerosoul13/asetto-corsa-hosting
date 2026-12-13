@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
@@ -30,10 +31,11 @@ type fakeServers struct {
 	err    error
 	sent   []string
 	invs   map[string]agents.Inventory
+	joins  map[string]agents.JoinInfo
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -63,6 +65,20 @@ func (f *fakeServers) Inventory(id string) (agents.Inventory, bool) {
 	defer f.mu.Unlock()
 	inv, ok := f.invs[id]
 	return inv, ok
+}
+
+func (f *fakeServers) Join(id string) (agents.JoinInfo, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.joins[id]
+	return j, ok
+}
+
+// reportJoin makes a server have join info.
+func (f *fakeServers) reportJoin(id string, j agent.Join) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.joins[id] = agents.JoinInfo{Join: j}
 }
 
 // reportInventory makes a server have a complete inventory.
@@ -423,5 +439,43 @@ func TestServersPageCommandsAreLabelledWithTheServerName(t *testing.T) {
 	}
 	if !strings.Contains(body, `aria-labelledby="server-title-srv-1"`) {
 		t.Error("the server's card is not labelled by its heading")
+	}
+}
+
+func TestReachableCheckShowsTheReportedResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reach *agent.JoinReach
+		class string
+		text  string
+	}{
+		"reachable": {&agent.JoinReach{State: "Reachable"}, "check-pass", "players on the tailnet can reach the server"},
+		"unreachable": {&agent.JoinReach{State: "Unreachable", Checks: []agent.JoinCheck{
+			{Name: "TCP 100.64.0.1:9600", State: agent.CheckFail, Detail: "connection refused"}}}, "check-fail", "connection refused"},
+		"unknown":   {&agent.JoinReach{State: "Unknown"}, "check-retry", "not reported over the channel yet"},
+		"no report": {nil, "check-retry", "not reported over the channel yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newServersEnv(t, false)
+			e.addServer("srv-1", "vm-1", 1)
+			e.channel.report("srv-1", "Running", time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+			e.channel.reportJoin("srv-1", agent.Join{ServerName: "Night", Reach: tc.reach})
+			body := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"}).Body.String()
+			at := strings.Index(body, ">reachable<")
+			row := body[strings.LastIndex(body[:at], "<li"):]
+			row, _, _ = strings.Cut(row, "</li>")
+			if !strings.Contains(row, tc.class) || !strings.Contains(row, tc.text) {
+				t.Errorf("reachable row lacks %q and %q: %s", tc.class, tc.text, row)
+			}
+		})
+	}
+}
+
+func TestReachableCheckWithoutJoinInfoIsNotReported(t *testing.T) {
+	e := newServersEnv(t, false)
+	e.addServer("srv-1", "vm-1", 1)
+	e.channel.report("srv-1", "Running", time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	body := e.getRec("/portal/servers/status?tenant=1", map[string]string{"HX-Request": "true"}).Body.String()
+	if strings.Count(body, "not reported over the channel yet") < 1 || strings.Contains(body, "players on the tailnet") {
+		t.Errorf("no join info must read as not reported: %s", body)
 	}
 }
