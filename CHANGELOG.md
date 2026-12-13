@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.1 (2026-12-12)
+
+### Fixed
+
+- Fixed pairing with built-in accounts: `appd -local-accounts` never connected the pairing channel, so Add server answered every code with "404 page not found" and the claim API was off. OIDC mode was not affected. A test now signs in with a local account and looks a code up through the portal.
+
 ## v0.5.0 (2026-12-12)
 
 ### Highlights

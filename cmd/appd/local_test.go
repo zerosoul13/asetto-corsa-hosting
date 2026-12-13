@@ -5,11 +5,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth/authtest"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
 
 // localArgs is a valid local-account command line.
@@ -146,5 +152,70 @@ func TestLocalModeNoticeNamesTheAccountRoutes(t *testing.T) {
 	}
 	if strings.Contains(strings.ReplaceAll(out.String(), "https://", ""), "//") {
 		t.Errorf("the notice doubled a slash:\n%s", out.String())
+	}
+}
+
+// With -local-accounts the Add server screen must reach the pairing channel:
+// an unknown code is "invalid or expired" (422), never the 404 of a server
+// built without pairing.
+func TestLocalModeWiresPairingIntoTheAddServerScreen(t *testing.T) {
+	ctx := t.Context()
+	db := openMigrated(t)
+	cfg, err := parseConfig(localArgs(t), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := agents.New(db, agents.Options{})
+	t.Cleanup(servers.Close)
+	log, _ := newTestLogger(io.Discard)
+	routes, err := authRoutes(cfg, db, servers, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(db, nil, routes...)
+
+	hash, err := auth.HashPassword("correct-horse-battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := db.CreateLocalUser(ctx, "alice", hash, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GrantPlatformAdmin(ctx, u.ID, store.GrantedByCLI, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(target string, form url.Values, cookies []*http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://appd.example")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	login := post("/login", url.Values{"username": {"alice"}, "password": {"correct-horse-battery"}}, nil)
+	cookies := login.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatalf("sign-in = %d with no session cookie", login.Code)
+	}
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/portal/servers", nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	m := regexp.MustCompile(`href="(/portal/servers/add\?tenant=\d+)"`).FindStringSubmatch(rec.Body.String())
+	if m == nil {
+		t.Fatalf("Servers page = %d without an Add server link", rec.Code)
+	}
+
+	rec = post(m[1], url.Values{"code": {"ABCD-EFGH"}}, cookies)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "invalid or expired") {
+		t.Fatalf("lookup of an unknown code = %d %q, want 422 invalid or expired", rec.Code, rec.Body.String())
 	}
 }

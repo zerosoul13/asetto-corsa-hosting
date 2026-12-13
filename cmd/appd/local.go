@@ -44,6 +44,7 @@ func localRoutes(cfg config, db *store.Store, servers *agents.Service, log *slog
 	ac.Events = loggingApprovalEvents{log: log}
 	ach, pch := serverChannels(servers)
 	ac.Servers = ach
+	ac.Pairing = pairingChannel(servers)
 	svc, err := auth.New(ac, db, log)
 	if err != nil {
 		return nil, err
