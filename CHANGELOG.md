@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v0.5.2 (2026-12-13)
+
+### Highlights
+
+- **Join and share from the portal (issue #155).** A running server's card now says which server and machine it is, has a **Join in Content Manager** button over your tailnet, a copyable address, the server password for workspace members, ready-to-paste invite text for friends, and whether players can join. Technical details moved behind an owner-only Details section.
+- **hostd shows its link to the portal.** hostd's own screen says whether it is connected to appd, waiting for pairing (with the code), or retrying.
+
+### Upgrade notes
+
+1. Upgrade appd before hostd, as usual. An older appd ignores the new `join` frame, so a newer hostd still works against it, just without join details on the card, and it logs a skipped-frame warning about every 30 seconds until it is upgraded.
 
 ### Added
 
