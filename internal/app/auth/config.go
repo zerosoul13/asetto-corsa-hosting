@@ -53,6 +53,9 @@ type Config struct {
 	// servers API. Nil means no channel is wired (every server reads as
 	// Unknown and disconnected).
 	Servers AgentChannel
+	// HostingRequests mounts the hosting-request API. Off by default: the
+	// request step is paused until provisioning exists.
+	HostingRequests bool
 	// Pairing is the servers waiting to be claimed by code. Nil turns the
 	// claim API off (it answers 404).
 	Pairing PairingChannel

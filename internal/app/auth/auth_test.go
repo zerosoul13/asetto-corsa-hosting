@@ -50,7 +50,10 @@ type env struct {
 	logs  *strings.Builder
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvHosting(t, true) }
+
+// newEnvHosting builds an env with the hosting-request API on or off.
+func newEnvHosting(t *testing.T, hostingRequests bool) *env {
 	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
@@ -67,7 +70,7 @@ func newEnv(t *testing.T) *env {
 	logs := &strings.Builder{}
 	svc, err := New(Config{
 		Issuer: idp.Issuer, ClientID: authtest.WebClientID, ClientSecret: idp.ClientSecret,
-		Audience: authtest.AccessAudience, PublicURL: publicURL,
+		Audience: authtest.AccessAudience, PublicURL: publicURL, HostingRequests: hostingRequests,
 	}, db, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)

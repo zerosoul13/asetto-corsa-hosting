@@ -2,6 +2,10 @@
 
 ## 2026-12-12
 
+### Changed
+
+- Paused the hosting-access request step until provisioning exists (issue #133, issue #47, issue #49). It is now off by default and turned on with the new `appd -hosting-requests` flag (which requires `-oidc-issuer`). Without the flag, the portal's `POST /portal/hosting-requests`, `GET /portal/admin/requests` and `POST /portal/admin/requests/{id}/{decision}` routes and the hosting-request JSON API (`/api/tenants/{id}/hosting-requests` and `/api/admin/hosting-requests...`) are not registered and answer 404, and the Overview's request card and the admin Requests link are not rendered. The `hosting_requests` table, store and approval code are unchanged (no migration), and the flag restores today's behaviour.
+
 ### Added
 
 - Added the onboarding docs and deploy changes (issue #132, slice 5): the README now opens with a four-step Get started (run `appd` with local accounts and HTTPS, redeem the bootstrap token, add users, pair a server by code) with OIDC, minted credentials and the enroll endpoint as advanced sections. `install.sh --agent-url URL` on its own now pairs by code: it adds `-agent URL` to `hostd` through the drop-in and says to read the code with `journalctl -u hostd -f`; `--agent-credential-file` still installs a credential and is an error without `--agent-url`. The URL check now mirrors `hostd -agent` (https, or http for loopback, tailnet addresses and `.ts.net` names) and runs before the installer asks for root. `hostd.service` gained `StateDirectory=hostd` (mode 0700) so the paired credential is saved in `/var/lib/hostd`.

@@ -55,6 +55,9 @@ func (c *config) validateAuth() error {
 	if err := c.oidc.validate(); err != nil {
 		return err
 	}
+	if c.hostingRequests && !c.oidc.enabled() {
+		return errors.New("-hosting-requests requires -oidc-issuer")
+	}
 	return c.validatePlatformAdmins()
 }
 
@@ -87,6 +90,7 @@ type config struct {
 	oidc               oidcSettings
 	platformAdminsFile string
 	adminIdentities    map[string]struct{}
+	hostingRequests    bool
 	// localAccounts turns on appd's own username and password sign-in
 	// instead of an OIDC provider.
 	localAccounts bool
@@ -106,6 +110,7 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.Func("trusted-proxy", "CIDR of a TLS-terminating reverse proxy (repeatable, or comma separated); the agent channel then accepts plain HTTP from that peer when it sends X-Forwarded-Proto: https. The proxy must pass Upgrade headers through", c.addTrustedProxies)
 	fs.StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	fs.StringVar(&c.platformAdminsFile, "platform-admins-file", "", "owner-only file with one issuer|subject platform admin identity per line")
+	fs.BoolVar(&c.hostingRequests, "hosting-requests", false, "turn on the hosting-access request step (portal form and Requests page, and the /api/**/hosting-requests API); off until provisioning exists. Requires -oidc-issuer")
 	fs.BoolVar(&c.localAccounts, "local-accounts", false, "sign in with built-in username and password accounts instead of an OIDC provider; needs -public-url and excludes -oidc-*")
 	c.oidc.register(fs)
 	if err := fs.Parse(args); err != nil {
