@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
@@ -76,6 +78,37 @@ func (h *contentHolder) startScan(scan func() contentScanResult, log *slog.Logge
 		)
 	}()
 	return done
+}
+
+// agentInventory returns what the agent channel reports to appd: the finished
+// scan, converted to the wire types. It is nil, so nothing is sent, when hostd
+// has no -content-dir or the scan failed. The nil receiver is the no-content case.
+func (h *contentHolder) agentInventory() func() (agent.Inventory, bool) {
+	if h == nil {
+		return nil
+	}
+	return func() (agent.Inventory, bool) {
+		v := h.Snapshot()
+		if v.Scanning || v.ScannedAt.IsZero() || v.Err != "" {
+			return agent.Inventory{}, false
+		}
+		return wireInventory(v.Inventory), true
+	}
+}
+
+func wireInventory(inv content.Inventory) agent.Inventory {
+	var out agent.Inventory
+	for _, c := range inv.Cars {
+		out.Cars = append(out.Cars, agent.InventoryCar{ID: c.ID, Name: c.Name, Author: c.Author, Version: c.Version, Origin: string(c.Origin)})
+	}
+	for _, t := range inv.Tracks {
+		wt := agent.InventoryTrack{ID: t.ID, Name: t.Name, Author: t.Author, Version: t.Version, Origin: string(t.Origin)}
+		for _, l := range t.Layouts {
+			wt.Layouts = append(wt.Layouts, cmp.Or(l.Name, l.ID))
+		}
+		out.Tracks = append(out.Tracks, wt)
+	}
+	return out
 }
 
 func originCounts(inv content.Inventory) (kunos, thirdParty, doNotShare int) {

@@ -46,6 +46,10 @@ type serverView struct {
 	Checks     []serverCheck
 	CanCommand bool
 	Notice     string
+	// Content is "343 cars · 50 tracks", or "Content not reported" when the
+	// server never sent an inventory.
+	Content         string
+	ContentReported bool
 }
 
 // serversView is the Servers page: the tenant's servers and whether this role
@@ -88,6 +92,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 		Checks:     []serverCheck{connectedCheck(connected), readyCheck(view.State), reachableCheck()},
 		CanCommand: canCommand, Notice: notice,
 	}
+	s.Content, s.ContentReported = p.contentSummary(a.ID)
 	if !view.LastSeen.IsZero() {
 		s.LastSeen = view.LastSeen.UTC().Format(time.RFC3339)
 	}

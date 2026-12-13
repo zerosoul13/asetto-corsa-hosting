@@ -235,7 +235,7 @@ func TestPairingEndToEndThenRestartUsesTheStoredCredential(t *testing.T) {
 	}
 	out := &syncBuffer{}
 	cfg.out = out
-	stop := startAgent(t.Context(), cfg, hostdSupervisor(t), nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), cfg, hostdSupervisor(t), nil, nil, slog.New(slog.DiscardHandler))
 
 	waitFor(t, "a pairing code on stdout", func() bool { return len(out.codes()) > 0 })
 	code := out.codes()[0]
@@ -270,7 +270,7 @@ func TestPairingEndToEndThenRestartUsesTheStoredCredential(t *testing.T) {
 	}
 	out2 := &syncBuffer{}
 	cfg.out = out2
-	stop = startAgent(t.Context(), cfg, hostdSupervisor(t), nil, slog.New(slog.DiscardHandler))
+	stop = startAgent(t.Context(), cfg, hostdSupervisor(t), nil, nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(stop)
 	waitFor(t, "hostd to reconnect with the stored credential", func() bool { return appd.svc.Connected(id) })
 	if len(out2.codes()) != 0 {
@@ -286,7 +286,7 @@ func TestPairingAsksForANewCodeWhenTheFirstExpires(t *testing.T) {
 	}
 	out := &syncBuffer{}
 	cfg.out = out
-	stop := startAgent(t.Context(), cfg, hostdSupervisor(t), nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), cfg, hostdSupervisor(t), nil, nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(stop)
 	waitFor(t, "two different codes", func() bool { c := out.codes(); return len(c) >= 2 && c[0] != c[1] })
 	first := out.codes()[0]

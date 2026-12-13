@@ -239,7 +239,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	defer func() { endSup(); <-supDone }()
 
 	applier := newConfigApplier(ctx, cfg, sup, log)
-	defer startAgent(ctx, cfg, sup, applier, log)()
+	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 
 	if cfg.autoStart {
 		log.Info("auto-start requested")

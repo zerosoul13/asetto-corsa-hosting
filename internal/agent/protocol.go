@@ -42,6 +42,8 @@ const (
 	TypeResult    = "result"
 	TypeCommand   = "command"
 	TypeAck       = "ack"
+	// TypeInventory is an up frame: one part of the installed cars and tracks.
+	TypeInventory = "inventory"
 )
 
 // Command actions.
@@ -62,6 +64,12 @@ type Frame struct {
 	Error    string           `json:"error,omitempty"`    // result: why it was not accepted
 	Match    *servercfg.Match `json:"match,omitempty"`    // command: apply payload
 	Problems []string         `json:"problems,omitempty"` // result: match validation problems
+
+	Batch  string           `json:"batch,omitempty"`  // inventory: one scan's id; parts of one batch share it
+	Part   int              `json:"part,omitempty"`   // inventory: this part's index, from 0
+	Parts  int              `json:"parts,omitempty"`  // inventory: how many parts the batch has
+	Cars   []InventoryCar   `json:"cars,omitempty"`   // inventory: a slice of the cars
+	Tracks []InventoryTrack `json:"tracks,omitempty"` // inventory: a slice of the tracks
 }
 
 // UnmarshalJSON decodes apply matches strictly so a misspelled field or an
@@ -77,6 +85,12 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Error    string          `json:"error"`
 		Match    json.RawMessage `json:"match"`
 		Problems []string        `json:"problems"`
+
+		Batch  string           `json:"batch"`
+		Part   int              `json:"part"`
+		Parts  int              `json:"parts"`
+		Cars   []InventoryCar   `json:"cars"`
+		Tracks []InventoryTrack `json:"tracks"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -84,6 +98,7 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 	*f = Frame{
 		Type: wire.Type, ID: wire.ID, Action: wire.Action, State: wire.State,
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
+		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
 	}
 	if len(wire.Match) == 0 || bytes.Equal(bytes.TrimSpace(wire.Match), []byte("null")) {
 		return nil
@@ -129,6 +144,10 @@ func ValidateMatch(match servercfg.Match) error {
 	return nil
 }
 
+// ErrBadFrame means a line was not a usable frame: bad JSON or no type. The
+// stream is still in sync, so a reader may skip it and read on.
+var ErrBadFrame = errors.New("agent: bad frame")
+
 // ErrFrameTooLarge means a peer sent a frame over MaxFrameBytes.
 var ErrFrameTooLarge = errors.New("agent: frame too large")
 
@@ -163,10 +182,10 @@ func (c *Codec) Read() (Frame, error) {
 	}
 	var f Frame
 	if err := json.Unmarshal(c.scan.Bytes(), &f); err != nil {
-		return Frame{}, fmt.Errorf("agent: bad frame: %w", err)
+		return Frame{}, fmt.Errorf("%w: %w", ErrBadFrame, err)
 	}
 	if f.Type == "" {
-		return Frame{}, errors.New("agent: frame has no type")
+		return Frame{}, fmt.Errorf("%w: no type", ErrBadFrame)
 	}
 	return f, nil
 }
