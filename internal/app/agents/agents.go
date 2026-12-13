@@ -108,9 +108,10 @@ type Service struct {
 	st  Store
 	opt Options
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	pairs    *pairRegistry
+	mu          sync.Mutex
+	sessions    map[string]*session
+	inventories map[string]Inventory
+	pairs       *pairRegistry
 }
 
 // New returns a Service.
@@ -130,7 +131,7 @@ func New(st Store, o Options) *Service {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{st: st, opt: o, sessions: map[string]*session{}, pairs: newPairRegistry(o)}
+	return &Service{st: st, opt: o, sessions: map[string]*session{}, inventories: map[string]Inventory{}, pairs: newPairRegistry(o)}
 }
 
 // Transports names the ways the agent channel accepts a connection, for the

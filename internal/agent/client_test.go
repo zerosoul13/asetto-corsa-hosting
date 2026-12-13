@@ -320,3 +320,93 @@ func TestDefaultTransportGuardsOnlyPlainHTTP(t *testing.T) {
 		}
 	}
 }
+
+// inventoryServer accepts upgrades and reports, per connection, the inventory
+// frames received. When drop is set it closes the connection after the first
+// complete batch, so the client must reconnect.
+func inventoryServer(t *testing.T, drop bool) (string, <-chan []Frame) {
+	t.Helper()
+	batches := make(chan []Frame, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + Protocol + "\r\n\r\n"))
+		codec := NewCodec(buf.Reader, nil)
+		var got []Frame
+		for {
+			f, err := codec.Read()
+			if err != nil {
+				return
+			}
+			if f.Type != TypeInventory {
+				continue
+			}
+			got = append(got, f)
+			if len(got) == f.Parts {
+				batches <- got
+				if drop {
+					return
+				}
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, batches
+}
+
+func TestClientSendsInventoryAfterTheScanAndAgainOnReconnect(t *testing.T) {
+	url, batches := inventoryServer(t, true)
+	var calls atomic.Int32
+	inv := bigInventory(1000, 50)
+	c := &Client{
+		URL: url, Credential: "x", Controller: nopController{},
+		Heartbeat: time.Hour, StatusPoll: 5 * time.Millisecond,
+		MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond,
+		Inventory: func() (Inventory, bool) {
+			// The first calls are "scan still running".
+			return inv, calls.Add(1) > 2
+		},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() { _ = c.Run(ctx) }()
+
+	var batchIDs []string
+	for range 2 {
+		select {
+		case frames := <-batches:
+			var cars int
+			for _, f := range frames {
+				cars += len(f.Cars)
+			}
+			if cars != 1000 || len(frames) < 2 {
+				t.Fatalf("batch = %d frames, %d cars", len(frames), cars)
+			}
+			batchIDs = append(batchIDs, frames[0].Batch)
+		case <-ctx.Done():
+			t.Fatalf("only %d inventories arrived; want one per connection", len(batchIDs))
+		}
+	}
+	if batchIDs[0] == batchIDs[1] {
+		t.Errorf("both connections used batch id %q", batchIDs[0])
+	}
+}
+
+func TestClientWithoutInventorySendsNone(t *testing.T) {
+	url, batches := inventoryServer(t, false)
+	c := &Client{
+		URL: url, Credential: "x", Controller: nopController{},
+		Heartbeat: 10 * time.Millisecond, StatusPoll: 5 * time.Millisecond,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_ = c.Run(ctx)
+	select {
+	case got := <-batches:
+		t.Fatalf("a client with no Inventory sent %d inventory frames", len(got))
+	default:
+	}
+}

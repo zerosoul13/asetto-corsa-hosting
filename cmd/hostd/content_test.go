@@ -64,3 +64,44 @@ func TestFirstSkin(t *testing.T) {
 		t.Errorf("without a content dir: %q", got)
 	}
 }
+
+func TestAgentInventoryIsNilWithoutContentDir(t *testing.T) {
+	var holder *contentHolder // what main passes when -content-dir is not set
+	if holder.agentInventory() != nil {
+		t.Fatal("hostd without -content-dir must report nothing to appd")
+	}
+}
+
+func TestAgentInventoryWaitsForTheScanAndConvertsIt(t *testing.T) {
+	holder := newContentHolder()
+	release := make(chan struct{})
+	done := holder.startScan(func() contentScanResult {
+		<-release
+		return contentScanResult{Inventory: content.Inventory{
+			Cars: []content.Car{{ID: "bmw", Name: "BMW M3", Author: "Kunos", Origin: content.Kunos}},
+			Tracks: []content.Track{{ID: "monza", Name: "Monza", Origin: content.ThirdParty,
+				Layouts: []content.Layout{{ID: "gp", Name: "Grand Prix"}, {ID: "junior"}}}},
+		}}
+	}, slog.New(slog.DiscardHandler))
+	report := holder.agentInventory()
+	if _, ok := report(); ok {
+		t.Fatal("inventory reported while the scan is running")
+	}
+	close(release)
+	<-done
+	inv, ok := report()
+	if !ok || len(inv.Cars) != 1 || inv.Cars[0].Origin != "Kunos" || len(inv.Tracks) != 1 {
+		t.Fatalf("inventory = %+v, %v", inv, ok)
+	}
+	if got := inv.Tracks[0].Layouts; len(got) != 2 || got[0] != "Grand Prix" || got[1] != "junior" {
+		t.Fatalf("layouts = %v, want names with the id as fallback", got)
+	}
+}
+
+func TestAgentInventoryIsNotReportedWhenTheScanFailed(t *testing.T) {
+	holder := newContentHolder()
+	<-holder.startScan(func() contentScanResult { return scanContentDir(filepath.Join(t.TempDir(), "missing")) }, slog.New(slog.DiscardHandler))
+	if _, ok := holder.agentInventory()(); ok {
+		t.Fatal("a failed scan was reported as an empty inventory")
+	}
+}

@@ -28,6 +28,7 @@
     </div>{{end}}
   </div>
   {{template "server-status" .}}
+  <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
   {{if .Notice}}<p class="notice" id="server-notice-{{.ID}}" role="status">{{.Notice}}</p>{{end}}
 </section>{{end}}
 

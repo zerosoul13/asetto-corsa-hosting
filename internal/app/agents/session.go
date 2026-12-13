@@ -37,6 +37,10 @@ type session struct {
 	state   string
 	seen    time.Time
 	pending map[string]chan agent.Frame
+
+	// Touched only by the read loop.
+	inv  *assembly // the inventory batch being received
+	junk int       // frames in a row that were garbled or of an unknown type
 }
 
 func (s *session) close() {
@@ -52,31 +56,61 @@ func (s *session) snapshot() (string, time.Time) {
 	return s.state, s.seen
 }
 
+// maxJunkFrames is how many garbled or unknown frames in a row are skipped
+// before the connection is dropped. A newer hostd may send types this appd
+// does not know; a peer that sends only junk is not worth keeping.
+const maxJunkFrames = 16
+
 // readLoop handles frames until the connection ends. Every read has a
 // deadline of StaleAfter, so a silent peer is dropped rather than waited on.
 func (s *session) readLoop() {
+	defer func() { s.inv = nil }() // a disconnect discards a half-received batch
 	for {
 		_ = s.conn.SetReadDeadline(time.Now().Add(s.svc.opt.StaleAfter))
 		f, err := s.codec.Read()
+		if errors.Is(err, agent.ErrBadFrame) {
+			if !s.skip("agent sent a bad frame", err) {
+				return
+			}
+			continue
+		}
 		if err != nil {
 			s.svc.opt.Log.Info("agent channel closed", "agent", s.id, "error", err)
 			return
 		}
-		switch f.Type {
-		case agent.TypeHeartbeat:
-			s.touch("")
-			if s.codec.Write(agent.Frame{Type: agent.TypeAck}) != nil {
-				return
-			}
-		case agent.TypeStatus:
-			s.touch(f.State)
-		case agent.TypeResult:
-			s.deliver(f)
-		default:
-			s.svc.opt.Log.Warn("agent sent an unknown frame type; closing", "agent", s.id, "type", f.Type)
+		if !s.handle(f) {
 			return
 		}
 	}
+}
+
+// skip logs one ignored frame and reports whether the connection stays.
+func (s *session) skip(msg string, err error) bool {
+	s.junk++
+	s.svc.opt.Log.Warn(msg, "agent", s.id, "error", err, "consecutive", s.junk)
+	return s.junk <= maxJunkFrames
+}
+
+// handle acts on one frame and reports whether the connection stays.
+func (s *session) handle(f agent.Frame) bool {
+	switch f.Type {
+	case agent.TypeHeartbeat:
+		s.junk = 0
+		s.touch("")
+		return s.codec.Write(agent.Frame{Type: agent.TypeAck}) == nil
+	case agent.TypeStatus:
+		s.junk = 0
+		s.touch(f.State)
+	case agent.TypeResult:
+		s.junk = 0
+		s.deliver(f)
+	case agent.TypeInventory:
+		s.junk = 0
+		s.acceptInventory(f)
+	default:
+		return s.skip("agent sent an unknown frame type; ignoring", errors.New(agent.ClipString(f.Type)))
+	}
+	return true
 }
 
 // touch records a sign of life, and the state if one was reported. Only the

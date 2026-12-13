@@ -56,6 +56,11 @@ type Client struct {
 	Controller Controller
 	Applier    ConfigApplier
 	Log        *slog.Logger
+	// Inventory returns the installed cars and tracks once the scan has
+	// finished, and false until then. Nil means hostd has no content to
+	// report, and it sends nothing. The client sends the inventory on every
+	// connection, as soon as it is ready.
+	Inventory  func() (Inventory, bool)
 	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
 
 	Heartbeat  time.Duration
@@ -231,6 +236,8 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		}
 	})
 
+	wg.Go(func() { c.reportInventory(ctx, codec) })
+
 	reported := c.Controller.Status().State
 	if err := codec.Write(Frame{Type: TypeStatus, State: reported.String()}); err != nil {
 		return true, 0, err
@@ -255,6 +262,33 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		}
 		if werr != nil {
 			return true, 0, werr
+		}
+	}
+}
+
+// reportInventory sends the inventory once it is ready, polling at the status
+// rate while a scan is still running. A failed write ends the attempt: the
+// connection is going down and the next one starts over.
+func (c *Client) reportInventory(ctx context.Context, codec *Codec) {
+	if c.Inventory == nil {
+		return
+	}
+	t := time.NewTicker(c.StatusPoll)
+	defer t.Stop()
+	for {
+		if inv, ok := c.Inventory(); ok {
+			for _, f := range InventoryFrames(inv) {
+				if err := codec.Write(f); err != nil {
+					c.Log.Warn("agent inventory not sent", "error", err)
+					return
+				}
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

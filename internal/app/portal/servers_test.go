@@ -29,10 +29,11 @@ type fakeServers struct {
 	result agents.Result
 	err    error
 	sent   []string
+	invs   map[string]agents.Inventory
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -55,6 +56,20 @@ func (f *fakeServers) Send(_ context.Context, id, action string) (agents.Result,
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, id+"/"+action)
 	return f.result, f.err
+}
+
+func (f *fakeServers) Inventory(id string) (agents.Inventory, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	inv, ok := f.invs[id]
+	return inv, ok
+}
+
+// reportInventory makes a server have a complete inventory.
+func (f *fakeServers) reportInventory(id string, inv agents.Inventory) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.invs[id] = inv
 }
 
 // report makes a server report state as connected.

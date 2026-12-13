@@ -67,6 +67,9 @@ type ServerChannel interface {
 	Connected(id string) bool
 	// Send runs an action on the server's hostd and waits for its answer.
 	Send(ctx context.Context, id, action string) (agents.Result, error)
+	// Inventory returns the last complete car and track list the server
+	// reported, and false if it never has.
+	Inventory(id string) (agents.Inventory, bool)
 }
 
 //go:embed templates static
@@ -165,6 +168,7 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/servers/add", p.protected(p.lookupServer))
 	mux.Handle("POST /portal/servers/claim", p.protected(p.claimServer))
 	mux.Handle("GET /portal/servers/status", p.protected(p.serversStatus))
+	mux.Handle("GET /portal/servers/{serverID}/content", p.protected(p.serverContent))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
@@ -284,6 +288,7 @@ var (
 		"team": parse("team"), "settings": parse("settings"), "invite": parse("invite"),
 		"requests": parse("requests"), "forbidden": parse("forbidden"),
 		"bootstrap": parse("bootstrap"), "add-server": parse("add_server"),
+		"server-content": parse("server_content"),
 	}
 	fragmentTemplate     = template.Must(template.New("hosting.html").Funcs(funcs).ParseFS(assets, "templates/hosting.html"))
 	teamFragmentTemplate = template.Must(template.New("team.html").Funcs(funcs).ParseFS(assets, "templates/team.html"))

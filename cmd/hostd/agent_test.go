@@ -112,7 +112,7 @@ func TestStartAgentRunsUntilStopped(t *testing.T) {
 	_ = ln.Close() // nothing listens: every dial is refused
 	sup := lifecycle.New(lifecycletest.NewAdapter(t), slog.New(slog.DiscardHandler), time.Now)
 	cfg := config{agentURL: "http://" + addr, agentCredential: strings.Repeat("ab", 4) + "." + strings.Repeat("cd", 22)}
-	stop := startAgent(t.Context(), cfg, sup, nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), cfg, sup, nil, nil, slog.New(slog.DiscardHandler))
 	done := make(chan struct{})
 	go func() { stop(); close(done) }()
 	select {
@@ -123,6 +123,6 @@ func TestStartAgentRunsUntilStopped(t *testing.T) {
 }
 
 func TestStartAgentIsANoOpWithoutAgentURL(t *testing.T) {
-	stop := startAgent(t.Context(), config{}, nil, nil, slog.New(slog.DiscardHandler))
+	stop := startAgent(t.Context(), config{}, nil, nil, nil, slog.New(slog.DiscardHandler))
 	stop() // must not block or panic
 }
