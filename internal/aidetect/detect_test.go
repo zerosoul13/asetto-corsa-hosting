@@ -268,3 +268,41 @@ func TestVersionIsReReadWhenTheExeChanges(t *testing.T) {
 		t.Fatalf("after an upgrade = %+v", got)
 	}
 }
+
+func TestVersionIsReadOnceUntilTheExeChanges(t *testing.T) {
+	r := newRig(t)
+	r.setServer([4]uint16{0, 0, 54, 26})
+	r.setPlugin([4]uint16{0, 7, 0, 0})
+	d := r.detector()
+	reads := 0
+	d.read = func(p string) ([4]uint16, error) { reads++; return readFileVersion(p) }
+	for range 3 {
+		d.Invalidate()
+		if !d.Capability().Available {
+			t.Fatal("not available")
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("the exe was read %d times, want 1", reads)
+	}
+}
+
+// An exe that cannot be read must not keep the last good version: that would
+// report AI available on a build nobody checked.
+func TestUnreadableNewExeIsNotAvailable(t *testing.T) {
+	r := newRig(t)
+	r.setServer([4]uint16{0, 0, 54, 26})
+	r.setPlugin([4]uint16{0, 7, 0, 0})
+	d := r.detector()
+	if !d.Capability().Available {
+		t.Fatal("0.0.54 not available")
+	}
+	writeFile(t, r.exe, []byte("MZ a different, unreadable file"))
+	if err := osChtimes(r.exe, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	d.Invalidate()
+	if got := d.Capability(); got.Available || got.ServerVersion != "" || got.Reason == "" {
+		t.Fatalf("after the exe became unreadable: %+v", got)
+	}
+}

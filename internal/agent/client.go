@@ -596,10 +596,22 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 	return res
 }
 
+// ConfigBusyProblem is the error a command carries when an apply or restart
+// is running and the command must wait.
+const ConfigBusyProblem = "a match config change is in progress; wait for it to finish"
+
 // executeCopyAI runs a copy_ai command and fills res with how it went.
 func (c *Client) executeCopyAI(ctx context.Context, f Frame, res Frame) Frame {
 	if c.AICopy == nil {
 		res.Error = "AI line copy is unavailable on this host"
+		return res
+	}
+	if !PlainName(f.Track) || (f.Layout != "" && !PlainName(f.Layout)) {
+		res.Error = "invalid track or layout name"
+		return res
+	}
+	if Busy(c.Applier) {
+		res.Error = ConfigBusyProblem
 		return res
 	}
 	if err := c.AICopy(ctx, f.Track, f.Layout); err != nil {

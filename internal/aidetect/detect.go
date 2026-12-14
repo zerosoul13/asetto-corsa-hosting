@@ -74,6 +74,9 @@ type Detector struct {
 	exeVer string
 	exeSet bool
 	copyMu sync.Mutex
+
+	read       func(path string) ([4]uint16, error) // readFileVersion; a test counts its calls
+	beforeSwap func() error                         // test hook, see swapPlan.before
 }
 
 // New returns a Detector.
@@ -84,7 +87,7 @@ func New(o Options) *Detector {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Detector{o: o}
+	return &Detector{o: o, read: readFileVersion}
 }
 
 // Invalidate drops the cached result, so the next Capability looks again.
@@ -131,12 +134,12 @@ func (d *Detector) detect() agent.AICapability {
 func (d *Detector) serverVersion() string {
 	key, err := keyOf(d.o.Exe)
 	if err != nil {
-		d.exeSet = false
+		d.exeSet, d.exeVer = false, ""
 		return ""
 	}
 	if !d.exeSet || d.exeKey != key {
-		v, err := readFileVersion(d.o.Exe)
-		if err == nil {
+		d.exeKey, d.exeSet, d.exeVer = key, true, ""
+		if v, err := d.read(d.o.Exe); err == nil {
 			d.exeVer = serverVersion(v)
 		}
 	}
@@ -259,14 +262,7 @@ func aiDir(content, track, layout string) string {
 // safeName reports whether s is one plain folder name: no separators, no
 // dot folders, nothing a path join would treat specially.
 func safeName(s string) bool {
-	if s == "." || s == ".." || len(s) > agent.MaxAIStringBytes || strings.ContainsFunc(s, oddRune) {
-		return false
-	}
-	return filepath.IsLocal(s) && filepath.Base(s) == s
-}
-
-func oddRune(r rune) bool {
-	return r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == ':'
+	return agent.PlainName(s) && filepath.IsLocal(s) && filepath.Base(s) == s
 }
 
 func isFile(path string) bool {

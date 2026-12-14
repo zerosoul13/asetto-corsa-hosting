@@ -87,7 +87,7 @@ func (h *handler) copyAI(w http.ResponseWriter, r *http.Request) {
 		h.reply(w, r, "ai-off", false)
 		return
 	}
-	if h.opts.Setup != nil && h.opts.Setup.Busy() {
+	if agent.Busy(h.opts.Setup) {
 		h.reply(w, r, "config-busy", false)
 		return
 	}
@@ -105,6 +105,8 @@ func aiNoticeKey(err error) string {
 		return "ai-copied"
 	case errors.Is(err, aidetect.ErrNoSource):
 		return "ai-no-source"
+	case errors.Is(err, aidetect.ErrNotHostd):
+		return "ai-foreign"
 	case errors.Is(err, aidetect.ErrExists):
 		return "ai-exists"
 	case errors.Is(err, aidetect.ErrUnsafe), errors.Is(err, aidetect.ErrInvalidName):

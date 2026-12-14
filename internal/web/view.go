@@ -287,6 +287,7 @@ var notices = map[string]notice{
 	"ai-copied":         {"AI line copied from your game install.", "ok"},
 	"ai-no-source":      {"Your game install has no AI line for this layout. AI is not available here.", "bad"},
 	"ai-exists":         {"The server already has an AI line for this track that hostd will not replace.", "info"},
+	"ai-foreign":        {"The server already has an AI folder for this track that hostd did not create; move it aside to let hostd copy one.", "bad"},
 	"ai-refused":        {"Could not copy the AI line: a link or an unexpected file is in the way.", "bad"},
 	"ai-failed":         {"Could not copy the AI line. The hostd log says why.", "bad"},
 	"ai-off":            {"AI line copy is off.", "bad"},
