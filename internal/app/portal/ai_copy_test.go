@@ -1,6 +1,7 @@
 package portal_test
 
 import (
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -147,5 +148,53 @@ func TestCopiedNoticeShowsOnTheConfigPage(t *testing.T) {
 	_, body := e.get("/portal/servers/srv-1/config?tenant=1&ai=copied", nil)
 	if !strings.Contains(body, "AI line copied. It can take a few seconds to show.") {
 		t.Error("the config page does not show the copied notice")
+	}
+}
+
+func TestCopyAIOutcomeUnknownShowsTheNoticeWith502(t *testing.T) {
+	e := vallelungaConfigEnv(t, vallelungaAILayout())
+	e.channel.answer(agents.Result{}, agents.ErrOutcomeUnknown)
+	rec := e.post(copyAIURL, url.Values{"track": {"ks_vallelunga"}, "layout": {"club_circuit"}}, nil)
+	want := "Sent, but no answer came back. It may have been copied; reload to see the server's config."
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), html.EscapeString(want)) {
+		t.Fatalf("outcome-unknown copy = %d %q, want 502 with %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
+func TestCopyAIRefusalWithoutProblemsShowsTheWrapAnd422(t *testing.T) {
+	e := vallelungaConfigEnv(t, vallelungaAILayout())
+	e.channel.answer(agents.Result{OK: false, Error: "hostd could not read the AI line"}, nil)
+	rec := e.post(copyAIURL, url.Values{"track": {"ks_vallelunga"}, "layout": {"club_circuit"}}, nil)
+	want := "Could not copy the AI line: hostd could not read the AI line"
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("refused copy = %d %q, want 422 with %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
+func TestCopyAISingleLayoutTrackPassesAnEmptyLayout(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", agent.AICapability{
+		Available: true,
+		Layouts:   []agent.AILayout{{Track: "magione", Game: true}},
+	})
+	e.channel.answer(agents.Result{OK: true, Outcome: "Copied"}, nil)
+	rec := e.post(copyAIURL, url.Values{"track": {"magione"}, "layout": {""}}, nil)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("single-layout copy = %d, want a redirect", rec.Code)
+	}
+	calls := e.channel.copiesSent()
+	if len(calls) != 1 || calls[0].ID != "srv-1" || calls[0].Track != "magione" || calls[0].Layout != "" {
+		t.Fatalf("copy calls = %+v, want track magione with an empty layout", calls)
+	}
+}
+
+func TestCrossOriginCopyAIIsRefused(t *testing.T) {
+	e := vallelungaConfigEnv(t, vallelungaAILayout())
+	rec := e.post(copyAIURL, url.Values{"track": {"ks_vallelunga"}, "layout": {"club_circuit"}}, map[string]string{"Origin": "https://evil.example"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin copy = %d, want 403", rec.Code)
+	}
+	if calls := e.channel.copiesSent(); len(calls) != 0 {
+		t.Fatalf("a cross-origin copy reached the agent: %+v", calls)
 	}
 }
