@@ -38,6 +38,9 @@ type Config struct {
 	PasswordSet      bool            `json:"password_set"`
 	AdminPasswordSet bool            `json:"admin_password_set"`
 	Last             *ConfigOutcome  `json:"last,omitempty"`
+	// AI says whether the server can race AI. Absent from an older hostd,
+	// which appd treats as not available.
+	AI *AICapability `json:"ai,omitempty"`
 }
 
 // ConfigOutcome is how the last config change ended on the host.
@@ -59,6 +62,11 @@ func (c Config) Validate() error {
 	if len(c.Version) > MaxVersionBytes {
 		return errConfigVersion
 	}
+	if c.AI != nil {
+		if err := c.AI.Validate(); err != nil {
+			return err
+		}
+	}
 	return ValidateMatch(c.Match)
 }
 
@@ -74,6 +82,10 @@ func (c Config) Bounded() Config {
 		last := *c.Last
 		last.Phase, last.Detail = ClipString(last.Phase), clipTo(last.Detail, MaxConfigDetailBytes)
 		c.Last = &last
+	}
+	if c.AI != nil {
+		ai := c.AI.Bounded()
+		c.AI = &ai
 	}
 	return c
 }

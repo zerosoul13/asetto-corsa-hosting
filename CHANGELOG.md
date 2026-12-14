@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Added AI racing detection and the AI line copy (issue #178, issue #181). `hostd` reports an `ai` capability on its config frame: the AssettoServer version (read from the executable's file version, never by running it), whether `plugins/RubberbandPlugin/RubberbandPlugin.dll` is installed and its version, and for each track layout with an AI line, whether the server and the game install (`-content-dir`) have `ai/fast_lane.ai` and how many `fast_lane_rbN.ai` overtaking lines the server has. AI is available only on AssettoServer 0.0.54 with the plugin, and otherwise says why ("RubberbandPlugin not installed", "AssettoServer 0.0.55: the AI plugin supports 0.0.54 only"). `appd` keeps it with the config (`agents.Service.AI`) and treats an older `hostd`, which sends none, as not available; unknown fields are ignored, so either side can be upgraded first. When the layout of the current match has no AI line on the server but the game install has one, `hostd`'s screen says "This layout has no AI line on the server." and offers "Copy AI line from your game install", which copies that layout's `fast_lane.ai` and `fast_lane_rbN.ai` into the server's `content/tracks/<track>/ai/` folder, the only place AssettoServer 0.0.54 reads (it ignores the layout), and reports the capability again. For a multi-layout track, hostd records the layout in `ai/.hostd-layout`, swaps the whole folder atomically when you copy another layout, and counts a layout as served only when the marker names it; a line without a marker is left alone and reported as "for an unknown layout". The copy refuses links and paths that leave the layout folder, never replaces a line the server already has, writes only under the server folder, and leaves no partial files. A new `copy_ai` agent command runs the same copy for the portal. `hostd` never downloads, bundles or installs the plugin.
+
 ## v0.5.3 (2026-12-14)
 
 ### Highlights

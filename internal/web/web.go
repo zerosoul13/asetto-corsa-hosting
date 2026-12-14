@@ -98,6 +98,7 @@ type Options struct {
 	Setup         Setup                // nil: no match form
 	Downloads     func() DownloadsView // nil hides the downloads list
 	Platform      func() Platform      // nil reads as not configured
+	AI            AIControl            // nil hides the AI card
 }
 
 //go:embed templates static
@@ -137,6 +138,7 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	h.mux.HandleFunc("GET /metrics", h.metrics)
 	h.mux.HandleFunc("POST /actions/{action}", h.action)
 	h.mux.HandleFunc("POST /reachability/check", h.checkReachability)
+	h.mux.HandleFunc("POST /ai/copy", h.copyAI)
 	h.mux.HandleFunc("GET /config", h.configPage)
 	h.mux.HandleFunc("POST /config/apply", h.applyConfig)
 	h.mux.HandleFunc("POST /config/restore", h.restoreConfig)
@@ -218,6 +220,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		ContentCounts []contentOriginCount
 		SetupSet      bool
 		Downloads     *DownloadsView
+		AI            *aiCard
 	}{
 		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
@@ -231,6 +234,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Content:       h.contentView(),
 		ContentSet:    h.opts.Content != nil,
 		SetupSet:      h.opts.Setup != nil,
+		AI:            h.aiCard(),
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
 	if h.opts.Downloads != nil {

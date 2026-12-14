@@ -56,6 +56,9 @@ const (
 	ActionStart = "start"
 	ActionStop  = "stop"
 	ActionApply = "apply"
+	// ActionCopyAI copies one layout's AI lines from the game install into
+	// the server's content folder; Track and Layout name it.
+	ActionCopyAI = "copy_ai"
 )
 
 // Frame is the one message shape; Type decides which fields matter.
@@ -89,6 +92,9 @@ type Frame struct {
 	// server. appd always sends it. Absent (a local or older sender) means
 	// allowed, as before: that sender asked the person first.
 	AllowRestart *bool `json:"allow_restart,omitempty"`
+
+	Track  string `json:"track,omitempty"`  // command copy_ai: the track id
+	Layout string `json:"layout,omitempty"` // command copy_ai: the layout id, "" for a single-layout track
 }
 
 // LogValue logs a frame's envelope only: a join frame carries the server
@@ -125,6 +131,9 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Config       json.RawMessage `json:"config"`
 		BaseVersion  string          `json:"base_version"`
 		AllowRestart *bool           `json:"allow_restart"`
+
+		Track  string `json:"track"`
+		Layout string `json:"layout"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -134,7 +143,9 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
 		Players: wire.Players, MaxPlayers: wire.MaxPlayers, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
+		Track: wire.Track, Layout: wire.Layout,
 	}
+
 	if len(f.BaseVersion) > MaxVersionBytes {
 		return errConfigVersion
 	}
@@ -151,7 +162,15 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 			return err
 		}
 	}
-	return f.decodeMatch(wire.Match)
+	return f.decodeTail(wire.Match)
+}
+
+// decodeTail checks the copy_ai target and decodes the apply match.
+func (f *Frame) decodeTail(match json.RawMessage) error {
+	if tooLong(f.Track, f.Layout) {
+		return errAIBound
+	}
+	return f.decodeMatch(match)
 }
 
 // decodeStrict decodes a nested JSON object into *dst, refusing unknown
