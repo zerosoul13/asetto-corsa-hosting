@@ -105,6 +105,8 @@ func aiNoticeKey(err error) string {
 		return "ai-copied"
 	case errors.Is(err, aidetect.ErrNoSource):
 		return "ai-no-source"
+	case errors.Is(err, aidetect.ErrNotHostd):
+		return "ai-foreign"
 	case errors.Is(err, aidetect.ErrExists):
 		return "ai-exists"
 	case errors.Is(err, aidetect.ErrUnsafe), errors.Is(err, aidetect.ErrInvalidName):

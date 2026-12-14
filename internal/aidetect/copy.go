@@ -18,7 +18,8 @@ import (
 var (
 	ErrInvalidName = errors.New("that track or layout name is not valid")
 	ErrNoSource    = errors.New("the game install has no AI line for this layout")
-	ErrExists      = errors.New("the server already has an AI line for this layout")
+	ErrExists      = errors.New("the server already has the AI line for this layout")
+	ErrNotHostd    = errors.New("the server already has an AI folder for this track that hostd did not create; move it aside to let hostd copy one")
 	ErrUnsafe      = errors.New("refused: a link or an unexpected file is in the way")
 )
 
@@ -71,14 +72,8 @@ func copyLayout(ctx context.Context, src, dst *os.Root, track, layout string, be
 	if err := noLinks(dst, p.trackDir+"/ai"); err != nil {
 		return err
 	}
-	if layout != "" {
-		if err := replaceable(dst, p.trackDir+"/ai", layout); err != nil {
-			return err
-		}
-	} else if _, err := dst.Lstat(p.trackDir + "/ai/" + lineFile); err == nil {
-		return ErrExists
-	} else {
-		p.carry = true // the owner's other files in ai/ stay
+	if err := replaceable(dst, p.trackDir+"/ai", layout); err != nil {
+		return err
 	}
 	return swapAI(ctx, p)
 }
@@ -89,15 +84,14 @@ type swapPlan struct {
 	srcDir   string
 	dst      *os.Root
 	trackDir string
-	layout   string // "" for a single-layout track: no marker is written
+	layout   string // "" for a single-layout track; written to the marker
 	names    []string
-	carry    bool         // keep the files already in ai/ that the copy does not replace
 	before   func() error // test hook: runs once the new folder is built, before the swap
 }
 
 // swapAI builds the new ai folder beside the old one and swaps them with
 // renames, so the server never sees a half-written folder. The old folder is
-// moved aside, not edited, so a failure puts every file of the owner back.
+// moved aside and only ever holds files hostd wrote, so a failure puts it back whole.
 func swapAI(ctx context.Context, p swapPlan) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -124,11 +118,6 @@ func buildAIDir(ctx context.Context, p swapPlan, dir string) error {
 	if err := p.dst.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	if p.carry {
-		if err := carryOver(p, p.trackDir+"/ai", dir); err != nil {
-			return err
-		}
-	}
 	for _, n := range p.names {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -137,35 +126,7 @@ func buildAIDir(ctx context.Context, p swapPlan, dir string) error {
 			return fmt.Errorf("copy %s: %w", n, err)
 		}
 	}
-	if p.layout == "" {
-		return nil
-	}
 	return writeMarker(p.dst, dir+"/"+MarkerFile, p.layout)
-}
-
-// carryOver copies the plain files of the current ai folder that the copy does
-// not bring, so the owner keeps them.
-func carryOver(p swapPlan, from, to string) error {
-	f, err := p.dst.Open(from)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	entries, err := f.ReadDir(-1)
-	_ = f.Close()
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.Type().IsRegular() && !slices.Contains(p.names, e.Name()) {
-			if err := copyFile(p.dst, from+"/"+e.Name(), p.dst, to+"/"+e.Name()); err != nil {
-				return fmt.Errorf("keep %s: %w", e.Name(), err)
-			}
-		}
-	}
-	return nil
 }
 
 func writeMarker(dst *os.Root, name, layout string) error {
@@ -192,7 +153,9 @@ func swapDirs(dst *os.Root, fresh, ai, old string) error {
 	}
 	if err := dst.Rename(fresh, ai); err != nil {
 		if had {
-			_ = dst.Rename(old, ai)
+			if rerr := dst.Rename(old, ai); rerr != nil {
+				return fmt.Errorf("place the ai folder: %w; could not put the old one back, it is at %s", err, old)
+			}
 		}
 		return fmt.Errorf("place the ai folder: %w", err)
 	}
@@ -203,25 +166,16 @@ func swapDirs(dst *os.Root, fresh, ai, old string) error {
 }
 
 // replaceable reports whether the server's ai folder may be replaced with the
-// lines of layout: it may when missing or empty, or when hostd's marker says
-// it holds another layout. A folder that already holds this layout, or one
-// hostd did not write, is left alone.
+// lines of layout. It may when it is missing, or when hostd made it (its
+// marker is there) for another layout, or without a fast_lane.ai. A folder
+// without the marker is the owner's and is never touched.
 func replaceable(dst *os.Root, ai, layout string) error {
-	f, err := dst.Open(ai)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := dst.Lstat(ai); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return ErrUnsafe
-	}
-	entries, _ := f.ReadDir(-1)
-	_ = f.Close()
-	if len(entries) == 0 {
-		return nil
-	}
-	held := readMarkerRoot(dst, ai+"/"+MarkerFile)
-	if held == "" {
-		return ErrExists
+	held, marked := readMarkerRoot(dst, ai+"/"+MarkerFile)
+	if !marked {
+		return ErrNotHostd
 	}
 	if _, err := dst.Lstat(ai + "/" + lineFile); held == layout && err == nil {
 		return ErrExists
@@ -229,18 +183,20 @@ func replaceable(dst *os.Root, ai, layout string) error {
 	return nil
 }
 
-func readMarkerRoot(r *os.Root, name string) string {
+// readMarkerRoot returns the layout the marker names and whether the marker is
+// there as a small plain file.
+func readMarkerRoot(r *os.Root, name string) (layout string, marked bool) {
 	info, err := r.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMarkerBytes {
-		return ""
+		return "", false
 	}
 	f, err := r.Open(name)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer func() { _ = f.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(f, maxMarkerBytes))
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(string(b)), true
 }
 
 func layoutRel(track, layout string) string {

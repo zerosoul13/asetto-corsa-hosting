@@ -58,8 +58,8 @@ func TestCopySingleLayoutTrackIsByteIdentical(t *testing.T) {
 		}
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 3 {
-		t.Errorf("server ai folder has %d files, want 3 (no strays, no temp files): %v", len(entries), entries)
+	if len(entries) != 4 {
+		t.Errorf("server ai folder has %d files, want 4 (three lines and the marker, no temp files): %v", len(entries), entries)
 	}
 	if got := d.Capability().Layouts[0]; !got.Server || got.Lines != 2 {
 		t.Fatalf("capability after the copy = %+v", got)
@@ -119,8 +119,8 @@ func TestCopyMultiLayoutLeavesALineHostdDidNotWrite(t *testing.T) {
 	r.line(r.game, "ks_silverstone", "gp", "fast_lane.ai")
 	r.line(r.server, "ks_silverstone", "", "fast_lane.ai") // no marker: the owner's own
 	d := r.copyDetector()
-	if err := d.Copy(t.Context(), "ks_silverstone", "gp"); !errors.Is(err, ErrExists) {
-		t.Fatalf("err = %v, want ErrExists", err)
+	if err := d.Copy(t.Context(), "ks_silverstone", "gp"); !errors.Is(err, ErrNotHostd) {
+		t.Fatalf("err = %v, want ErrNotHostd", err)
 	}
 	if string(read(t, filepath.Join(serverAI(r, "ks_silverstone", ""), "fast_lane.ai"))) != "spline ks_silverstonefast_lane.ai" {
 		t.Fatal("the owner's line was replaced")
@@ -138,9 +138,14 @@ func TestCopyRefusals(t *testing.T) {
 		{"not in the game", "magione", "", func(*rig) {}, false, ErrNoSource},
 		{"no content dir", "magione", "", func(r *rig) { r.line(r.game, "magione", "", "fast_lane.ai") }, true, ErrNoSource},
 		{"only rb lines in the game", "magione", "", func(r *rig) { r.line(r.game, "magione", "", "fast_lane_rb1.ai") }, false, ErrNoSource},
-		{"already on the server", "magione", "", func(r *rig) {
+		{"already on the server, not made by hostd", "magione", "", func(r *rig) {
 			r.line(r.game, "magione", "", "fast_lane.ai")
 			r.line(r.server, "magione", "", "fast_lane.ai")
+		}, false, ErrNotHostd},
+		{"already copied by hostd", "magione", "", func(r *rig) {
+			r.line(r.game, "magione", "", "fast_lane.ai")
+			r.line(r.server, "magione", "", "fast_lane.ai")
+			r.marker("magione", "")
 		}, false, ErrExists},
 		{"track traversal", "../x", "", func(*rig) {}, false, ErrInvalidName},
 		{"layout traversal", "magione", "../../x", func(*rig) {}, false, ErrInvalidName},
@@ -165,7 +170,7 @@ func TestCopyRefusals(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
-			if !errors.Is(tc.want, ErrExists) && exists(filepath.Join(r.server, "content")) {
+			if !errors.Is(tc.want, ErrExists) && !errors.Is(tc.want, ErrNotHostd) && exists(filepath.Join(r.server, "content")) {
 				t.Fatal("a refused copy created content/")
 			}
 		})
@@ -249,26 +254,24 @@ func TestCopyNeverWritesOutsideTheServerFolder(t *testing.T) {
 	}
 }
 
-// A failed copy puts the owner's ai folder back exactly: files the copy would
-// not even touch stay, and nothing it made stays.
-func TestCopyFailureKeepsEveryFileTheOwnerHad(t *testing.T) {
+// A failed copy leaves the old folder exactly as it was.
+func TestCopyFailureLeavesTheOldFolderIntact(t *testing.T) {
 	for _, layout := range []string{"", "gp"} {
 		t.Run("layout "+layout, func(t *testing.T) {
 			r := newRig(t)
 			r.line(r.game, "magione", layout, "fast_lane.ai")
 			r.line(r.game, "magione", layout, "fast_lane_rb1.ai")
 			ai := serverAI(r, "magione", "")
-			writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("the owner's own line"))
-			if layout != "" {
-				writeFile(t, filepath.Join(ai, MarkerFile), []byte("other\n")) // hostd's, so it may be replaced
-			}
+			writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("hostd's old line"))
+			writeFile(t, filepath.Join(ai, MarkerFile), []byte("other\n"))
+			before := snapshot(t, ai)
 			d := r.copyDetector()
 			d.beforeSwap = func() error { return errors.New("injected failure") }
 			if err := d.Copy(t.Context(), "magione", layout); err == nil {
 				t.Fatal("the copy succeeded")
 			}
-			if string(read(t, filepath.Join(ai, "fast_lane_rb1.ai"))) != "the owner's own line" || exists(filepath.Join(ai, "fast_lane.ai")) {
-				t.Fatal("the owner's folder was changed by a failed copy")
+			if snapshot(t, ai) != before {
+				t.Fatal("the old folder was changed by a failed copy")
 			}
 			if entries, _ := os.ReadDir(filepath.Dir(ai)); len(entries) != 1 {
 				t.Fatalf("temporary folders left: %v", entries)
@@ -277,24 +280,77 @@ func TestCopyFailureKeepsEveryFileTheOwnerHad(t *testing.T) {
 	}
 }
 
-func TestCopyKeepsTheOwnersOtherFilesOnASingleLayoutTrack(t *testing.T) {
+// An ai folder hostd did not create is the owner's: refused, byte for byte
+// untouched, subfolders and links included.
+func TestCopyRefusesAnUnmarkedFolderAndLeavesItUntouched(t *testing.T) {
+	for _, layout := range []string{"", "gp"} {
+		t.Run("layout "+layout, func(t *testing.T) {
+			r := newRig(t)
+			r.line(r.game, "magione", layout, "fast_lane.ai")
+			ai := serverAI(r, "magione", "")
+			writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("the owner's own line"))
+			writeFile(t, filepath.Join(ai, "sub", "keep.txt"), []byte("kept"))
+			symlinkOrSkip(t, "fast_lane_rb1.ai", filepath.Join(ai, "link.ai"))
+			before := snapshot(t, ai)
+			if err := r.copyDetector().Copy(t.Context(), "magione", layout); !errors.Is(err, ErrNotHostd) {
+				t.Fatalf("err = %v, want ErrNotHostd", err)
+			}
+			if after := snapshot(t, ai); after != before {
+				t.Fatalf("the owner's folder changed:\n%s\nbecame\n%s", before, after)
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(ai)); len(entries) != 1 {
+				t.Fatalf("temporary folders left: %v", entries)
+			}
+		})
+	}
+}
+
+// snapshot describes every entry under dir: its path, kind and content.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		switch {
+		case e.Type()&os.ModeSymlink != 0:
+			target, _ := os.Readlink(p)
+			b.WriteString(rel + " -> " + target + "\n")
+		case e.IsDir():
+			b.WriteString(rel + "/\n")
+		default:
+			b.WriteString(rel + ": " + string(read(t, p)) + "\n")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// A folder hostd made, for another layout, is replaced whole: nothing of the
+// old one stays, and the marker names the new layout (empty for a single one).
+func TestCopyReplacesAFolderHostdMade(t *testing.T) {
 	r := newRig(t)
 	r.line(r.game, "magione", "", "fast_lane.ai")
-	r.line(r.game, "magione", "", "fast_lane_rb1.ai")
 	ai := serverAI(r, "magione", "")
-	writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("old"))
-	writeFile(t, filepath.Join(ai, "fast_lane_rb7.ai"), []byte("owner's seventh"))
+	writeFile(t, filepath.Join(ai, "fast_lane_rb9.ai"), []byte("stale"))
+	writeFile(t, filepath.Join(ai, MarkerFile), []byte("old\n"))
 	if err := r.copyDetector().Copy(t.Context(), "magione", ""); err != nil {
 		t.Fatal(err)
 	}
-	if string(read(t, filepath.Join(ai, "fast_lane_rb7.ai"))) != "owner's seventh" {
-		t.Fatal("an owner's file was dropped")
+	entries, _ := os.ReadDir(ai)
+	if len(entries) != 2 || exists(filepath.Join(ai, "fast_lane_rb9.ai")) {
+		t.Fatalf("the folder holds %v", entries)
 	}
-	if !bytes.Equal(read(t, filepath.Join(ai, "fast_lane_rb1.ai")), read(t, filepath.Join(r.game, "tracks", "magione", "ai", "fast_lane_rb1.ai"))) {
-		t.Fatal("the copied rb1 did not replace the old one")
+	if string(read(t, filepath.Join(ai, MarkerFile))) != "\n" {
+		t.Fatal("a single-layout copy must write an empty marker")
 	}
-	if !exists(filepath.Join(ai, "fast_lane.ai")) {
-		t.Fatal("no fast_lane.ai")
+	if siblings, _ := os.ReadDir(filepath.Dir(ai)); len(siblings) != 1 {
+		t.Fatalf("temporary folders left: %v", siblings)
 	}
 }
 
