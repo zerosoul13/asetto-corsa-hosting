@@ -136,3 +136,22 @@ func (d *Document) appendAISlots(cars []string, first, slots int, skin func(stri
 		})
 	}
 }
+
+// foreignAISlots counts the hand-made AI slots, which stay and stay counted in
+// MAX_CLIENTS. It is 0 when the AI slots are ours.
+func (s *Server) foreignAISlots() int {
+	if s.aiOwned {
+		return 0
+	}
+	return s.aiSlots()
+}
+
+// takeForeignAISlots takes every AI slot out of the entry list and returns the
+// hand-made ones to put back after the players. Ours are rewritten from the match.
+func (s *Server) takeForeignAISlots() [][]iniLine {
+	taken := s.entryFile.takeAISlots()
+	if s.aiOwned {
+		return nil
+	}
+	return taken
+}

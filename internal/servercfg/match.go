@@ -28,11 +28,7 @@ func (s *Server) SetMatch(m Match, skin func(model string) string) {
 	set("SERVER", "CARS", strings.Join(m.Cars, ";"))
 	// MAX_CLIENTS counts every slot of the entry list: the players' and the AI's.
 	aiSlots := m.AI.count()
-	foreign := 0
-	if !s.aiOwned {
-		foreign = s.aiSlots() // hand-made AI slots stay, and stay counted
-	}
-	set("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients+aiSlots+foreign))
+	set("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients+aiSlots+s.foreignAISlots()))
 
 	for _, session := range []struct {
 		section, name string
@@ -68,10 +64,7 @@ func (s *Server) SetMatch(m Match, skin func(model string) string) {
 
 func (s *Server) setEntries(cars []string, count, aiSlots int, skin func(string) string) {
 	doc := s.entryFile
-	kept := doc.takeAISlots()
-	if s.aiOwned {
-		kept = nil // ours: rewritten below from the match
-	}
+	kept := s.takeForeignAISlots()
 	var slots []sectionRange
 	for _, section := range doc.sections() {
 		if isCarSection(section.name) {

@@ -192,21 +192,9 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 		a.release(Report{})
 		return nil, err
 	}
-	owned := a.aiOwned(server)
-	if !owned && m.AI != nil {
-		a.release(Report{})
-		return []string{servercfg.ForeignAIProblem}, nil
-	}
-	server.SetAIOwned(owned)
-	was := a.currentAI(server.Config().AI) // before SetMatch changes the entries
-	server.SetMatch(m, a.opts.Skin)
-	extra, refusal, err := a.plan(m, was)
-	if err != nil || refusal != nil {
+	if refusal, err := a.stage(server, m); err != nil || refusal != nil {
 		a.release(Report{})
 		return refusal, err
-	}
-	if extra != nil {
-		server.SetExtra(extra)
 	}
 	if server.Version() == current {
 		a.release(Report{})
@@ -217,6 +205,36 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 		return problems, nil
 	}
 	return nil, a.commit(server, false, opts.NoRestart)
+}
+
+// stage puts m into server, with extra_cfg.yml, in memory. It returns the
+// problems that refuse m.
+func (a *Applier) stage(server *servercfg.Server, m servercfg.Match) ([]string, error) {
+	was, refusal := a.adoptAI(server, m)
+	if refusal != nil {
+		return refusal, nil
+	}
+	server.SetMatch(m, a.opts.Skin)
+	extra, refusal, err := a.plan(m, was)
+	if err != nil || refusal != nil {
+		return refusal, err
+	}
+	if extra != nil {
+		server.SetExtra(extra)
+	}
+	return nil, nil
+}
+
+// adoptAI tells server whether its AI=fixed slots are ours and returns the AI
+// it has now, read before SetMatch changes the entries. Turning our AI on over
+// hand-made slots is refused.
+func (a *Applier) adoptAI(server *servercfg.Server, m servercfg.Match) (*servercfg.AISetup, []string) {
+	owned := a.aiOwned(server)
+	if !owned && m.AI != nil {
+		return nil, []string{servercfg.ForeignAIProblem}
+	}
+	server.SetAIOwned(owned)
+	return a.currentAI(server.Config().AI), nil
 }
 
 // loadFor reads the files on disk, ErrStale when base is set and is not their version.
