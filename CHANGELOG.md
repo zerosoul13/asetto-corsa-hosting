@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Race against AI from the match setup (issue #179, issue #180).** A match can carry AI opponents: a number of AI cars, a difficulty (Easy to Impossible) and an overtaking option. hostd writes them through the same apply path as every other match change (backup, restore, restart confirmation, base version): `AI=fixed` slots in `entry_list.ini`, and `EnableAi`, `RubberbandPlugin` in `EnablePlugins`, race `AiParams` and the plugin's configuration document in `extra_cfg.yml`. Turning AI off reverts the slots, `EnableAi` and the plugin entry and keeps other plugins. Owners and admins get an "AI opponents" section on the Configure page, shown only when the server reports it can run AI; members see it read-only. The server card shows "AI: Hard, 5 cars", and presets and history carry the AI setup ("vs Hard AI (6)"). A form without the AI section (hostd's own screen, or the portal when the server cannot do AI) keeps the current AI; the restart confirmation names it ("AI: 5 cars, Hard"). Turning AI off sets `EnableAi` to false and drops the plugin from `EnablePlugins`; the race `AiParams` values and the plugin's configuration document stay in `extra_cfg.yml`.
+
 ## v0.5.3 (2026-12-14)
 
 ### Highlights

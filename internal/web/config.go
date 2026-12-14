@@ -115,6 +115,9 @@ func (h *handler) applyConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Form = matchform.FromValues(r.PostForm)
+	if current, err := h.opts.Setup.Current(); err == nil {
+		data.Form.AIKeep = current.AI // this form has no AI fieldset: keep what the server has
+	}
 	m, found := data.Form.Parse(catalogOf(data.Inventory))
 	problems := matchform.Texts(found)
 	code := http.StatusUnprocessableEntity

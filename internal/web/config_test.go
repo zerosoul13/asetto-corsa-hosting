@@ -65,7 +65,17 @@ func newConfigEnv(t *testing.T) *configEnv {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { sup.Run(ctx); close(done) }()
-	applier := configapply.New(ctx, sup, configapply.Options{Dir: dir, Skin: func(m string) string { return m + "_skin" }})
+	extra, err := os.ReadFile(filepath.Join("..", "extracfg", "testdata", "extra_cfg.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "extra_cfg.yml"), extra, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applier := configapply.New(ctx, sup, configapply.Options{
+		Dir: dir, Skin: func(m string) string { return m + "_skin" },
+		ParseExtra: configapply.ParseExtraFile, AICheck: func(string, string) string { return "" },
+	})
 	t.Cleanup(func() { cancel(); applier.Wait(); <-done })
 	h := web.NewHandler(sup, web.Options{
 		Name: "acServer", Executable: "/srv/ac/acServer",
@@ -425,5 +435,26 @@ func TestConfigApplyOfAnUnchangedMatchSavesAndRestartsNothing(t *testing.T) {
 	}
 	if page := e.get("/?notice=config-unchanged").body; !strings.Contains(page, "No changes") {
 		t.Error("the screen does not say there were no changes")
+	}
+}
+
+func TestSavingTheLocalFormKeepsAI(t *testing.T) {
+	e := newConfigEnv(t)
+	m, err := e.applier.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.MaxClients, m.AI = 10, &servercfg.AISetup{Slots: 2, Difficulty: "Hard"}
+	if problems, applyErr := e.applier.Apply(t.Context(), m); applyErr != nil || len(problems) != 0 {
+		t.Fatalf("seed AI: %v, %v", problems, applyErr)
+	}
+	form := with(validForm(), "max_clients", "10")
+	form = with(form, "name", "Renamed")
+	if res := e.apply(form); res.code != http.StatusSeeOther {
+		t.Fatalf("apply = %d", res.code)
+	}
+	got, err := e.applier.Current()
+	if err != nil || got.Name != "Renamed" || got.AI == nil || got.AI.Slots != 2 || got.AI.Difficulty != "Hard" {
+		t.Fatalf("after the local form: %+v, %v; want AI still on", got, err)
 	}
 }

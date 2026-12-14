@@ -51,6 +51,8 @@ type Match struct {
 	Practice    *TimedSession `json:"practice"`
 	Qualify     *TimedSession `json:"qualify"`
 	Race        *RaceSession  `json:"race"`
+	// AI is the AI opponents; nil means none. Slots count on top of MaxClients.
+	AI *AISetup `json:"ai,omitempty"`
 }
 
 type TimedSession struct {
@@ -78,6 +80,15 @@ type Problem = string
 type Server struct {
 	configFile *Document
 	entryFile  *Document
+	// extra holds extra_cfg.yml when the file exists (hasExtra). The match
+	// never edits it here; configapply sets it with SetExtra so Save writes
+	// and backs up all three files together and Version covers them.
+	extra    []byte
+	hasExtra bool
+	// aiOwned says AI=fixed slots of the entry list are ours (RubberbandPlugin
+	// is enabled), so Config reads them as Match.AI and SetMatch manages them.
+	// Otherwise they are hand-made: kept as they are and never read as AI.
+	aiOwned bool
 }
 
 func Parse(data []byte) *Document {
@@ -277,14 +288,37 @@ func loadVersioned(dir, suffix string) (*Server, string, error) {
 		return nil, "", fmt.Errorf("read entry_list.ini%s: %w", suffix, err)
 	}
 	server := &Server{configFile: Parse(configData), entryFile: Parse(entryData)}
+	extraData, extraErr := fs.ReadFile(os.DirFS(dir), extraFileName+suffix)
+	if extraErr != nil && !errors.Is(extraErr, fs.ErrNotExist) {
+		return nil, "", fmt.Errorf("read %s%s: %w", extraFileName, suffix, extraErr)
+	}
+	server.extra, server.hasExtra = extraData, extraErr == nil
 	if _, err := configFromDocument(server.configFile); err != nil {
 		return nil, "", fmt.Errorf("parse server_cfg.ini: %w", err)
 	}
-	return server, contentVersion(configData, entryData), nil
+	return server, server.Version(), nil
 }
+
+// SetExtra sets the content of extra_cfg.yml that Save writes, and makes the
+// file part of Version.
+func (s *Server) SetExtra(data []byte) { s.extra, s.hasExtra = data, true }
+
+// SetAIOwned says whether the AI=fixed slots of the entry list are ours; see Server.
+func (s *Server) SetAIOwned(owned bool) { s.aiOwned = owned }
+
+// AISlotCount is the number of AI=fixed slots in the entry list, ours or not.
+func (s *Server) AISlotCount() int { return s.aiSlots() }
 
 func (s *Server) Config() Config {
 	config, _ := configFromDocument(s.configFile)
+	// The AI slots are in MAX_CLIENTS; the match's MaxClients is the players'.
+	// Difficulty and overtaking live in extra_cfg.yml, which configapply reads.
+	if n := s.aiSlots(); n > 0 {
+		config.MaxClients = max(config.MaxClients-n, 0)
+		if s.aiOwned {
+			config.AI = &AISetup{Slots: n}
+		}
+	}
 	return config
 }
 
@@ -349,12 +383,16 @@ func (s *Server) Validate() []Problem {
 			}
 		}
 	}
-	if len(entries) > config.MaxClients {
-		problems = append(problems, fmt.Sprintf("entry_list.ini has %d entries, exceeding MAX_CLIENTS (%d)", len(entries), config.MaxClients))
+	if total := config.MaxClients + s.aiSlots(); len(entries) > total {
+		problems = append(problems, fmt.Sprintf("entry_list.ini has %d entries, exceeding MAX_CLIENTS (%d)", len(entries), total))
 	}
 	return problems
 }
 
+// Save writes server_cfg.ini, entry_list.ini and, when it exists or was set,
+// extra_cfg.yml. Each existing file is first copied to name.bak. If any write
+// fails, the files already written are put back from what they held, so the
+// three are never left half applied.
 func (s *Server) Save(dir string) error {
 	if s == nil || s.configFile == nil || s.entryFile == nil {
 		return errors.New("server configuration documents are not initialized")
@@ -362,44 +400,83 @@ func (s *Server) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
-	files := []struct {
-		name string
-		data []byte
-	}{
+	files := []saveFile{
 		{name: "server_cfg.ini", data: s.configFile.Bytes()},
 		{name: "entry_list.ini", data: s.entryFile.Bytes()},
 	}
-	for _, file := range files {
-		path := filepath.Join(dir, file.name)
-		info, err := os.Stat(path)
-		switch {
-		case err == nil:
-			mode := info.Mode().Perm()
-			previous, readErr := fs.ReadFile(os.DirFS(dir), file.name)
-			if readErr != nil {
-				return fmt.Errorf("read previous %s: %w", file.name, readErr)
-			}
-			if backupErr := atomicWrite(path+".bak", previous, mode); backupErr != nil {
-				return fmt.Errorf("back up %s: %w", file.name, backupErr)
-			}
-		case errors.Is(err, os.ErrNotExist):
-		default:
-			return fmt.Errorf("stat %s: %w", file.name, err)
+	if s.hasExtra {
+		files = append(files, saveFile{name: extraFileName, data: s.extra})
+	}
+	for i := range files {
+		if err := files[i].backUp(dir); err != nil {
+			return err
 		}
 	}
-	for _, file := range files {
-		path := filepath.Join(dir, file.name)
-		mode := os.FileMode(0o600)
-		if info, err := os.Stat(path); err == nil {
-			mode = info.Mode().Perm()
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stat %s: %w", file.name, err)
-		}
-		if err := atomicWrite(path, file.data, mode); err != nil {
-			return fmt.Errorf("write %s: %w", file.name, err)
+	for i := range files {
+		if err := writeFile(filepath.Join(dir, files[i].name), files[i].data, files[i].mode()); err != nil {
+			rollback := rollBack(dir, files[:i+1])
+			return fmt.Errorf("write %s: %w; %s", files[i].name, err, rollback)
 		}
 	}
 	return nil
+}
+
+// saveFile is one file of a Save and what it held before.
+type saveFile struct {
+	name     string
+	data     []byte
+	existed  bool
+	previous []byte
+	perm     os.FileMode
+}
+
+func (f *saveFile) mode() os.FileMode {
+	if f.existed {
+		return f.perm
+	}
+	return 0o600
+}
+
+// writeFile is atomicWrite; tests replace it to inject a failing write.
+var writeFile = atomicWrite
+
+func (f *saveFile) backUp(dir string) error {
+	path := filepath.Join(dir, f.name)
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("stat %s: %w", f.name, err)
+	}
+	previous, err := fs.ReadFile(os.DirFS(dir), f.name)
+	if err != nil {
+		return fmt.Errorf("read previous %s: %w", f.name, err)
+	}
+	f.existed, f.previous, f.perm = true, previous, info.Mode().Perm()
+	if err = atomicWrite(path+".bak", previous, f.perm); err != nil {
+		return fmt.Errorf("back up %s: %w", f.name, err)
+	}
+	return nil
+}
+
+// rollBack puts back what files held before the failed Save and says how it went.
+func rollBack(dir string, files []saveFile) string {
+	failed := false
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		var err error
+		if f.existed {
+			err = atomicWrite(path, f.previous, f.perm)
+		} else if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			err = rmErr
+		}
+		failed = failed || err != nil
+	}
+	if failed {
+		return "the previous files could not all be put back: restore them from the .bak copies"
+	}
+	return "the previous files were put back"
 }
 
 func configFromDocument(doc *Document) (Config, error) {
@@ -543,9 +620,10 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// Version identifies the config on disk: the hex SHA-256 of server_cfg.ini and
-// entry_list.ini, each prefixed with its length so the boundary between them
-// is part of the hash. It changes whenever either file's bytes do, whoever
+// Version identifies the config on disk: the hex SHA-256 of server_cfg.ini,
+// entry_list.ini and, when it exists, extra_cfg.yml, each prefixed with its
+// length so the boundaries between them are part of the hash. A missing
+// extra_cfg.yml adds nothing, so hosts without one keep their version. It changes whenever either file's bytes do, whoever
 // wrote them. A portal that read one version and applies against another is
 // working from a stale view.
 func Version(dir string) (string, error) {
@@ -562,12 +640,16 @@ func LoadVersioned(dir string) (*Server, string, error) {
 // Version is the version these documents would have if written to disk now.
 // Comparing it with the version loaded tells whether an edit changed anything.
 func (s *Server) Version() string {
-	return contentVersion(s.configFile.Bytes(), s.entryFile.Bytes())
+	parts := [][]byte{s.configFile.Bytes(), s.entryFile.Bytes()}
+	if s.hasExtra {
+		parts = append(parts, s.extra)
+	}
+	return contentVersion(parts...)
 }
 
-func contentVersion(configData, entryData []byte) string {
+func contentVersion(parts ...[]byte) string {
 	h := sha256.New()
-	for _, data := range [][]byte{configData, entryData} {
+	for _, data := range parts {
 		_ = binary.Write(h, binary.BigEndian, uint64(len(data)))
 		h.Write(data)
 	}

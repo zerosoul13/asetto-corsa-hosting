@@ -386,6 +386,9 @@ func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor
 		StopWait:  cfg.StopGrace + 10*time.Second,
 		StartWait: cfg.ReadyTimeout + 10*time.Second,
 		Log:       log,
+		// AICheck is wired from the AI capability (issue #178); until then an
+		// apply with AI is refused.
+		ParseExtra: configapply.ParseExtraFile,
 	})
 }
 
