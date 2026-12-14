@@ -1,11 +1,8 @@
 package main
 
 import (
-	"path/filepath"
-
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
-	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // newConfigSource returns what the agent client reports as the server config:
@@ -18,14 +15,12 @@ func newConfigSource(serverCfg string, applier *configapply.Applier) func() (age
 	if serverCfg == "" || applier == nil {
 		return nil
 	}
-	dir := filepath.Dir(serverCfg)
 	return func() (agent.Config, bool) {
-		server, version, err := servercfg.LoadVersioned(dir)
+		snap, err := applier.Snapshot()
 		if err != nil {
 			return agent.Config{}, false
 		}
-		password, admin := server.ConfigDocument().PasswordSet()
-		cfg := agent.Config{Match: server.Config().Match, Version: version, PasswordSet: password, AdminPasswordSet: admin}
+		cfg := agent.Config{Match: snap.Match, Version: snap.Version, PasswordSet: snap.PasswordSet, AdminPasswordSet: snap.AdminPasswordSet}
 		if r := applier.Report(); r.Phase != configapply.Idle {
 			cfg.Last = &agent.ConfigOutcome{Phase: r.Phase.String(), Restore: r.Restore, Detail: r.Detail, At: r.At}
 		}

@@ -272,3 +272,35 @@ func TestHandMadeAISlotsSurviveAndRefuseOurAI(t *testing.T) {
 		t.Fatal("MAX_CLIENTS no longer counts the hand-made slot")
 	}
 }
+
+func TestMovingAIToALayoutWithoutALineIsRefused(t *testing.T) {
+	e := aiEnv(t, func(track, _ string) string {
+		if track == "magione" {
+			return ""
+		}
+		return "This layout has no AI line on the server"
+	})
+	m := e.match("magione")
+	m.AI = &servercfg.AISetup{Slots: 2, Difficulty: "Hard"}
+	e.apply(m)
+	moved := e.match("imola")
+	moved.AI = &servercfg.AISetup{Slots: 2, Difficulty: "Hard"}
+	problems, err := e.applier.Apply(t.Context(), moved)
+	if err != nil || len(problems) != 1 || problems[0] != "This layout has no AI line on the server" {
+		t.Fatalf("problems = %v, err = %v", problems, err)
+	}
+	if e.track() != "magione" {
+		t.Fatal("a refused move wrote the track")
+	}
+}
+
+func TestAIIsRefusedWithoutAnExtraCfgAndNeverCreatesOne(t *testing.T) {
+	e := newEnv(t, configapply.Options{ParseExtra: configapply.ParseExtraFile, AICheck: available})
+	problems, err := e.applier.Apply(t.Context(), e.withAI(&servercfg.AISetup{Slots: 2, Difficulty: "Hard"}))
+	if err != nil || len(problems) != 1 || !strings.Contains(problems[0], "extra_cfg.yml was not found") {
+		t.Fatalf("problems = %v, err = %v", problems, err)
+	}
+	if _, err = os.Stat(filepath.Join(e.dir, "extra_cfg.yml")); err == nil {
+		t.Fatal("a refused apply created extra_cfg.yml")
+	}
+}

@@ -185,23 +185,16 @@ func readAI(e ExtraEditor, ai *servercfg.AISetup) bool {
 //
 // The config version covers extra_cfg.yml (servercfg.Server.Version), so the
 // caller sets the bytes this returns on the server before comparing versions.
-func (a *Applier) planExtra(m servercfg.Match, current *servercfg.AISetup) ([]byte, error) {
-	if err := a.checkAI(m, current); err != nil {
+func (a *Applier) planExtra(m, was servercfg.Match) ([]byte, error) {
+	if err := a.checkAI(m, was); err != nil {
 		return nil, err
 	}
 	if a.opts.ParseExtra == nil {
 		return nil, nil
 	}
-	data, err := readOptional(a.opts.Dir, extraFile)
-	if err != nil {
+	editor, data, err := a.openExtra(m)
+	if err != nil || editor == nil {
 		return nil, err
-	}
-	editor, err := a.opts.ParseExtra(data)
-	if err != nil {
-		if m.AI == nil {
-			return nil, nil // an extra_cfg.yml we cannot read has no AI of ours to undo
-		}
-		return nil, problem("extra_cfg.yml cannot be edited: " + err.Error())
 	}
 	if err = editAI(editor, m.AI); err != nil {
 		return nil, problem("extra_cfg.yml cannot be edited: " + err.Error())
@@ -212,10 +205,37 @@ func (a *Applier) planExtra(m servercfg.Match, current *servercfg.AISetup) ([]by
 	return nil, nil
 }
 
-// checkAI refuses a change to AI the server cannot run. AI that is not
-// changing is not checked, so other edits still apply when the plugin is gone.
-func (a *Applier) checkAI(m servercfg.Match, current *servercfg.AISetup) error {
-	if m.AI == nil || current != nil && *m.AI == *current {
+// openExtra reads extra_cfg.yml into an editor. A nil editor with no error
+// means there is nothing of ours to edit.
+func (a *Applier) openExtra(m servercfg.Match) (ExtraEditor, []byte, error) {
+	data, err := readOptional(a.opts.Dir, extraFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.AI != nil && data == nil {
+		// extracfg edits what AssettoServer wrote; it cannot start the file.
+		return nil, nil, problem("extra_cfg.yml was not found next to server_cfg.ini. Start AssettoServer once so it creates it.")
+	}
+	editor, err := a.opts.ParseExtra(data)
+	if err != nil {
+		if m.AI == nil {
+			return nil, nil, nil // an extra_cfg.yml we cannot read has no AI of ours to undo
+		}
+		return nil, nil, problem("extra_cfg.yml cannot be edited: " + err.Error())
+	}
+	return editor, data, nil
+}
+
+// sameAIPlace says AI, track and layout are all as they are now.
+func sameAIPlace(m, was servercfg.Match) bool {
+	return was.AI != nil && *m.AI == *was.AI && m.Track == was.Track && m.TrackLayout == was.TrackLayout
+}
+
+// checkAI refuses AI the server cannot run on the chosen layout. It is skipped
+// only when the track, the layout and the AI are all unchanged, so other edits
+// still apply when the plugin is gone, but moving AI to a layout is checked.
+func (a *Applier) checkAI(m, was servercfg.Match) error {
+	if m.AI == nil || sameAIPlace(m, was) {
 		return nil
 	}
 	if a.opts.ParseExtra == nil || a.opts.AICheck == nil {

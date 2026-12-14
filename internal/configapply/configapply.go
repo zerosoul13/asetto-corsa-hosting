@@ -136,14 +136,29 @@ func New(ctx context.Context, sup Supervisor, opts Options) *Applier {
 
 // Current reads the match from the files on disk.
 func (a *Applier) Current() (servercfg.Match, error) {
-	server, err := servercfg.Load(a.opts.Dir)
+	snap, err := a.Snapshot()
+	return snap.Match, err
+}
+
+// Snapshot is the config on disk as hostd reports and edits it.
+type Snapshot struct {
+	Match                         servercfg.Match // with the AI that extra_cfg.yml and entry_list.ini describe
+	Version                       string
+	PasswordSet, AdminPasswordSet bool
+}
+
+// Snapshot reads the config fresh. It is the one place that derives the match
+// with its AI, so the report to the portal and the forms agree.
+func (a *Applier) Snapshot() (Snapshot, error) {
+	server, version, err := servercfg.LoadVersioned(a.opts.Dir)
 	if err != nil {
-		return servercfg.Match{}, err
+		return Snapshot{}, err
 	}
 	server.SetAIOwned(a.aiOwned(server))
-	m := server.Config().Match
-	m.AI = a.currentAI(m.AI)
-	return m, nil
+	snap := Snapshot{Match: server.Config().Match, Version: version}
+	snap.Match.AI = a.currentAI(snap.Match.AI)
+	snap.PasswordSet, snap.AdminPasswordSet = server.ConfigDocument().PasswordSet()
+	return snap, nil
 }
 
 // Report returns the outcome of the last change.
@@ -225,16 +240,18 @@ func (a *Applier) stage(server *servercfg.Server, m servercfg.Match) ([]string, 
 	return nil, nil
 }
 
-// adoptAI tells server whether its AI=fixed slots are ours and returns the AI
-// it has now, read before SetMatch changes the entries. Turning our AI on over
+// adoptAI tells server whether its AI=fixed slots are ours and returns the match
+// it has now, AI included, read before SetMatch changes the entries. Turning our AI on over
 // hand-made slots is refused.
-func (a *Applier) adoptAI(server *servercfg.Server, m servercfg.Match) (*servercfg.AISetup, []string) {
+func (a *Applier) adoptAI(server *servercfg.Server, m servercfg.Match) (servercfg.Match, []string) {
 	owned := a.aiOwned(server)
 	if !owned && m.AI != nil {
-		return nil, []string{servercfg.ForeignAIProblem}
+		return servercfg.Match{}, []string{servercfg.ForeignAIProblem}
 	}
 	server.SetAIOwned(owned)
-	return a.currentAI(server.Config().AI), nil
+	was := server.Config().Match
+	was.AI = a.currentAI(was.AI)
+	return was, nil
 }
 
 // loadFor reads the files on disk, ErrStale when base is set and is not their version.
@@ -250,8 +267,8 @@ func (a *Applier) loadFor(base string) (*servercfg.Server, string, error) {
 }
 
 // plan is planExtra with a refusal turned into the problems to report.
-func (a *Applier) plan(m servercfg.Match, current *servercfg.AISetup) (extra []byte, problems []string, err error) {
-	extra, err = a.planExtra(m, current)
+func (a *Applier) plan(m, was servercfg.Match) (extra []byte, problems []string, err error) {
+	extra, err = a.planExtra(m, was)
 	var refusal problem
 	if errors.As(err, &refusal) {
 		return nil, []string{string(refusal)}, nil
