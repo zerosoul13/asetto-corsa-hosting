@@ -70,10 +70,11 @@ type config struct {
 	agentPairing        bool      // no credential yet: pair with appd first
 	out                 io.Writer // where the pairing prompt goes (default: stdout)
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
-	join                func() (agent.Join, bool)           // join info for the agent channel; nil reports none
-	players             func() (online, slots int, ok bool) // player count for the agent channel; nil reports none
-	config              func() (agent.Config, bool)         // server config for the agent channel; nil reports none
-	platform            *platformStatus                     // the agent channel as the screen shows it; nil when off
+	join                func() (agent.Join, bool)                             // join info for the agent channel; nil reports none
+	players             func() (online, slots int, ok bool)                   // player count for the agent channel; nil reports none
+	config              func() (agent.Config, bool)                           // server config for the agent channel; nil reports none
+	aiCopy              func(ctx context.Context, track, layout string) error // copies a layout's AI lines for the agent channel; nil refuses
+	platform            *platformStatus                                       // the agent channel as the screen shows it; nil when off
 }
 
 // tailscaleCLI is the CLI hostd shells out to for the tailnet state, the
@@ -226,6 +227,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		}, log)
 	}
 
+	ai := newAIDetector(cfg, contentState)
 	var launcher lifecycle.Adapter = inviteAdapter{Adapter: adapter, holder: invites}
 	var offered *downloads
 	if cfg.serverCfg != "" {
@@ -246,6 +248,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	applier := newConfigApplier(ctx, cfg, sup, log)
 	cfg.platform = newPlatformStatus(cfg.agentURL)
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
+	opts.AI = ai
 	checker, off := newChecker(cfg.serverCfg, cfg.Path, cfg.tailscaleCLI())
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)
@@ -262,7 +265,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	var stopPlayers func()
 	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
-	cfg.config = newConfigSource(cfg.serverCfg, applier)
+	cfg.config = withAI(newConfigSource(cfg.serverCfg, applier), ai)
+	cfg.aiCopy = ai.Copy
 	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 
 	if cfg.autoStart {
