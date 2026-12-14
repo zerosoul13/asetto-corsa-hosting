@@ -8,14 +8,13 @@ import (
 	"testing"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
-	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
-func aiCapable() portal.AICapability {
-	return portal.AICapability{
+func aiCapable() agent.AICapability {
+	return agent.AICapability{
 		Available: true, ServerVersion: "0.0.54", Plugin: "RubberbandPlugin",
-		Layouts: []portal.AILayout{{Track: "magione", Server: true, Game: true}, {Track: "ks_vallelunga", Layout: "club_circuit", Game: true}},
+		Layouts: []agent.AILayout{{Track: "magione", Server: true, Game: true}, {Track: "ks_vallelunga", Layout: "club_circuit", Game: true}},
 	}
 }
 
@@ -36,7 +35,7 @@ func TestAIFieldsetIsHiddenWithoutTheCapabilityAndSaysWhy(t *testing.T) {
 	if strings.Contains(body, `name="ai_on"`) || !strings.Contains(body, "AI opponents") {
 		t.Fatal("controls shown without a capability, or no section")
 	}
-	e.channel.reportAI("srv-1", portal.AICapability{Reason: "RubberbandPlugin not installed: see deploy docs"})
+	e.channel.reportAI("srv-1", agent.AICapability{Reason: "RubberbandPlugin not installed: see deploy docs"})
 	_, body = e.get(configURL, nil)
 	if strings.Contains(body, `name="ai_on"`) || !strings.Contains(body, "RubberbandPlugin not installed: see deploy docs") {
 		t.Fatalf("unavailable capability: controls shown or reason missing")

@@ -87,6 +87,9 @@ type Client struct {
 	// Running. Nil means hostd reports no counts. They ride on the status frame,
 	// which is sent again whenever they change.
 	Players func() (online, slots int, ok bool)
+	// AICopy copies one layout's AI lines from the game install into the
+	// server's content folder, for a copy_ai command. Nil means hostd cannot.
+	AICopy func(ctx context.Context, track, layout string) error
 	// OnLink, if set, is told when the channel to appd comes up (true) and
 	// goes down (false), for hostd's own screen.
 	OnLink func(up bool)
@@ -416,7 +419,7 @@ func (c *Client) sendJoin(codec *Codec, last joinSent) (joinSent, bool) {
 func (c *Client) runCommands(ctx context.Context, codec *Codec, cfgr *configReporter, commands <-chan Frame) {
 	for f := range commands {
 		res := c.execute(ctx, f)
-		if f.Action == ActionApply {
+		if f.Action == ActionApply || f.Action == ActionCopyAI {
 			// The new config goes ahead of the result, so by the time appd
 			// tells the caller the apply was accepted it already knows the
 			// restart began.
@@ -576,6 +579,8 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		out, err = c.Controller.Stop(ctx)
 	case ActionApply:
 		return c.executeApply(ctx, f, res)
+	case ActionCopyAI:
+		return c.executeCopyAI(ctx, f, res)
 	default:
 		res.Error = "unsupported action"
 		return res
@@ -588,6 +593,20 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 	default:
 		res.OK, res.Outcome = true, out.Kind.String()
 	}
+	return res
+}
+
+// executeCopyAI runs a copy_ai command and fills res with how it went.
+func (c *Client) executeCopyAI(ctx context.Context, f Frame, res Frame) Frame {
+	if c.AICopy == nil {
+		res.Error = "AI line copy is unavailable on this host"
+		return res
+	}
+	if err := c.AICopy(ctx, f.Track, f.Layout); err != nil {
+		res.Error = clipTo(err.Error(), MaxAIReasonBytes)
+		return res
+	}
+	res.OK, res.Outcome = true, "Copied"
 	return res
 }
 

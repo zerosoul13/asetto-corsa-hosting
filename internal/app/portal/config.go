@@ -80,7 +80,7 @@ type configView struct {
 	// ConfirmAI is "AI: 5 cars, Hard" on the restart confirmation when the match has AI.
 	ConfirmAI string
 	// AICap is what the server reported about AI; see ai.go.
-	AICap AICapability
+	AICap agent.AICapability
 	// Notice is a one-line result of a preset action, shown above the page.
 	Notice string
 }

@@ -284,6 +284,12 @@ var notices = map[string]notice{
 	"config-restoring":  {"Restoring the previous match config. Restarting the server.", "info"},
 	"config-busy":       {"A match config change is in progress. Wait for it to finish.", "bad"},
 	"config-off":        {"Match setup is off. Start hostd with -server-cfg.", "bad"},
+	"ai-copied":         {"AI line copied from your game install.", "ok"},
+	"ai-no-source":      {"Your game install has no AI line for this layout. AI is not available here.", "bad"},
+	"ai-exists":         {"The server already has an AI line for this track that hostd will not replace.", "info"},
+	"ai-refused":        {"Could not copy the AI line: a link or an unexpected file is in the way.", "bad"},
+	"ai-failed":         {"Could not copy the AI line. The hostd log says why.", "bad"},
+	"ai-off":            {"AI line copy is off.", "bad"},
 	"restore-failed":    {"Could not restore the previous config. The hostd log says why.", "bad"},
 }
 
