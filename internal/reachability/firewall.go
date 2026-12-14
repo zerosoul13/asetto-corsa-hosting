@@ -34,7 +34,7 @@ const (
 // (the bulk -All forms of those need administrator rights). program is the
 // game server executable.
 func FirewallScript(program string) string {
-	return "$exe = '" + strings.ReplaceAll(program, "'", "''") + "'\n" + firewallScriptBody
+	return "$ProgressPreference = 'SilentlyContinue'\n$exe = '" + strings.ReplaceAll(program, "'", "''") + "'\n" + firewallScriptBody
 }
 
 const firewallScriptBody = `$ErrorActionPreference = 'Stop'
@@ -565,12 +565,16 @@ type limitedBuffer struct {
 	overflow bool
 }
 
+// Write keeps what fits and drops the rest, still reporting all of p as
+// written: a short count makes os/exec fail the whole run with
+// io.ErrShortWrite.
 func (l *limitedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
 	room := l.max - l.buf.Len()
-	if len(p) > room {
+	if n > room {
 		l.overflow = true
 		p = p[:max(room, 0)]
 	}
 	l.buf.Write(p)
-	return len(p), nil
+	return n, nil
 }

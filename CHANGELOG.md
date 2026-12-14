@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## v0.5.3 (2026-12-14)
+
+### Highlights
+
+- **Set up the race from the portal (issue #50).** Change track, cars, players and sessions on a server's Configure page. A running server asks before it restarts, and names how many players are connected.
+- **History and presets (issue #63).** Every change is kept. Restore any of them, or save one as a preset like "Thursday GT3" and apply it in one click.
+- **See who is on (issue #162).** The card shows "N / M players", and Stop asks first when people are driving.
+- **Players can join, for real (issue #164).** On Windows, hostd checks the firewall before the card says friends can join.
+- **The Join button opens Content Manager (issue #160).**
+
+### Upgrade notes
+
+1. Back up appd's database first (`appd backup`): this release adds migration `0010_config_versions`, which runs on startup.
+2. Upgrade appd before hostd, as usual. An older appd skips the new `config` frame and the new status fields, logging a skipped-frame warning, so a newer hostd still connects. With an older hostd, the Configure page and the player count stay empty.
+3. Windows hosts: if the card says "Not yet: Windows Firewall blocks …", follow `deploy/windows/README.md`.
+
 ### Added
 
 - **Windows Firewall check and rules script (issue #164).** On Windows, `hostd` now reads the firewall (read-only PowerShell, at startup and every few minutes, never elevated) and adds `Firewall TCP 9600`, `Firewall UDP 9600` and `Firewall TCP 8081` to its reachability checks. A blocked port makes the state Unreachable and the portal says "Players can join: Not yet" with the fix. New `deploy/windows/firewall.ps1` creates the inbound rules for `AssettoServer.exe`, from the Tailscale range only, and `-Remove` deletes them. See [deploy/windows](deploy/windows/README.md).
@@ -11,6 +27,7 @@
 
 ### Fixed
 
+- **The Windows Firewall check works when hostd runs in the background.** PowerShell's progress output overflowed the check's error buffer and the check reported "Could not read Windows Firewall rules: short write". It now drops output past the cap and turns progress output off. Found by the release smoke test.
 - **"Reachable" no longer hides a blocked Windows Firewall (issue #164).** The reachability probes dial from the same machine, so a firewall that blocked UDP 9600 or TCP 8081 for friends still showed Reachable. The new firewall checks close that gap.
 - **Join in Content Manager works for the owner (issue #160).** The portal's Join button and the invite text now use an `https://acstuff.ru/s/q:race/online/join` link, which opens Content Manager, instead of the `acmanager://` link that did not work.
 
