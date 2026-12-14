@@ -3,6 +3,7 @@ package reachability
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -279,8 +280,8 @@ func TestCheckerRunFirewallDrivesState(t *testing.T) {
 
 func TestFirewallScriptIsReadOnlyAndQuotesTheProgram(t *testing.T) {
 	script := FirewallScript(`C:\ac\it's\AssettoServer.exe`)
-	if !strings.HasPrefix(script, `$exe = 'C:\ac\it''s\AssettoServer.exe'`) {
-		t.Errorf("program not quoted: %q", script[:60])
+	if !strings.Contains(script, "\n$exe = 'C:\\ac\\it''s\\AssettoServer.exe'\n") {
+		t.Errorf("program not quoted: %q", script[:90])
 	}
 	for _, verb := range []string{"New-", "Set-", "Remove-", "Enable-", "Disable-", "Add-", "Start-Process", "Invoke-"} {
 		if strings.Contains(script, verb) {
@@ -306,5 +307,28 @@ func TestLimitedBuffer(t *testing.T) {
 	_, _ = b.Write([]byte("defg"))
 	if !b.overflow || b.buf.String() != "abcd" {
 		t.Fatalf("got %q overflow=%v", b.buf.String(), b.overflow)
+	}
+}
+
+// A child's output past the cap is dropped, not reported as a short write:
+// os/exec fails the whole run with io.ErrShortWrite otherwise, which is what
+// PowerShell's progress records on stderr did on a real Windows host.
+func TestLimitedBufferDropsExcessWithoutShortWrite(t *testing.T) {
+	b := &limitedBuffer{max: 4}
+	n, err := io.Copy(b, strings.NewReader("progress records past the cap"))
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if n != int64(len("progress records past the cap")) {
+		t.Fatalf("copied %d bytes", n)
+	}
+	if got := b.buf.String(); got != "prog" || !b.overflow {
+		t.Fatalf("kept %q, overflow %v", got, b.overflow)
+	}
+}
+
+func TestFirewallScriptSilencesProgress(t *testing.T) {
+	if !strings.HasPrefix(FirewallScript(`C:\srv\AssettoServer.exe`), "$ProgressPreference = 'SilentlyContinue'") {
+		t.Fatal("the script must silence progress records first")
 	}
 }
