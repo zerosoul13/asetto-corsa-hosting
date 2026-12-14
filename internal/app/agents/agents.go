@@ -248,7 +248,17 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	if action != agent.ActionStart && action != agent.ActionStop {
 		return Result{}, ErrBadAction
 	}
-	return s.command(ctx, id, action, nil, "", nil)
+	return s.command(ctx, id, action, nil, "", nil, "", "")
+}
+
+// CopyAI asks the VM's hostd to copy the AI line of one layout from the game
+// install into the server's content folder. Track and Layout name it; an empty
+// layout means a single-layout track.
+func (s *Service) CopyAI(ctx context.Context, id, track, layout string) (Result, error) {
+	if !agent.PlainName(track) || (layout != "" && !agent.PlainName(layout)) {
+		return Result{}, fmt.Errorf("%w: invalid track or layout", ErrBadAction)
+	}
+	return s.command(ctx, id, agent.ActionCopyAI, nil, "", nil, track, layout)
 }
 
 // Apply sends a match to the VM's hostd to validate and apply through its
@@ -270,10 +280,10 @@ func (s *Service) ApplyIfVersion(ctx context.Context, id string, match servercfg
 	if err := agent.ValidateMatch(match); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrBadMatch, err)
 	}
-	return s.command(ctx, id, agent.ActionApply, &match, base, &allowRestart)
+	return s.command(ctx, id, agent.ActionApply, &match, base, &allowRestart, "", "")
 }
 
-func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match, base string, allow *bool) (Result, error) {
+func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match, base string, allow *bool, track, layout string) (Result, error) {
 	s.mu.Lock()
 	sess := s.sessions[id]
 	s.mu.Unlock()
@@ -297,7 +307,7 @@ func (s *Service) command(ctx context.Context, id, action string, match *serverc
 	case err != nil:
 		return Result{}, fmt.Errorf("agents: check credential before command: %w", err)
 	}
-	return sess.send(ctx, action, match, base, allow)
+	return sess.send(ctx, action, match, base, allow, track, layout)
 }
 
 func (s *Service) connect(w http.ResponseWriter, r *http.Request) {

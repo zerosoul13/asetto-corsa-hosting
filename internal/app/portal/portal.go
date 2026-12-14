@@ -98,6 +98,9 @@ type ServerChannel interface {
 	// stale when its config files no longer have the base version, and refuses
 	// it when it would restart a running server and allowRestart is false.
 	ApplyIfVersion(ctx context.Context, id string, match servercfg.Match, base string, allowRestart bool) (agents.Result, error)
+	// CopyAI asks the server's hostd to copy one layout's AI line from the
+	// game install into the server folder.
+	CopyAI(ctx context.Context, id, track, layout string) (agents.Result, error)
 }
 
 //go:embed templates static
@@ -199,6 +202,7 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /portal/servers/{serverID}/content", p.protected(p.serverContent))
 	mux.Handle("GET /portal/servers/{serverID}/config", p.protected(p.serverConfig))
 	mux.Handle("POST /portal/servers/{serverID}/config", p.protected(p.applyServerConfig))
+	mux.Handle("POST /portal/servers/{serverID}/config/ai/copy", p.protected(p.copyAI))
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/restore", p.protected(p.restoreVersion))
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset", p.protected(p.savePreset))
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset/delete", p.protected(p.deletePreset))

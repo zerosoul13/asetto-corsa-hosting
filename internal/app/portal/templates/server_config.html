@@ -103,6 +103,18 @@
     <p class="muted" role="status">{{.AIReason}}</p>
     {{else}}
     {{if eq .AIState "noline"}}<p class="hint" role="status">This layout has no AI line on the server.</p>{{end}}
+    {{with .AILine}}{{if and $.Config.CanEdit (not .Server)}}
+    {{if .Game}}
+    <form class="form" method="post" action="/portal/servers/{{$.Config.ServerID}}/config/ai/copy?tenant={{id $.Config.TenantID}}">
+      <input type="hidden" name="track" value="{{.Track}}">
+      <input type="hidden" name="layout" value="{{.Layout}}">
+      {{if .Other}}<p class="hint">The server's AI line is for another layout; copying replaces it.</p>{{end}}
+      <button class="btn btn-primary" type="submit">Copy AI line from your game install</button>
+    </form>
+    {{else}}
+    <p class="hint">Your game install has no AI line for this layout either.</p>
+    {{end}}
+    {{end}}{{end}}
     <fieldset>
       <legend>Race against AI cars</legend>
       <input type="hidden" name="ai_form" value="1">
