@@ -178,3 +178,27 @@ func flowLen(s string, closer byte) (int, error) {
 	}
 	return 0, errors.New("multi-line or unterminated flow collection")
 }
+
+// validateStructure rejects a key that has a value on its own line and also
+// indented children, which no YAML parser accepts. List items and document
+// separators reset the check, so block sequences of maps pass.
+func validateStructure(lines []line) error {
+	open := -1 // indent of the last key line that carries a value
+	for i, l := range lines {
+		if !isContent(l.text) {
+			open = -1
+			continue
+		}
+		ind := indentOf(l.text)
+		if open >= 0 && ind > open {
+			return fmt.Errorf("%w: line %d: indented under a key that already has a value", ErrUnsupported, i+1)
+		}
+		open = -1
+		if kl, ok := parseKey(l.text); ok {
+			if start, end, err := scanValue(kl.rest); err == nil && end > start {
+				open = kl.indent
+			}
+		}
+	}
+	return nil
+}

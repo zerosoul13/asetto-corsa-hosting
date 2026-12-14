@@ -35,7 +35,8 @@ const (
 var (
 	ErrNotFound    = errors.New("extracfg: key not found")
 	ErrUnsupported = errors.New("extracfg: unsupported YAML")
-	ErrAmbiguous   = errors.New("extracfg: key appears more than once")
+	ErrAmbiguous   = errors.New("extracfg: key or document appears more than once")
+	ErrStale       = errors.New("extracfg: file changed on disk since it was read")
 )
 
 type line struct {
@@ -66,6 +67,9 @@ func Parse(data []byte) (*File, error) {
 	}
 	f.lines = splitLines(text)
 	if err := validateLines(f.lines, 1); err != nil {
+		return nil, err
+	}
+	if err := validateStructure(f.lines); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -120,14 +124,41 @@ func (f *File) eol() string {
 	return "\n"
 }
 
-// firstDocEnd is the index of the first "---" line, or the line count.
-func (f *File) firstDocEnd() int {
+// separators returns the indexes of every "---" line.
+func (f *File) separators() []int {
+	var out []int
 	for i, l := range f.lines {
 		if l.text == docSeparator {
-			return i
+			out = append(out, i)
 		}
 	}
-	return len(f.lines)
+	return out
+}
+
+// mainDoc is document 1 as a line range [lo, hi), and the index of the first
+// plugin separator. A leading "---" (only blank or comment lines before it)
+// opens document 1 instead of ending an empty one, as YAML parsers read it.
+func (f *File) mainDoc() (lo, hi, pluginSep int) {
+	seps := f.separators()
+	if len(seps) == 0 {
+		return 0, len(f.lines), 0
+	}
+	if f.hasContent(0, seps[0]) {
+		return 0, seps[0], 0
+	}
+	if len(seps) == 1 {
+		return seps[0] + 1, len(f.lines), 1
+	}
+	return seps[0] + 1, seps[1], 1
+}
+
+func (f *File) hasContent(lo, hi int) bool {
+	for _, l := range f.lines[lo:hi] {
+		if isContent(l.text) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *File) clone() *File {

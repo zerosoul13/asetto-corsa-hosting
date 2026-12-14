@@ -2,6 +2,7 @@ package extracfg
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ const (
 	kindBool
 	kindInt
 	kindString
+	kindFloat
+	kindNull
 )
 
 // Value is a YAML scalar: a bool, an int or a string.
@@ -22,6 +25,7 @@ type Value struct {
 	b    bool
 	i    int
 	s    string
+	f    float64
 }
 
 // Bool, Int and String build scalar values.
@@ -29,13 +33,23 @@ func Bool(b bool) Value     { return Value{kind: kindBool, b: b} }
 func Int(i int) Value       { return Value{kind: kindInt, i: i} }
 func String(s string) Value { return Value{kind: kindString, s: s} }
 
+// Float builds a float value; Null builds YAML null, which is also what a key
+// with no value reads as.
+func Float(f float64) Value { return Value{kind: kindFloat, f: f} }
+func Null() Value           { return Value{kind: kindNull} }
+
 // AsBool, AsInt and AsString report the value in that type.
 func (v Value) AsBool() (bool, bool)     { return v.b, v.kind == kindBool }
 func (v Value) AsInt() (int, bool)       { return v.i, v.kind == kindInt }
 func (v Value) AsString() (string, bool) { return v.s, v.kind == kindString }
+func (v Value) AsFloat() (float64, bool) { return v.f, v.kind == kindFloat }
+
+// IsNull reports whether the value is null.
+func (v Value) IsNull() bool { return v.kind == kindNull }
 
 var (
 	intRE   = regexp.MustCompile(`^-?[0-9]+$`)
+	floatRE = regexp.MustCompile(`^-?[0-9]+\.[0-9]+([eE][+-]?[0-9]+)?$`)
 	plainRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_./-]*( [A-Za-z0-9_./-]+)*$`)
 )
 
@@ -53,9 +67,27 @@ func (v Value) encode() (string, error) {
 	case kindInt:
 		return strconv.Itoa(v.i), nil
 	case kindString:
+		if plain := decodePlain(v.s); plain.kind != kindString && v.s != "" {
+			return "", fmt.Errorf("%w: string %q reads back as another type; use Int, Float, Bool or Null", ErrUnsupported, v.s)
+		}
 		return quote(v.s)
+	case kindFloat:
+		return encodeFloat(v.f)
+	case kindNull:
+		return "null", nil
 	}
 	return "", fmt.Errorf("%w: zero Value", ErrUnsupported)
+}
+
+func encodeFloat(f float64) (string, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return "", fmt.Errorf("%w: NaN and Inf are not supported", ErrUnsupported)
+	}
+	out := strconv.FormatFloat(f, 'f', -1, 64)
+	if !strings.Contains(out, ".") {
+		out += ".0"
+	}
+	return out, nil
 }
 
 func quote(s string) (string, error) {
@@ -72,7 +104,7 @@ func quote(s string) (string, error) {
 func decode(tok string) (Value, error) {
 	switch {
 	case tok == "":
-		return String(""), nil
+		return Null(), nil
 	case tok[0] == '\'':
 		return String(strings.ReplaceAll(tok[1:len(tok)-1], "''", "'")), nil
 	case tok[0] == '"':
@@ -84,12 +116,22 @@ func decode(tok string) (Value, error) {
 }
 
 func decodePlain(tok string) Value {
-	if tok == "true" || tok == "false" {
-		return Bool(tok == "true")
+	switch strings.ToLower(tok) {
+	case "true":
+		return Bool(true)
+	case "false":
+		return Bool(false)
+	case "null", "~":
+		return Null()
 	}
 	if intRE.MatchString(tok) {
 		if n, err := strconv.Atoi(tok); err == nil {
 			return Int(n)
+		}
+	}
+	if floatRE.MatchString(tok) {
+		if f, err := strconv.ParseFloat(tok, 64); err == nil {
+			return Float(f)
 		}
 	}
 	return String(tok)

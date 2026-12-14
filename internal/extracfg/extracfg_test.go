@@ -2,6 +2,8 @@ package extracfg
 
 import (
 	"bytes"
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,11 +233,11 @@ func TestTaggedDocsRoundTripWithBlockSequences(t *testing.T) {
 
 func TestPluginDocReadAndReplace(t *testing.T) {
 	f := mustParse(t, []byte(twoDocs))
-	body, ok := f.PluginDoc("!OtherConfiguration")
-	if !ok || body != "!OtherConfiguration\nZ: 2\n" {
-		t.Fatalf("PluginDoc = %q, %v", body, ok)
+	body, err := f.PluginDoc("!OtherConfiguration")
+	if err != nil || body != "!OtherConfiguration\nZ: 2\n" {
+		t.Fatalf("PluginDoc = %q, %v", body, err)
 	}
-	if _, ok := f.PluginDoc("!Nope"); ok {
+	if _, err := f.PluginDoc("!Nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("unexpected plugin")
 	}
 	if err := f.SetPluginDoc("!OtherConfiguration", "!OtherConfiguration\nZ: 3\nW: 1\n"); err != nil {
@@ -321,12 +323,12 @@ func TestDocTypedSetKeepsCommentsAndSequences(t *testing.T) {
 }
 
 func TestDocSetList(t *testing.T) {
-	f := mustParse(t, []byte("---\n!P\nTags: []\n"))
+	f := mustParse(t, []byte("A: 1\n---\n!P\nTags: []\n"))
 	d := f.Doc("!P")
 	if err := d.SetList("Tags", []string{"a", "b"}); err != nil {
 		t.Fatal(err)
 	}
-	if string(f.Bytes()) != "---\n!P\nTags: [a, b]\n" {
+	if string(f.Bytes()) != "A: 1\n---\n!P\nTags: [a, b]\n" {
 		t.Fatalf("got %q", f.Bytes())
 	}
 	if got, err := d.GetList("Tags"); err != nil || len(got) != 2 {
@@ -455,10 +457,11 @@ func TestLoadAndWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f0 := f.Version()
 	if err := f.Set("RconPort", Int(9612)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Write(path); err != nil {
+	if err := f.Write(path, f0); err != nil {
 		t.Fatal(err)
 	}
 	disk, _ := os.ReadFile(path)
@@ -515,4 +518,175 @@ func FuzzParse(f *testing.F) {
 func fixture2() []byte {
 	data, _ := os.ReadFile(filepath.Join("testdata", "extra_cfg.yml"))
 	return data
+}
+
+func TestLeadingSeparatorStartsDocumentOne(t *testing.T) {
+	src := "# header\n\n---\nRconPort: 0\nEnableAi: true\n"
+	f := mustParse(t, []byte(src))
+	if v, err := f.Get("RconPort"); err != nil || v != Int(0) {
+		t.Fatalf("RconPort = %v, %v", v, err)
+	}
+	if s, err := f.Summary(); err != nil || !s.EnableAi {
+		t.Fatalf("summary = %+v, %v", s, err)
+	}
+	if err := f.Set("RconPort", Int(5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("New", Bool(true)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "# header\n\n---\nRconPort: 5\nEnableAi: true\nNew: true\n"; string(f.Bytes()) != want {
+		t.Fatalf("got %q", f.Bytes())
+	}
+	// A plugin document after it is still found.
+	if err := f.SetPluginDoc("!P", "!P\nK: 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := f.Doc("!P").Get("K"); err != nil || v != Int(1) {
+		t.Fatalf("K = %v, %v", v, err)
+	}
+	if v, err := f.Get("New"); err != nil || v != Bool(true) {
+		t.Fatalf("New = %v, %v", v, err)
+	}
+}
+
+func TestNestedSetUnderParentWithValueIsRefused(t *testing.T) {
+	for _, src := range []string{"A: {}\nB: 1\n", "A: 5\n", "A: []\n", "A: text\n"} {
+		f := mustParse(t, []byte(src))
+		if err := f.Set("A.X", Int(1)); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("%q: err = %v", src, err)
+		}
+		if string(f.Bytes()) != src {
+			t.Fatalf("%q changed", src)
+		}
+	}
+	// An empty parent is fine.
+	f := mustParse(t, []byte("A:\nB: 1\n"))
+	if err := f.Set("A.X", Int(1)); err != nil || string(f.Bytes()) != "A:\n  X: 1\nB: 1\n" {
+		t.Fatalf("empty parent: %v %q", err, f.Bytes())
+	}
+}
+
+func TestParseRejectsChildrenUnderValuedKey(t *testing.T) {
+	for _, src := range []string{"A: {}\n  X: 1\n", "A: 5\n  X: 1\n"} {
+		if _, err := Parse([]byte(src)); err == nil {
+			t.Fatalf("%q: expected error", src)
+		}
+	}
+}
+
+func TestFloatAndNull(t *testing.T) {
+	data := fixture(t)
+	f := mustParse(t, data)
+	if v, err := f.Get("AiParams.MaxSpeedVariationPercent"); err != nil || v != Float(0.15) {
+		t.Fatalf("float = %v, %v", v, err)
+	}
+	if v, err := f.Get("AiParams.HourlyTrafficDensity"); err != nil || v != Null() {
+		t.Fatalf("null = %v, %v", v, err)
+	}
+	if err := f.Set("AiParams.MaxSpeedVariationPercent", Float(0.25)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(f.Bytes(), []byte("  MaxSpeedVariationPercent: 0.25\r\n")) {
+		t.Fatal("float not written plain")
+	}
+	if err := f.Set("AiParams.MaxSpeedVariationPercent", Float(0.15)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(f.Bytes(), data) {
+		t.Fatal("restoring the float must restore the bytes")
+	}
+	if err := f.Set("AiParams.HourlyTrafficDensity", Null()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("AiParams.HourlyTrafficDensity", Null()); err != nil {
+		t.Fatal(err)
+	}
+	g := mustParse(t, []byte("A: 1\n"))
+	if err := g.Set("A", Float(2)); err != nil || string(g.Bytes()) != "A: 2.0\n" {
+		t.Fatalf("float 2: %v %q", err, g.Bytes())
+	}
+	for _, bad := range []float64{math.NaN(), math.Inf(1)} {
+		if err := g.Set("A", Float(bad)); err == nil {
+			t.Fatal("NaN/Inf must error")
+		}
+	}
+}
+
+func TestSetStringThatLooksLikeANumberIsRefused(t *testing.T) {
+	f := mustParse(t, []byte("A: 1\n"))
+	for _, s := range []string{"0.15", "42", "true", "False", "null", "~", "-3"} {
+		if err := f.Set("A", String(s)); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("%q: err = %v", s, err)
+		}
+	}
+	if string(f.Bytes()) != "A: 1\n" {
+		t.Fatal("file changed")
+	}
+	// Lists hold strings, so they quote.
+	if err := f.SetList("L", []string{"1.5"}); err != nil || string(f.Bytes()) != "A: 1\nL: ['1.5']\n" {
+		t.Fatalf("list: %v %q", err, f.Bytes())
+	}
+}
+
+func TestBoolsAreCaseInsensitive(t *testing.T) {
+	f := mustParse(t, []byte("A: True\nB: FALSE\n"))
+	if v, _ := f.Get("A"); v != Bool(true) {
+		t.Fatalf("A = %v", v)
+	}
+	if v, _ := f.Get("B"); v != Bool(false) {
+		t.Fatalf("B = %v", v)
+	}
+}
+
+func TestDuplicateTagIsAmbiguous(t *testing.T) {
+	src := "A: 1\n---\n!P\nK: 1\n---\n!P\nK: 2\n"
+	f := mustParse(t, []byte(src))
+	if _, err := f.PluginDoc("!P"); !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("PluginDoc err = %v", err)
+	}
+	if err := f.SetPluginDoc("!P", "!P\nK: 3\n"); !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("SetPluginDoc err = %v", err)
+	}
+	if err := f.Doc("!P").Set("K", Int(9)); !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("Doc.Set err = %v", err)
+	}
+	if string(f.Bytes()) != src {
+		t.Fatal("file changed")
+	}
+}
+
+func TestWriteRefusesStaleVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "extra_cfg.yml")
+	if err := os.WriteFile(path, []byte("A: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := f.Version()
+	if err := os.WriteFile(path, []byte("A: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("A", Int(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Write(path, base); !errors.Is(err, ErrStale) {
+		t.Fatalf("err = %v, want ErrStale", err)
+	}
+	if disk, _ := os.ReadFile(path); string(disk) != "A: 2\n" {
+		t.Fatalf("stale write touched the file: %q", disk)
+	}
+	if err := f.Write(path, mustParse(t, []byte("A: 2\n")).Version()); err != nil {
+		t.Fatal(err)
+	}
+	// Missing file: stale unless the caller expects none.
+	gone := filepath.Join(t.TempDir(), "new.yml")
+	if err := f.Write(gone, base); !errors.Is(err, ErrStale) {
+		t.Fatalf("missing err = %v", err)
+	}
+	if err := f.Write(gone, ""); err != nil {
+		t.Fatal(err)
+	}
 }

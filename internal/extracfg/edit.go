@@ -33,11 +33,12 @@ type scope struct {
 // edits move it.
 func (s scope) rng() (lo, hi int, err error) {
 	if s.tag == "" {
-		return 0, s.f.firstDocEnd(), nil
+		lo, hi, _ := s.f.mainDoc()
+		return lo, hi, nil
 	}
-	r, ok := s.f.findPlugin(s.tag)
-	if !ok {
-		return 0, 0, fmt.Errorf("%w: document %s", ErrNotFound, s.tag)
+	r, err := s.f.findPlugin(s.tag)
+	if err != nil {
+		return 0, 0, err
 	}
 	return r.lo, r.hi, nil
 }
@@ -66,23 +67,34 @@ func (s scope) locate(path string) (target, error) {
 	if err != nil {
 		return target{}, err
 	}
-	indent := 0
-	if len(parts) == 2 {
-		parent, err := s.locate(parts[0])
-		if err != nil {
-			return target{}, err
-		}
-		if !parent.found {
-			return target{}, fmt.Errorf("%w: %s", ErrNotFound, parts[0])
-		}
-		lo, hi, indent, err = s.f.block(parent, hi)
-		if err != nil {
-			return target{}, err
-		}
-	} else {
-		hi = s.f.afterContent(lo, hi)
+	if len(parts) == 1 {
+		return s.f.find(parts[0], lo, s.f.afterContent(lo, hi), 0)
 	}
-	return s.f.find(parts[len(parts)-1], lo, hi, indent)
+	lo, hi, indent, err := s.nestedRange(parts, hi)
+	if err != nil {
+		return target{}, err
+	}
+	return s.f.find(parts[1], lo, hi, indent)
+}
+
+// nestedRange resolves the child range of parts[0], which must be a key with
+// no value of its own.
+func (s scope) nestedRange(parts []string, hi int) (lo, end, indent int, err error) {
+	parent, err := s.locate(parts[0])
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if !parent.found {
+		return 0, 0, 0, fmt.Errorf("%w: %s", ErrNotFound, parts[0])
+	}
+	start, stop, err := scanValue(parent.kl.rest)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+	if stop > start {
+		return 0, 0, 0, fmt.Errorf("%w: %s has a value, so it cannot hold %s", ErrUnsupported, parts[0], parts[1])
+	}
+	return s.f.block(parent, hi)
 }
 
 // afterContent trims trailing blank lines so appended keys follow the last
@@ -332,15 +344,18 @@ func (f *File) insertLine(cand *File, t target, enc string) splice {
 type docRange struct{ lo, hi int }
 
 func (f *File) pluginRanges() []docRange {
+	_, _, from := f.mainDoc()
+	seps := f.separators()
 	var out []docRange
-	for i, l := range f.lines {
-		if l.text != docSeparator {
+	for n, sep := range seps {
+		if n < from {
 			continue
 		}
-		if n := len(out); n > 0 {
-			out[n-1].hi = i
+		hi := len(f.lines)
+		if n+1 < len(seps) {
+			hi = seps[n+1]
 		}
-		out = append(out, docRange{lo: i + 1, hi: len(f.lines)})
+		out = append(out, docRange{lo: sep + 1, hi: hi})
 	}
 	return out
 }
@@ -359,28 +374,35 @@ func firstTag(lines []line) string {
 	return ""
 }
 
-func (f *File) findPlugin(name string) (docRange, bool) {
+func (f *File) findPlugin(name string) (docRange, error) {
+	var found []docRange
 	for _, r := range f.pluginRanges() {
 		if firstTag(f.lines[r.lo:r.hi]) == name {
-			return r, true
+			found = append(found, r)
 		}
 	}
-	return docRange{}, false
+	switch len(found) {
+	case 0:
+		return docRange{}, fmt.Errorf("%w: document %s", ErrNotFound, name)
+	case 1:
+		return found[0], nil
+	}
+	return docRange{}, fmt.Errorf("%w: document %s", ErrAmbiguous, name)
 }
 
 // PluginDoc returns the YAML document opened by the tag line name, with LF line
-// endings, or false when there is none.
-func (f *File) PluginDoc(name string) (string, bool) {
-	r, ok := f.findPlugin(name)
-	if !ok {
-		return "", false
+// endings. It fails with ErrNotFound or ErrAmbiguous.
+func (f *File) PluginDoc(name string) (string, error) {
+	r, err := f.findPlugin(name)
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	for _, l := range f.lines[r.lo:r.hi] {
 		b.WriteString(l.text)
 		b.WriteByte('\n')
 	}
-	return b.String(), true
+	return b.String(), nil
 }
 
 // SetPluginDoc replaces the document opened by the tag line name, or appends a new
@@ -395,17 +417,21 @@ func (f *File) SetPluginDoc(name, body string) error {
 	for i := range nl {
 		nl[i].eol = eol
 	}
+	r, err := f.findPlugin(name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
 	cand := f.clone()
 	var sp splice
-	if r, ok := f.findPlugin(name); ok {
+	if err == nil {
 		cand.lines = append(append(append([]line(nil), f.lines[:r.lo]...), nl...), f.lines[r.hi:]...)
 		sp = splice{prefix: r.lo, oldTail: r.hi, newTail: r.lo + len(nl)}
 	} else {
 		sp = appendDoc(cand, nl, eol)
 	}
 	return f.commit(cand, sp, func(re *File) error {
-		got, ok := re.PluginDoc(name)
-		if !ok || got != norm {
+		got, err := re.PluginDoc(name)
+		if err != nil || got != norm {
 			return errors.New("extracfg: plugin document did not read back after edit")
 		}
 		return nil

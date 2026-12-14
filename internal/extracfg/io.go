@@ -1,6 +1,8 @@
 package extracfg
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -86,9 +88,18 @@ func Load(path string) (*File, error) {
 // Write replaces path atomically: a temp file in the same directory, fsync,
 // rename. An existing file keeps its permissions. The content is re-validated
 // first, so an invalid File never reaches disk.
-func (f *File) Write(path string) error {
+//
+// expectedVersion is the Version of the file this edit started from. If the
+// bytes now on disk hash to anything else (or the file vanished), Write fails
+// with ErrStale and touches nothing. "" means the file must not exist yet. The
+// check and the rename are not one atomic step: a writer that slips in between
+// is still overwritten, so callers should serialise writers as well.
+func (f *File) Write(path, expectedVersion string) error {
 	data := f.Bytes()
 	if _, err := Parse(data); err != nil {
+		return err
+	}
+	if err := checkFresh(path, expectedVersion); err != nil {
 		return err
 	}
 	mode := os.FileMode(0o644)
@@ -96,6 +107,24 @@ func (f *File) Write(path string) error {
 		mode = info.Mode().Perm()
 	}
 	return atomicWrite(path, data, mode)
+}
+
+func checkFresh(path, expected string) error {
+	disk, err := os.ReadFile(path) //nolint:gosec // G304: operator-supplied AssettoServer config location
+	if errors.Is(err, os.ErrNotExist) {
+		if expected == "" {
+			return nil
+		}
+		return fmt.Errorf("%w: file no longer exists", ErrStale)
+	}
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(disk)
+	if hex.EncodeToString(sum[:]) != expected {
+		return ErrStale
+	}
+	return nil
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
