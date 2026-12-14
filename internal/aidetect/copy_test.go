@@ -147,6 +147,8 @@ func TestCopyRefusals(t *testing.T) {
 		{"slash in track", "a/b", "", func(*rig) {}, false, ErrInvalidName},
 		{"backslash in layout", "magione", `a\b`, func(*rig) {}, false, ErrInvalidName},
 		{"dot track", ".", "", func(*rig) {}, false, ErrInvalidName},
+		{"drive letter", "C:", "", func(*rig) {}, false, ErrInvalidName},
+		{"drive layout", "magione", "C:", func(*rig) {}, false, ErrInvalidName},
 		{"empty track", "", "", func(*rig) {}, false, ErrInvalidName},
 		{"nul in track", "ma\x00gione", "", func(*rig) {}, false, ErrInvalidName},
 		{"absolute track", "/etc", "", func(*rig) {}, false, ErrInvalidName},
@@ -247,26 +249,52 @@ func TestCopyNeverWritesOutsideTheServerFolder(t *testing.T) {
 	}
 }
 
-func TestCopyLeavesNoTempFilesOnFailure(t *testing.T) {
+// A failed copy puts the owner's ai folder back exactly: files the copy would
+// not even touch stay, and nothing it made stays.
+func TestCopyFailureKeepsEveryFileTheOwnerHad(t *testing.T) {
+	for _, layout := range []string{"", "gp"} {
+		t.Run("layout "+layout, func(t *testing.T) {
+			r := newRig(t)
+			r.line(r.game, "magione", layout, "fast_lane.ai")
+			r.line(r.game, "magione", layout, "fast_lane_rb1.ai")
+			ai := serverAI(r, "magione", "")
+			writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("the owner's own line"))
+			if layout != "" {
+				writeFile(t, filepath.Join(ai, MarkerFile), []byte("other\n")) // hostd's, so it may be replaced
+			}
+			d := r.copyDetector()
+			d.beforeSwap = func() error { return errors.New("injected failure") }
+			if err := d.Copy(t.Context(), "magione", layout); err == nil {
+				t.Fatal("the copy succeeded")
+			}
+			if string(read(t, filepath.Join(ai, "fast_lane_rb1.ai"))) != "the owner's own line" || exists(filepath.Join(ai, "fast_lane.ai")) {
+				t.Fatal("the owner's folder was changed by a failed copy")
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(ai)); len(entries) != 1 {
+				t.Fatalf("temporary folders left: %v", entries)
+			}
+		})
+	}
+}
+
+func TestCopyKeepsTheOwnersOtherFilesOnASingleLayoutTrack(t *testing.T) {
 	r := newRig(t)
 	r.line(r.game, "magione", "", "fast_lane.ai")
 	r.line(r.game, "magione", "", "fast_lane_rb1.ai")
-	// A directory where an rb file must be written makes the rename fail.
-	if err := os.MkdirAll(filepath.Join(serverAI(r, "magione", ""), "fast_lane_rb1.ai"), 0o755); err != nil {
+	ai := serverAI(r, "magione", "")
+	writeFile(t, filepath.Join(ai, "fast_lane_rb1.ai"), []byte("old"))
+	writeFile(t, filepath.Join(ai, "fast_lane_rb7.ai"), []byte("owner's seventh"))
+	if err := r.copyDetector().Copy(t.Context(), "magione", ""); err != nil {
 		t.Fatal(err)
 	}
-	d := r.copyDetector()
-	if err := d.Copy(t.Context(), "magione", ""); err == nil {
-		t.Fatal("copy succeeded over a directory")
+	if string(read(t, filepath.Join(ai, "fast_lane_rb7.ai"))) != "owner's seventh" {
+		t.Fatal("an owner's file was dropped")
 	}
-	entries, _ := os.ReadDir(serverAI(r, "magione", ""))
-	for _, e := range entries {
-		if strings.Contains(e.Name(), "tmp") {
-			t.Errorf("temp file left behind: %s", e.Name())
-		}
+	if !bytes.Equal(read(t, filepath.Join(ai, "fast_lane_rb1.ai")), read(t, filepath.Join(r.game, "tracks", "magione", "ai", "fast_lane_rb1.ai"))) {
+		t.Fatal("the copied rb1 did not replace the old one")
 	}
-	if exists(filepath.Join(serverAI(r, "magione", ""), "fast_lane.ai")) {
-		t.Error("fast_lane.ai was left behind by a failed copy")
+	if !exists(filepath.Join(ai, "fast_lane.ai")) {
+		t.Fatal("no fast_lane.ai")
 	}
 }
 

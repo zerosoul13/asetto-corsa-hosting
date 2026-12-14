@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 func sampleAI() *AICapability {
@@ -174,3 +176,65 @@ func TestCopyAICommandWithoutAHookOrWithAnErrorFails(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestBoundedKeepsOtherAndTheFlags(t *testing.T) {
+	in := AICapability{Layouts: []AILayout{{Track: "t", Layout: "l", Server: true, Game: true, Other: true, Lines: 3}}}
+	if got := in.Bounded().Layouts[0]; got != in.Layouts[0] {
+		t.Fatalf("Bounded changed a clean layout: %+v", got)
+	}
+}
+
+func TestCopyAICommandRefusesBadNamesAndABusyApplier(t *testing.T) {
+	for name, tc := range map[string]struct {
+		track, layout string
+		busy          bool
+	}{
+		"parent":       {"../x", "", false},
+		"drive":        {"C:", "", false},
+		"layout drive": {"magione", "C:", false},
+		"slash":        {"a/b", "", false},
+		"empty track":  {"", "", false},
+		"busy":         {"magione", "", true},
+	} {
+		url, _, results := configServer(t, []Frame{{Type: TypeCommand, ID: "c1", Action: ActionCopyAI, Track: tc.track, Layout: tc.layout}})
+		c := configClient(url, nil)
+		called := false
+		c.AICopy = func(context.Context, string, string) error { called = true; return nil }
+		c.Applier = busyApplier{tc.busy}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		go func() { _ = c.Run(ctx) }()
+		select {
+		case r := <-results:
+			if r.OK || r.Error == "" {
+				t.Errorf("%s: result = %+v, want a refusal", name, r)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: no result", name)
+		}
+		cancel()
+		if called {
+			t.Errorf("%s: the copy ran", name)
+		}
+	}
+}
+
+type busyApplier struct{ busy bool }
+
+func (busyApplier) Apply(context.Context, servercfg.Match) ([]string, error) { return nil, nil }
+func (b busyApplier) Busy() bool                                             { return b.busy }
+
+func TestBusyIgnoresNilAndNonReporters(t *testing.T) {
+	var nilApplier *busyPtr
+	for _, v := range []any{nil, nilApplier, struct{}{}, busyApplier{false}} {
+		if Busy(v) {
+			t.Errorf("Busy(%T) = true", v)
+		}
+	}
+	if !Busy(busyApplier{true}) {
+		t.Error("a busy applier was not busy")
+	}
+}
+
+type busyPtr struct{}
+
+func (*busyPtr) Busy() bool { panic("called on nil") }

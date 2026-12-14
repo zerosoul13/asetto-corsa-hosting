@@ -87,7 +87,7 @@ func (h *handler) copyAI(w http.ResponseWriter, r *http.Request) {
 		h.reply(w, r, "ai-off", false)
 		return
 	}
-	if h.opts.Setup != nil && h.opts.Setup.Busy() {
+	if agent.Busy(h.opts.Setup) {
 		h.reply(w, r, "config-busy", false)
 		return
 	}

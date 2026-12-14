@@ -1,5 +1,10 @@
 package agent
 
+import (
+	"reflect"
+	"strings"
+)
+
 // Bounds on the AI capability a config frame carries. hostd bounds it before
 // sending and appd enforces the same limits on receipt.
 const (
@@ -72,8 +77,33 @@ func (a AICapability) Bounded() AICapability {
 	for _, l := range a.Layouts[:min(len(a.Layouts), MaxAILayouts)] {
 		out.Layouts = append(out.Layouts, AILayout{
 			Track: clipTo(l.Track, MaxAIStringBytes), Layout: clipTo(l.Layout, MaxAIStringBytes),
-			Server: l.Server, Game: l.Game, Lines: min(max(l.Lines, 0), MaxAILines),
+			Server: l.Server, Game: l.Game, Other: l.Other, Lines: min(max(l.Lines, 0), MaxAILines),
 		})
 	}
 	return out
+}
+
+// PlainName reports whether s is one plain folder name, as a track or layout
+// id must be: not empty, not a dot folder, no separator, drive colon or
+// control character, and within MaxAIStringBytes.
+func PlainName(s string) bool {
+	return s != "." && s != ".." && len(s) > 0 && len(s) <= MaxAIStringBytes && !strings.ContainsFunc(s, oddNameRune)
+}
+
+func oddNameRune(r rune) bool {
+	return r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == ':'
+}
+
+// BusyReporter is what a config applier implements to say a change is running.
+type BusyReporter interface{ Busy() bool }
+
+// Busy reports whether v is a BusyReporter with a change in progress. A nil
+// pointer is never busy. Commands that touch the server folder share it: they
+// must not run while an apply or restart owns the server.
+func Busy(v any) bool {
+	if rv := reflect.ValueOf(v); !rv.IsValid() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
+		return false
+	}
+	b, ok := v.(BusyReporter)
+	return ok && b.Busy()
 }
