@@ -29,7 +29,7 @@
 # when something it installs changed. Tested on Ubuntu 24.04. See README.md.
 set -euo pipefail
 
-HOSTD_VERSION="v0.5.3"
+HOSTD_VERSION="v0.5.4"
 REPO="zerosoul13/asetto-corsa-hosting"
 # AssettoServer is pinned with its checksum: its releases publish no SHA256SUMS.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
