@@ -1,0 +1,85 @@
+/* Design tokens: the only file that defines colours, type sizes, spacing,
+   radii and motion. Shared by appd's portal and hostd's admin screen.
+   Names are roles, never colours, so a designer can swap values here without
+   touching a component.
+
+   Contrast (WCAG 2.2 AA, computed by script; ratios in the PR description):
+     text on bg / surface-1 / surface-2      >= 4.5:1
+     text-dim on bg / surface-1 / surface-2  >= 4.5:1
+     accent, flag-* as text on any surface   >= 4.5:1
+     accent-ink on accent / accent-hover     >= 4.5:1
+     line-strong (control borders) on surfaces, focus on any surface >= 3:1
+   --line is a decorative divider and is exempt (WCAG 1.4.11). */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg: #07080a;
+  --surface-1: #0f1114;
+  --surface-2: #171a1f;
+  --line: #262a31;
+  --line-strong: #6b7280;
+  --hover-wash: rgb(255 255 255 / 0.04);
+  --scrim: rgb(7 8 10 / 0.86);
+
+  /* Text */
+  --text: #eef0f3;
+  --text-dim: #a3a9b4;
+
+  /* Signal accent: primary action and live state only */
+  --accent: #ff3b1f;
+  --accent-hover: #ff6a52;
+  --accent-ink: #0b0b0b;
+
+  /* Status flags. The word or icon always carries the meaning too. */
+  --flag-green: #2fd37a;
+  --flag-amber: #ffb020;
+  --flag-red: #ff4d4f;
+  --flag-blue: #4da3ff;
+  --flag-ink: #0b0b0b;
+
+  --focus: #ffd60a;
+
+  /* Type */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-data: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.5rem;
+  --fs-display: 2rem;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --lh-body: 1.5;
+  --lh-tight: 1.25;
+  --track-label: 0.08em;
+  --track-tight: -0.01em;
+
+  /* Spacing, 4px base */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Shape and size */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-pill: 999px;
+  --control-h: 2.25rem;
+  --control-h-sm: 1.75rem;
+  --page-max: 65rem;
+  --form-max: 32rem;
+
+  /* Motion; base.css switches all of it off under prefers-reduced-motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+}

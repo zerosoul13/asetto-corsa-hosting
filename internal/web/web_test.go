@@ -952,7 +952,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestStaticAssets(t *testing.T) {
 	e := newEnv(t)
-	for path, ctype := range map[string]string{"/static/app.js": "text/javascript", "/static/app.css": "text/css"} {
+	for path, ctype := range map[string]string{"/static/app.js": "text/javascript", "/static/app.css": "text/css", "/static/tokens.css": "text/css", "/static/base.css": "text/css"} {
 		res := e.get(path)
 		if res.code != http.StatusOK || !strings.HasPrefix(res.header.Get("Content-Type"), ctype) || res.body == "" {
 			t.Errorf("%s: %d %q", path, res.code, res.header.Get("Content-Type"))
@@ -1046,5 +1046,17 @@ func TestValidateListenAddr(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPagesLinkTheSharedStylesheets(t *testing.T) {
+	e := newEnv(t)
+	for _, path := range []string{"/", "/config"} {
+		res := e.get(path)
+		for _, sheet := range []string{"tokens.css", "base.css", "app.css"} {
+			if !strings.Contains(res.body, `<link rel="stylesheet" href="/static/`+sheet+`">`) {
+				t.Errorf("%s does not link %s", path, sheet)
+			}
+		}
 	}
 }

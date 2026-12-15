@@ -29,6 +29,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/ui"
 )
 
 // Service is what the portal needs from appd's sign-in service: the page
@@ -190,6 +191,9 @@ func noListing(next http.Handler) http.Handler {
 func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("GET /{$}", secure(http.RedirectHandler("/portal/", http.StatusSeeOther)))
 	mux.Handle("/portal/", secure(http.HandlerFunc(http.NotFound)))
+	for _, name := range ui.Sheets {
+		mux.Handle("GET /portal/static/"+name, secure(ui.Handler(name)))
+	}
 	mux.Handle("GET /portal/static/", secure(p.static))
 	mux.Handle("GET /portal/{$}", p.page("overview", tenant.Member))
 	mux.Handle("GET /portal/servers", p.page("servers", tenant.Member))
