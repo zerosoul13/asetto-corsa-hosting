@@ -19,6 +19,7 @@ func TestLiveControlsCard(t *testing.T) {
 		{"available lists the actions", func() agent.LiveControls {
 			return agent.LiveControls{Available: true, Actions: []string{"settime", "say"}}
 		}, []string{"Live controls are on", "settime", "say"}, []string{"Live controls off"}},
+		{"nothing to say: no card", func() agent.LiveControls { return agent.LiveControls{} }, nil, []string{"Live controls"}},
 		{"unavailable says why", func() agent.LiveControls {
 			return agent.LiveControls{Reason: "Live controls off: RCON port 8082 is reachable from the tailnet (no Windows Firewall block rule)"}
 		}, []string{"Live controls off: RCON port 8082 is reachable from the tailnet"}, []string{"Live controls are on"}},

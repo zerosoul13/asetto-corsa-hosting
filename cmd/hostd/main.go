@@ -257,7 +257,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	}
 
 	ai := newAIDetector(cfg, contentState)
-	var launcher lifecycle.Adapter = inviteAdapter{Adapter: adapter, holder: invites}
+	rconLaunch := &rconAdapter{Adapter: inviteAdapter{Adapter: adapter, holder: invites}}
+	var launcher lifecycle.Adapter = rconLaunch
 	var offered *downloads
 	if cfg.serverCfg != "" {
 		offered = &downloads{cfgDir: filepath.Dir(cfg.serverCfg), inventory: scannedInventory(contentState, scanned), log: log}
@@ -294,7 +295,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	var stopPlayers func()
 	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
-	live, stopLive := startLive(ctx, cfg, applier, &opts, log)
+	live, stopLive := startLive(ctx, cfg, applier, sup, rconLaunch, &opts, log)
 	defer stopLive()
 	cfg.config = withLive(ctx, withAI(newConfigSource(cfg.serverCfg, applier), ai), live)
 	cfg.aiCopy = ai.Copy

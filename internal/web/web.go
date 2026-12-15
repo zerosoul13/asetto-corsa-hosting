@@ -101,7 +101,7 @@ type Options struct {
 	Platform      func() Platform      // nil reads as not configured
 	AI            AIControl            // nil hides the AI card
 	// Live reports the live-controls state for its card: on with the actions
-	// hostd can send, or off with the reason. nil hides the card.
+	// hostd can send, or off with the reason. nil, or an empty answer, hides the card.
 	Live func() agent.LiveControls
 }
 
@@ -242,8 +242,9 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		AI:            h.aiCard(),
 	}
 	if h.opts.Live != nil {
-		live := h.opts.Live()
-		data.Live = &live
+		if live := h.opts.Live(); live.Available || live.Reason != "" {
+			data.Live = &live // nothing to say, nothing shown
+		}
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
 	if h.opts.Downloads != nil {

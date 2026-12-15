@@ -62,7 +62,7 @@ func TestSetRconPortOnARunningServerWritesWithoutRestarting(t *testing.T) {
 
 func TestSetRconPortRefusals(t *testing.T) {
 	e := aiEnv(t, available)
-	for _, bad := range []int{0, -1, 65536} {
+	for _, bad := range []int{-1, 65536} {
 		if _, err := e.applier.SetRconPort(bad); err == nil {
 			t.Errorf("SetRconPort(%d) did not fail", bad)
 		}
@@ -105,5 +105,65 @@ func TestSetRconPortWhileAnApplyOwnsTheFiles(t *testing.T) {
 	}
 	if _, err := e.applier.SetRconPort(8082); !errors.Is(err, configapply.ErrBusy) {
 		t.Fatalf("err = %v, want ErrBusy while the restart runs", err)
+	}
+}
+
+func TestCloseRconPortTurnsRconOffAndKeepsEveryOtherByte(t *testing.T) {
+	e := aiEnv(t, available)
+	original := e.read("extra_cfg.yml")
+	if changed, err := e.applier.CloseRconPort(); err != nil || changed {
+		t.Fatalf("CloseRconPort on an off server = %t, %v; want a no-op", changed, err)
+	}
+	if !bytes.Equal(e.read("extra_cfg.yml"), original) {
+		t.Fatal("closing an off RCON changed the file")
+	}
+	e.setRcon(8082)
+	changed, err := e.applier.CloseRconPort()
+	if err != nil || !changed {
+		t.Fatalf("CloseRconPort = %t, %v", changed, err)
+	}
+	if !bytes.Equal(e.read("extra_cfg.yml"), original) {
+		t.Fatalf("extra_cfg.yml after closing differs from the original:\n%s", e.read("extra_cfg.yml"))
+	}
+	if p, _ := e.applier.RconPort(); p != 0 {
+		t.Fatalf("RconPort = %d", p)
+	}
+}
+
+func (e *env) setRcon(port int) {
+	e.t.Helper()
+	if _, err := e.applier.SetRconPort(port); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestCloseRconPortWritesEvenWhileAnApplyOwnsTheFiles(t *testing.T) {
+	e := aiEnv(t, available)
+	e.setRcon(8082)
+	e.running()
+	if _, err := e.applier.Apply(e.t.Context(), e.match("monza")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.applier.SetRconPort(0); !errors.Is(err, configapply.ErrBusy) {
+		t.Fatalf("SetRconPort err = %v, want ErrBusy while the restart runs", err)
+	}
+	if changed, err := e.applier.CloseRconPort(); err != nil || !changed {
+		t.Fatalf("CloseRconPort = %t, %v; want it to write", changed, err)
+	}
+	if p, _ := e.applier.RconPort(); p != 0 {
+		t.Fatalf("RconPort = %d", p)
+	}
+}
+
+func TestCloseRconPortNeedsTheExtraEditorAndFile(t *testing.T) {
+	if _, err := newEnv(t, configapply.Options{}).applier.CloseRconPort(); !errors.Is(err, configapply.ErrNoExtra) {
+		t.Fatalf("err = %v, want ErrNoExtra", err)
+	}
+	e := aiEnv(t, available)
+	if err := os.Remove(filepath.Join(e.dir, "extra_cfg.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.applier.CloseRconPort(); !errors.Is(err, configapply.ErrNoExtra) {
+		t.Fatalf("err = %v, want ErrNoExtra", err)
 	}
 }

@@ -9,10 +9,12 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/rcon"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
@@ -27,7 +29,17 @@ const liveTTL = time.Minute
 type rconStore interface {
 	RconPort() (int, error)
 	SetRconPort(port int) (bool, error)
+	CloseRconPort() (bool, error)
 }
+
+// liveClosedNotice is shown, logged and sent when hostd found RCON switched on
+// in extra_cfg.yml without proof that its port is closed, and turned it off.
+const liveClosedNotice = "Live controls turned off: RCON was enabled but the port is not proven closed; RconPort reset to 0, takes effect on the next restart."
+
+// liveRunningNotice is added when the server was already running: it may have
+// loaded the open RconPort, and only a restart closes it. hostd never restarts
+// the server on its own.
+const liveRunningNotice = " The running server may still have RCON open on port %d: restart it to close it."
 
 // liveControls decides whether hostd may send admin commands to the game
 // server over loopback RCON, and enables RCON only when it may.
@@ -43,7 +55,9 @@ type rconStore interface {
 // RCON handshake and dropped. It is never logged, stored, or put in a reason.
 type liveControls struct {
 	serverCfg string
-	port      int // -rcon-port; 0 means HTTP_PORT+1
+	enabled   bool        // -live-controls; without it hostd only keeps RCON closed
+	port      int         // -rcon-port; 0 means HTTP_PORT+1
+	running   func() bool // whether the game server is starting or running; nil reads as no
 	store     rconStore
 	log       *slog.Logger
 	guard     func(ctx context.Context, port int) reachability.RconVerdict
@@ -53,17 +67,19 @@ type liveControls struct {
 	mu       sync.Mutex
 	at       time.Time
 	cached   agent.LiveControls
+	notice   string // set once hostd closed RCON; cleared when live controls come on
 	warned   map[string]bool
 	guardAt  time.Time
 	guardFor int
 	verdict  reachability.RconVerdict
 }
 
-// newLiveControls returns live controls for cfg, or nil when they are off:
-// without -live-controls, without server_cfg.ini or without the applier that
-// edits extra_cfg.yml. nil changes nothing for an existing install.
+// newLiveControls returns the RCON controller for cfg, or nil without
+// server_cfg.ini or the applier that edits extra_cfg.yml. Without
+// -live-controls it still exists, to keep RCON closed: it never connects and
+// never turns RCON on, and it shows nothing unless it had to close RCON.
 func newLiveControls(cfg config, applier *configapply.Applier, log *slog.Logger) *liveControls {
-	if !cfg.liveControls || cfg.serverCfg == "" || applier == nil {
+	if cfg.serverCfg == "" || applier == nil {
 		return nil
 	}
 	guard := cfg.liveGuard
@@ -71,24 +87,46 @@ func newLiveControls(cfg config, applier *configapply.Applier, log *slog.Logger)
 		guard = reachability.NewRconGuard(cfg.Path).Check
 	}
 	return &liveControls{
-		serverCfg: cfg.serverCfg, port: cfg.rconPort, store: applier, log: log,
+		serverCfg: cfg.serverCfg, enabled: cfg.liveControls, port: cfg.rconPort, store: applier, log: log,
 		guard: guard, dial: rconDial, now: time.Now,
 	}
 }
 
-// startLive wires live controls into the screen options and starts enabling
-// them in the background, which can take a firewall read. It returns nil live
-// controls and a no-op stop when they are off. stop waits for the enabling to
-// end, which ctx's cancellation cuts short.
-func startLive(ctx context.Context, cfg config, applier *configapply.Applier, opts *web.Options, log *slog.Logger) (*liveControls, func()) {
+// startLive wires the RCON controller into the screen options, hooks it into
+// every server launch and starts securing RCON in the background, which can
+// take a firewall read. It returns nil and a no-op stop when there is no
+// controller. stop waits for the background step, which ctx's cancellation
+// cuts short.
+func startLive(ctx context.Context, cfg config, applier *configapply.Applier, sup interface{ Status() lifecycle.Snapshot }, launch *rconAdapter, opts *web.Options, log *slog.Logger) (*liveControls, func()) {
 	live := newLiveControls(cfg, applier, log)
 	if live == nil {
 		return nil, func() {}
 	}
+	live.running = func() bool {
+		s := sup.Status().State
+		return s == lifecycle.Running || s == lifecycle.Starting
+	}
+	launch.live.Store(live)
 	opts.Live = func() agent.LiveControls { return live.Capability(ctx) }
-	enabled := make(chan struct{})
-	go func() { live.Enable(ctx); close(enabled) }()
-	return live, func() { <-enabled }
+	secured := make(chan struct{})
+	go func() { live.Enable(ctx); close(secured) }()
+	return live, func() { <-secured }
+}
+
+// rconAdapter secures RCON before every launch of the game server, because
+// AssettoServer reads RconPort only at startup.
+type rconAdapter struct {
+	lifecycle.Adapter
+	live atomic.Pointer[liveControls]
+}
+
+func (a *rconAdapter) Launch(ctx context.Context) (lifecycle.Handle, error) {
+	if l := a.live.Load(); l != nil {
+		if err := l.BeforeStart(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return a.Adapter.Launch(ctx)
 }
 
 // rconDial logs in to RCON on loopback.
@@ -129,7 +167,7 @@ type prepared struct {
 
 // prepare runs the steps that need no change on disk: the password, the port
 // and the guard. A non-empty reason says why live controls cannot be on.
-func (l *liveControls) prepare(ctx context.Context) (prepared, string) {
+func (l *liveControls) prepare(ctx context.Context, fresh bool) (prepared, string) {
 	ports, err := reachability.LoadServerConfig(l.serverCfg)
 	if err != nil {
 		return prepared{}, off("server_cfg.ini could not be read").Reason
@@ -145,7 +183,7 @@ func (l *liveControls) prepare(ctx context.Context) (prepared, string) {
 	if err != nil {
 		return prepared{}, off("%s", err).Reason
 	}
-	if v := l.verdictFor(ctx, port); !v.OK {
+	if v := l.verdictFor(ctx, port, fresh); !v.OK {
 		return prepared{}, v.Reason
 	}
 	return prepared{port: port, password: password}, ""
@@ -162,10 +200,10 @@ func adminPasswordOf(path string) (string, error) {
 }
 
 // verdictFor is the guard's answer for port, reused for liveTTL.
-func (l *liveControls) verdictFor(ctx context.Context, port int) reachability.RconVerdict {
+func (l *liveControls) verdictFor(ctx context.Context, port int, fresh bool) reachability.RconVerdict {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.guardFor == port && l.now().Sub(l.guardAt) < liveTTL && !l.guardAt.IsZero() {
+	if !fresh && l.guardFor == port && l.now().Sub(l.guardAt) < liveTTL && !l.guardAt.IsZero() {
 		return l.verdict
 	}
 	v := l.guard(ctx, port)
@@ -185,26 +223,78 @@ func (l *liveControls) verdictFor(ctx context.Context, port int) reachability.Rc
 	return v
 }
 
-// Enable sets RconPort in extra_cfg.yml when the guard passes and the password
-// is set, and reports whether it changed the file. A non-empty reason says why
-// it did not. The server picks the change up at its next restart.
+// Enable makes extra_cfg.yml match what is proven. When live controls are on
+// and the guard passes it sets RconPort (taking effect at the next restart);
+// when they are off, or anything is unproven, it sets RconPort to 0 if it
+// was not. It reports whether it turned RCON on, and the reason when it is
+// not on.
 func (l *liveControls) Enable(ctx context.Context) (changed bool, reason string) {
-	p, reason := l.prepare(ctx)
+	changed, reason, _ = l.secure(ctx, false)
+	return changed, reason
+}
+
+// BeforeStart runs before the game server launches. It always rechecks the
+// guard, and returns an error, which stops the launch, only when live controls
+// are on and RCON could not be proven closed or turned off.
+func (l *liveControls) BeforeStart(ctx context.Context) error {
+	_, _, err := l.secure(ctx, true)
+	if err != nil && !l.enabled {
+		l.log.Warn("could not check RconPort before starting; starting anyway because live controls are off", "error", err)
+		return nil
+	}
+	return err
+}
+
+// secure is the one decision about RconPort. err is set only when RCON may be
+// open and hostd could not close it.
+func (l *liveControls) secure(ctx context.Context, starting bool) (changed bool, reason string, err error) {
+	if !l.enabled {
+		return false, "", l.closeRcon("live controls are off", starting)
+	}
+	p, reason := l.prepare(ctx, true)
 	if reason != "" {
 		l.log.Warn("live controls off", "reason", reason)
-		return false, reason
+		return false, reason, l.closeRcon(reason, starting)
 	}
-	changed, err := l.store.SetRconPort(p.port)
+	changed, err = l.store.SetRconPort(p.port)
 	if err != nil {
 		reason = off("%s", extraProblem(err)).Reason
 		l.log.Warn("live controls off", "reason", reason)
-		return false, reason
+		return false, reason, nil // nothing was written, so RCON is no more open than before
 	}
 	if changed {
 		l.reset()
 		l.log.Info("RconPort set in extra_cfg.yml; live controls turn on after the next server restart", "port", p.port)
 	}
-	return changed, ""
+	return changed, "", nil
+}
+
+// closeRcon sets RconPort to 0 when it is not, and remembers to say so. No
+// extra_cfg.yml means no RCON to close. An error means RCON may be open.
+func (l *liveControls) closeRcon(why string, starting bool) error {
+	was, err := l.store.RconPort()
+	switch {
+	case errors.Is(err, configapply.ErrNoExtra):
+		return nil
+	case err != nil:
+		l.log.Error("cannot read RconPort, so RCON cannot be proven closed", "error", err)
+		return err
+	case was == 0:
+		return nil
+	}
+	if _, err := l.store.CloseRconPort(); err != nil {
+		l.log.Error("cannot reset RconPort to 0; RCON may open at the next restart", "error", err, "port", was)
+		return err
+	}
+	notice := liveClosedNotice
+	if !starting && l.running != nil && l.running() {
+		notice += fmt.Sprintf(liveRunningNotice, was)
+	}
+	l.mu.Lock()
+	l.notice, l.at = notice, time.Time{}
+	l.mu.Unlock()
+	l.log.Warn("live controls turned off: RconPort reset to 0", "reason", why, "port", was)
+	return nil
 }
 
 func (l *liveControls) reset() {
@@ -240,9 +330,14 @@ func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 }
 
 func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
-	p, reason := l.prepare(ctx)
+	if !l.enabled {
+		_ = l.closeRcon("live controls are off", false)
+		return agent.LiveControls{Reason: l.noticeOr("")}
+	}
+	p, reason := l.prepare(ctx, false)
 	if reason != "" {
-		return agent.LiveControls{Reason: reason}
+		_ = l.closeRcon(reason, false)
+		return agent.LiveControls{Reason: l.noticeOr(reason)}
 	}
 	set, err := l.store.RconPort()
 	switch {
@@ -261,11 +356,25 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 		return off("cannot connect to RCON on port %d; restart the server so it picks up RconPort", p.port)
 	}
 	_ = conn.Close()
+	l.mu.Lock()
+	l.notice = ""
+	l.mu.Unlock()
 	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions)}
 }
 
+// noticeOr is the notice that RCON was closed, when there is one, else reason.
+func (l *liveControls) noticeOr(reason string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.notice != "" {
+		return l.notice
+	}
+	return reason
+}
+
 // withLive adds the live-controls capability to what src reports. A nil src
-// stays nil, and a nil live leaves the frame as an older hostd sends it.
+// stays nil, and a nil live, or one that is off with nothing to report, leaves
+// the frame as an older hostd sends it.
 func withLive(ctx context.Context, src func() (agent.Config, bool), live *liveControls) func() (agent.Config, bool) {
 	if src == nil {
 		return nil
@@ -276,6 +385,9 @@ func withLive(ctx context.Context, src func() (agent.Config, bool), live *liveCo
 			return cfg, ok
 		}
 		c := live.Capability(ctx)
+		if !live.enabled && c.Reason == "" {
+			return cfg, ok // not asked for and nothing to report: an older hostd's frame
+		}
 		cfg.Live = &c
 		cfg = cfg.Bounded()
 		return cfg, cfg.Validate() == nil

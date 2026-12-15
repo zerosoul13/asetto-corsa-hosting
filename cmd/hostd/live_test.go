@@ -18,6 +18,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/process"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/rcon"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
@@ -65,7 +66,7 @@ func newLiveEnv(t *testing.T, admin string) *liveEnv {
 
 func (e *liveEnv) controls(flagPort int) *liveControls {
 	return &liveControls{
-		serverCfg: e.cfg, port: flagPort, store: e.applier, log: e.log,
+		serverCfg: e.cfg, enabled: true, port: flagPort, store: e.applier, log: e.log,
 		guard: func(context.Context, int) reachability.RconVerdict { e.guardN++; return e.verdict },
 		dial: func(_ context.Context, port int, password string) (io.Closer, error) {
 			e.dialN++
@@ -147,17 +148,200 @@ func (e *liveEnv) setRcon(port int) {
 	}
 }
 
-func TestLiveControlsGuardFailureWithRconPortSetNeverConnects(t *testing.T) {
+func TestLiveControlsGuardFailureWithRconPortSetNeverConnectsAndResetsIt(t *testing.T) {
 	e := newLiveEnv(t, rconSecret)
 	e.setRcon(8083)
 	e.verdict = reachability.RconVerdict{Reason: "Live controls off: RCON port 8083 cannot be proven closed"}
 	lc := e.controls(0)
-	if got := lc.Capability(t.Context()); got.Available || e.dialN != 0 || got.Reason != e.verdict.Reason {
-		t.Fatalf("capability = %+v, dials = %d", got, e.dialN)
+	got := lc.Capability(t.Context())
+	if got.Available || e.dialN != 0 || got.Reason != liveClosedNotice {
+		t.Fatalf("capability = %+v, dials = %d; want the closed notice", got, e.dialN)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d, want 0 after the guard failed", port)
+	}
+	if !strings.Contains(e.logs.String(), `"level":"WARN"`) || !strings.Contains(e.logs.String(), "RconPort reset to 0") {
+		t.Fatalf("no warning logged:\n%s", e.logs.String())
+	}
+	e.now = e.now.Add(liveTTL + time.Second)
+	if again := lc.Capability(t.Context()); again.Reason != liveClosedNotice {
+		t.Fatalf("the notice did not stay: %+v", again)
 	}
 	if changed, reason := lc.Enable(t.Context()); changed || reason != e.verdict.Reason {
 		t.Fatalf("Enable = %t, %q", changed, reason)
 	}
+}
+
+func TestRconPortIsResetWhenTheGuardFailsAfterItWasOn(t *testing.T) {
+	// Live controls worked; then firewall.ps1 -Remove or ufw disable.
+	e := newLiveEnv(t, rconSecret)
+	lc := e.controls(0)
+	lc.Enable(t.Context())
+	e.setRcon(8083)
+	if got := lc.Capability(t.Context()); !got.Available {
+		t.Fatalf("capability = %+v, want available", got)
+	}
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: RCON port 8083 is reachable from the tailnet (no Windows Firewall block rule for every network profile)"}
+	e.now = e.now.Add(liveTTL + time.Second)
+	if got := lc.Capability(t.Context()); got.Available || got.Reason != liveClosedNotice {
+		t.Fatalf("capability = %+v", got)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d", port)
+	}
+	// Back to proven: live controls turn on again after hostd sets it and a restart.
+	e.verdict = reachability.RconVerdict{OK: true}
+	lc.Enable(t.Context())
+	e.now = e.now.Add(liveTTL + time.Second)
+	if got := lc.Capability(t.Context()); !got.Available || got.Reason != "" {
+		t.Fatalf("capability = %+v, want available with no stale notice", got)
+	}
+}
+
+func TestRconPortIsResetWithoutTheFlag(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	lc := e.controls(0)
+	lc.enabled = false
+	if changed, reason := lc.Enable(t.Context()); changed || reason != "" {
+		t.Fatalf("Enable = %t, %q", changed, reason)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d, want 0: RCON set by hand stays open without -live-controls", port)
+	}
+	if e.guardN != 0 || e.dialN != 0 {
+		t.Fatalf("guard ran %d times and dial %d without -live-controls", e.guardN, e.dialN)
+	}
+	if got := lc.Capability(t.Context()); got.Available || got.Reason != liveClosedNotice {
+		t.Fatalf("capability = %+v", got)
+	}
+	cfg, _ := withLive(t.Context(), newConfigSource(e.cfg, e.applier), lc)()
+	if cfg.Live == nil || cfg.Live.Reason != liveClosedNotice {
+		t.Fatalf("frame live = %+v, want the notice", cfg.Live)
+	}
+}
+
+func TestWithoutTheFlagAndNothingToCloseHostdSaysNothing(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	lc := e.controls(0)
+	lc.enabled = false
+	lc.Enable(t.Context())
+	if got := lc.Capability(t.Context()); got.Available || got.Reason != "" {
+		t.Fatalf("capability = %+v, want nothing", got)
+	}
+	if cfg, _ := withLive(t.Context(), newConfigSource(e.cfg, e.applier), lc)(); cfg.Live != nil {
+		t.Fatalf("frame live = %+v; an install without -live-controls sends nothing", cfg.Live)
+	}
+	_ = os.Remove(filepath.Join(e.dir, "extra_cfg.yml"))
+	if _, _, err := lc.secure(t.Context(), false); err != nil {
+		t.Fatalf("no extra_cfg.yml is nothing to close: %v", err)
+	}
+}
+
+func TestResetWhileTheServerRunsSaysARestartClosesIt(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: RCON port 8083 cannot be proven closed"}
+	lc := e.controls(0)
+	lc.running = func() bool { return true }
+	got := lc.Capability(t.Context())
+	if !strings.HasPrefix(got.Reason, liveClosedNotice) || !strings.Contains(got.Reason, "restart it to close it") || !strings.Contains(got.Reason, "8083") {
+		t.Fatalf("reason = %q", got.Reason)
+	}
+	if len(got.Reason) > agent.MaxLiveReasonBytes {
+		t.Fatalf("reason is %d bytes, over the %d bound", len(got.Reason), agent.MaxLiveReasonBytes)
+	}
+}
+
+func TestBeforeStartClosesRconAndRefusesWhenItCannot(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: RCON port 8083 cannot be proven closed"}
+	lc := e.controls(0)
+	lc.running = func() bool { return true }
+	if err := lc.BeforeStart(t.Context()); err != nil {
+		t.Fatalf("BeforeStart = %v", err)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d before the launch", port)
+	}
+	if strings.Contains(lc.noticeOr(""), "running server") {
+		t.Fatal("a start must not claim a running server has RCON open")
+	}
+	if e.guardN != 1 {
+		t.Fatalf("guard ran %d times", e.guardN)
+	}
+	// A cached verdict is not good enough before a start.
+	if err := lc.BeforeStart(t.Context()); err != nil || e.guardN != 2 {
+		t.Fatalf("BeforeStart = %v, guard runs = %d; want a fresh check each launch", err, e.guardN)
+	}
+
+	// RCON open and not closable: unreadable extra_cfg.yml.
+	e = newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: x"}
+	lc = e.controls(0)
+	lc.store = brokenStore{e.applier}
+	if err := lc.BeforeStart(t.Context()); err == nil {
+		t.Fatal("the launch went ahead with RCON open and unclosable")
+	}
+	lc.enabled = false
+	if err := lc.BeforeStart(t.Context()); err != nil {
+		t.Fatalf("without -live-controls an unreadable extra_cfg.yml must not block the start: %v", err)
+	}
+}
+
+// brokenStore reads RconPort fine but cannot write.
+type brokenStore struct{ *configapply.Applier }
+
+func (brokenStore) CloseRconPort() (bool, error) { return false, errors.New("disk full") }
+
+type unreadableStore struct{ *configapply.Applier }
+
+func (unreadableStore) RconPort() (int, error) { return 0, errors.New("extra_cfg.yml cannot be read") }
+
+func TestCloseFailuresAreReported(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: x"}
+	lc := e.controls(0)
+	lc.store = unreadableStore{e.applier}
+	if _, _, err := lc.secure(t.Context(), false); err == nil {
+		t.Fatal("an unreadable RconPort was treated as closed")
+	}
+	if !strings.Contains(e.logs.String(), "cannot be proven closed") {
+		t.Fatalf("no error logged:\n%s", e.logs.String())
+	}
+}
+
+func TestRconAdapterChecksBeforeLaunchingAndRefusesOnFailure(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	e.verdict = reachability.RconVerdict{Reason: "Live controls off: x"}
+	inner := &fakeLaunchAdapter{}
+	a := &rconAdapter{Adapter: inner}
+	if _, err := a.Launch(t.Context()); err != nil || inner.launches != 1 {
+		t.Fatalf("no controller: err %v, launches %d", err, inner.launches)
+	}
+	lc := e.controls(0)
+	a.live.Store(lc)
+	if _, err := a.Launch(t.Context()); err != nil || inner.launches != 2 {
+		t.Fatalf("Launch = %v, launches %d", err, inner.launches)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d when the server launched", port)
+	}
+	e.setRcon(8083)
+	lc.store = brokenStore{e.applier}
+	if _, err := a.Launch(t.Context()); err == nil || inner.launches != 2 {
+		t.Fatalf("Launch = %v, launches %d; the server must not start with RCON open", err, inner.launches)
+	}
+}
+
+type fakeLaunchAdapter struct{ launches int }
+
+func (f *fakeLaunchAdapter) Launch(context.Context) (lifecycle.Handle, error) {
+	f.launches++
+	return nil, nil
 }
 
 func TestLiveControlsEnableRefusals(t *testing.T) {
@@ -319,8 +503,8 @@ func TestChooseRconPort(t *testing.T) {
 
 func TestNewLiveControlsIsOffUnlessAsked(t *testing.T) {
 	e := newLiveEnv(t, rconSecret)
-	if newLiveControls(config{serverCfg: e.cfg}, e.applier, e.log) != nil {
-		t.Fatal("live controls are on without -live-controls")
+	if lc := newLiveControls(config{serverCfg: e.cfg}, e.applier, e.log); lc == nil || lc.enabled {
+		t.Fatalf("without -live-controls: %+v; want a controller that only keeps RCON closed", lc)
 	}
 	if newLiveControls(config{liveControls: true}, e.applier, e.log) != nil {
 		t.Fatal("live controls are on without a server_cfg.ini")
@@ -329,7 +513,7 @@ func TestNewLiveControlsIsOffUnlessAsked(t *testing.T) {
 		t.Fatal("live controls are on without an applier")
 	}
 	lc := newLiveControls(config{liveControls: true, serverCfg: e.cfg, rconPort: 8090, Config: process.Config{Path: filepath.Join(e.dir, "AssettoServer.exe")}}, e.applier, e.log)
-	if lc == nil || lc.port != 8090 || lc.guard == nil || lc.dial == nil || lc.store == nil {
+	if lc == nil || !lc.enabled || lc.port != 8090 || lc.guard == nil || lc.dial == nil || lc.store == nil {
 		t.Fatalf("live controls = %+v", lc)
 	}
 }
@@ -453,28 +637,34 @@ func TestTheRconPortIsNotInTheJoinFrameOrReachabilityChecks(t *testing.T) {
 
 func TestStartLiveWiresTheScreenAndKeepsRconOffWhenTheGuardFails(t *testing.T) {
 	e := newLiveEnv(t, rconSecret)
+	sup := hostdSupervisor(t)
+	launch := &rconAdapter{Adapter: &fakeLaunchAdapter{}}
 	var opts web.Options
-	live, stop := startLive(t.Context(), config{serverCfg: e.cfg}, e.applier, &opts, e.log)
+	live, stop := startLive(t.Context(), config{liveControls: true}, nil, sup, launch, &opts, e.log)
 	stop()
 	if live != nil || opts.Live != nil {
-		t.Fatal("live controls were wired without -live-controls")
+		t.Fatal("wired without an applier")
 	}
 	cfg := config{liveControls: true, serverCfg: e.cfg, Config: process.Config{Path: filepath.Join(e.dir, "AssettoServer.exe")}}
 	cfg.liveGuard = func(context.Context, int) reachability.RconVerdict {
 		return reachability.RconVerdict{Reason: "Live controls off: RCON port 8083 cannot be proven closed"}
 	}
-	live, stop = startLive(t.Context(), cfg, e.applier, &opts, e.log)
-	stop() // the background Enable has finished
-	if live == nil || opts.Live == nil {
+	e.setRcon(8083)
+	live, stop = startLive(t.Context(), cfg, e.applier, sup, launch, &opts, e.log)
+	stop() // the background step has finished
+	if live == nil || opts.Live == nil || launch.live.Load() != live || live.running == nil {
 		t.Fatal("live controls were not wired")
+	}
+	if live.running() {
+		t.Fatal("a stopped supervisor reads as running")
+	}
+	if got := opts.Live(); got.Available || got.Reason != liveClosedNotice {
+		t.Fatalf("screen state = %+v, want the closed notice", got)
+	}
+	if port, _ := e.applier.RconPort(); port != 0 {
+		t.Fatalf("RconPort = %d: RCON stayed on without proof the port is closed", port)
 	}
 	if real := newLiveControls(config{liveControls: true, serverCfg: e.cfg}, e.applier, e.log); real.guard == nil {
 		t.Fatal("no default guard")
-	}
-	if got := opts.Live(); got.Available || got.Reason != "Live controls off: RCON port 8083 cannot be proven closed" {
-		t.Fatalf("screen state = %+v, want off with a reason", got)
-	}
-	if port, _ := e.applier.RconPort(); port != 0 {
-		t.Fatalf("RconPort = %d: RCON was switched on without proof the port is closed", port)
 	}
 }

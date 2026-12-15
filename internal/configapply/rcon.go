@@ -36,7 +36,7 @@ func (a *Applier) RconPort() (int, error) {
 	return port, nil
 }
 
-// SetRconPort sets RconPort in extra_cfg.yml, keeping every other line, and
+// SetRconPort sets RconPort (0 turns RCON off) in extra_cfg.yml, keeping every other line, and
 // reports whether the file changed. It goes through the same Save as an apply,
 // under the same lock, so the previous files are kept as .bak, Restore and the
 // config version behave as for any change, and an apply in flight returns
@@ -44,7 +44,7 @@ func (a *Applier) RconPort() (int, error) {
 // start, so the change takes effect on the next restart, which the owner
 // starts through the usual restart guard.
 func (a *Applier) SetRconPort(port int) (bool, error) {
-	if port < 1 || port > 65535 {
+	if port < 0 || port > 65535 {
 		return false, fmt.Errorf("RCON port %d is out of range", port)
 	}
 	if a.opts.ParseExtra == nil {
@@ -74,6 +74,9 @@ func (a *Applier) saveRcon(port int) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
 	}
+	if cur, ok := editor.GetInt(rconKey); port == 0 && (!ok || cur == 0) {
+		return false, nil // already off: do not add a key just to say so
+	}
 	if err := editor.SetInt(rconKey, port); err != nil {
 		return false, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
 	}
@@ -87,4 +90,22 @@ func (a *Applier) saveRcon(port int) (bool, error) {
 	}
 	a.opts.Log.Info("config saved", "change", "rcon port", "state", a.sup.Status().State.String())
 	return true, nil
+}
+
+// CloseRconPort sets RconPort to 0 so the next start of AssettoServer does not
+// open RCON, and reports whether the file changed. It is SetRconPort(0) with
+// one difference: when an apply owns the files it writes anyway instead of
+// returning ErrBusy. hostd calls it from inside the server's launch, which an
+// apply's restart reaches only after its own save, so no other write is in
+// flight; refusing would leave RCON open or block the start.
+func (a *Applier) CloseRconPort() (bool, error) {
+	if a.opts.ParseExtra == nil {
+		return false, ErrNoExtra
+	}
+	if a.acquire() {
+		changed, err := a.saveRcon(0)
+		a.release(Report{})
+		return changed, err
+	}
+	return a.saveRcon(0)
 }
