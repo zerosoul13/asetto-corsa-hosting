@@ -76,7 +76,7 @@ foreach ($line in Get-Content -LiteralPath $cfg) {
 }
 
 if ($PSBoundParameters.ContainsKey('Rcon')) {
-    if ($Rcon -lt 1 -or $Rcon -gt 65535) { throw "-Rcon is $Rcon: it must be a number from 1 to 65535." }
+    if ($Rcon -lt 1 -or $Rcon -gt 65535) { throw "-Rcon is ${Rcon}: it must be a number from 1 to 65535." }
     if ($ports.Values -contains $Rcon) {
         throw "-Rcon $Rcon is one of the game ports in $cfg. RCON needs a port of its own."
     }

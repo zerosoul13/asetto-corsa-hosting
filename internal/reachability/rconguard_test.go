@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -332,5 +333,28 @@ func TestFirewallScriptBlocksRconAndNeverAllowsIt(t *testing.T) {
 	}
 	if strings.Contains(rest, "$Rcon") {
 		t.Errorf("the Allow rules refer to the RCON port:\n%s", rest)
+	}
+}
+
+// TestWindowsScriptsHaveNoDriveQualifiedVariables guards a PowerShell parse
+// error no Linux CI run sees: inside a double-quoted string, "$Rcon:" reads as
+// a drive-qualified variable and the whole script fails to parse. Write
+// "${Rcon}:" instead.
+func TestWindowsScriptsHaveNoDriveQualifiedVariables(t *testing.T) {
+	scripts, err := filepath.Glob(filepath.Join("..", "..", "deploy", "windows", "*.ps1"))
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("no scripts found: %v", err)
+	}
+	bad := regexp.MustCompile(`"[^"\n]*\$[A-Za-z_][A-Za-z0-9_]*:[^"\n]*"`)
+	for _, path := range scripts {
+		data, err := os.ReadFile(path) //nolint:gosec // G304: a repository file.
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if m := bad.FindString(line); m != "" && !strings.Contains(m, "$env:") && !strings.Contains(m, "$script:") {
+				t.Errorf("%s:%d: %s is a drive-qualified variable in PowerShell; use ${name}:", filepath.Base(path), i+1, m)
+			}
+		}
 	}
 }
