@@ -65,21 +65,27 @@ func (e extraFileEditor) PluginScalar(tag, key string) (string, bool) {
 	return v.AsString()
 }
 
+// pluginValue converts a Go scalar to the extracfg value that writes it.
+func pluginValue(v any) (extracfg.Value, error) {
+	switch x := v.(type) {
+	case bool:
+		return extracfg.Bool(x), nil
+	case int:
+		return extracfg.Int(x), nil
+	case float64:
+		return extracfg.Float(x), nil
+	case string:
+		return extracfg.String(x), nil
+	}
+	return extracfg.Value{}, fmt.Errorf("unsupported plugin value %T", v)
+}
+
 // SetPluginScalar writes a bool, int or string. A plugin document that does
 // not exist yet is created with that one key.
 func (e extraFileEditor) SetPluginScalar(tag, key string, v any) error {
-	var val extracfg.Value
-	switch x := v.(type) {
-	case bool:
-		val = extracfg.Bool(x)
-	case int:
-		val = extracfg.Int(x)
-	case float64:
-		val = extracfg.Float(x)
-	case string:
-		val = extracfg.String(x)
-	default:
-		return fmt.Errorf("unsupported plugin value %T", v)
+	val, err := pluginValue(v)
+	if err != nil {
+		return err
 	}
 	if _, err := e.f.PluginDoc(tag); err != nil {
 		if !errors.Is(err, extracfg.ErrNotFound) {

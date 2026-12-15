@@ -304,3 +304,25 @@ func TestAIIsRefusedWithoutAnExtraCfgAndNeverCreatesOne(t *testing.T) {
 		t.Fatal("a refused apply created extra_cfg.yml")
 	}
 }
+
+func TestSetPluginScalarWritesEachScalarKindAndRefusesTheRest(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "extracfg", "testdata", "extra_cfg.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor, err := configapply.ParseExtraFile(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, v := range map[string]any{"B": true, "I": 7, "F": 1.5, "S": "text"} {
+		if err = editor.SetPluginScalar("!RubberbandConfiguration", key, v); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if got, ok := editor.PluginScalar("!RubberbandConfiguration", key); !ok || got == "" {
+			t.Errorf("%s was not written", key)
+		}
+	}
+	if err = editor.SetPluginScalar("!RubberbandConfiguration", "X", []int{1}); err == nil || !strings.Contains(err.Error(), "unsupported plugin value") {
+		t.Fatalf("a slice was accepted: %v", err)
+	}
+}

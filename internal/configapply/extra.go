@@ -105,16 +105,28 @@ func writeAI(e ExtraEditor, ai *servercfg.AISetup) error {
 	if err := e.SetBool("EnableAi", true); err != nil {
 		return err
 	}
-	if plugins := e.Plugins(); !slices.Contains(plugins, pluginName) {
-		if err := e.SetPlugins(append(slices.Clone(plugins), pluginName)); err != nil {
-			return err
-		}
+	if err := enablePlugin(e); err != nil {
+		return err
 	}
 	if !wasOn {
 		if err := writeRaceParams(e); err != nil {
 			return err
 		}
 	}
+	return writePluginConfig(e, ai)
+}
+
+// enablePlugin adds the plugin to EnablePlugins, keeping the others.
+func enablePlugin(e ExtraEditor) error {
+	plugins := e.Plugins()
+	if slices.Contains(plugins, pluginName) {
+		return nil
+	}
+	return e.SetPlugins(append(slices.Clone(plugins), pluginName))
+}
+
+// writePluginConfig writes the plugin's own configuration document for ai.
+func writePluginConfig(e ExtraEditor, ai *servercfg.AISetup) error {
 	for _, kv := range []struct {
 		key string
 		v   any
@@ -157,12 +169,16 @@ func removeAI(e ExtraEditor) error {
 			return err
 		}
 	}
-	if plugins := e.Plugins(); slices.Contains(plugins, pluginName) {
-		if err := e.SetPlugins(slices.DeleteFunc(slices.Clone(plugins), func(n string) bool { return n == pluginName })); err != nil {
-			return err
-		}
+	return disablePlugin(e)
+}
+
+// disablePlugin takes the plugin out of EnablePlugins, keeping the others.
+func disablePlugin(e ExtraEditor) error {
+	plugins := e.Plugins()
+	if !slices.Contains(plugins, pluginName) {
+		return nil
 	}
-	return nil
+	return e.SetPlugins(slices.DeleteFunc(slices.Clone(plugins), func(n string) bool { return n == pluginName }))
 }
 
 // readAI fills the difficulty and overtaking of ai from extra_cfg.yml. It
@@ -218,12 +234,18 @@ func (a *Applier) openExtra(m servercfg.Match) (ExtraEditor, []byte, error) {
 	}
 	editor, err := a.opts.ParseExtra(data)
 	if err != nil {
-		if m.AI == nil {
-			return nil, nil, nil // an extra_cfg.yml we cannot read has no AI of ours to undo
-		}
-		return nil, nil, problem("extra_cfg.yml cannot be edited: " + err.Error())
+		return nil, nil, unreadableExtra(m, err)
 	}
 	return editor, data, nil
+}
+
+// unreadableExtra is the outcome of an extra_cfg.yml that does not parse: a
+// problem when AI is asked for, nothing to do when it is not.
+func unreadableExtra(m servercfg.Match, err error) error {
+	if m.AI == nil {
+		return nil // no AI of ours to undo
+	}
+	return problem("extra_cfg.yml cannot be edited: " + err.Error())
 }
 
 // sameAIPlace says AI, track and layout are all as they are now.
@@ -275,27 +297,32 @@ func (a *Applier) aiOwned(server *servercfg.Server) bool {
 	if server.AISlotCount() == 0 {
 		return true
 	}
+	editor, ok := a.diskExtra()
+	return ok && slices.Contains(editor.Plugins(), pluginName)
+}
+
+// diskExtra parses the extra_cfg.yml on disk; false when it cannot be read or parsed.
+func (a *Applier) diskExtra() (ExtraEditor, bool) {
+	if a.opts.ParseExtra == nil {
+		return nil, false
+	}
 	data, err := readOptional(a.opts.Dir, extraFile)
-	if err != nil || a.opts.ParseExtra == nil {
-		return false
+	if err != nil {
+		return nil, false
 	}
 	editor, err := a.opts.ParseExtra(data)
-	return err == nil && slices.Contains(editor.Plugins(), pluginName)
+	return editor, err == nil
 }
 
 // currentAI is the AI of the files on disk: the slots from entry_list.ini with
 // the difficulty and overtaking from extra_cfg.yml, or nil when extra_cfg.yml
 // does not have AI on.
 func (a *Applier) currentAI(slots *servercfg.AISetup) *servercfg.AISetup {
-	if slots == nil || a.opts.ParseExtra == nil {
+	if slots == nil {
 		return nil
 	}
-	data, err := readOptional(a.opts.Dir, extraFile)
-	if err != nil {
-		return nil
-	}
-	editor, err := a.opts.ParseExtra(data)
-	if err != nil {
+	editor, ok := a.diskExtra()
+	if !ok {
 		return nil
 	}
 	ai := *slots

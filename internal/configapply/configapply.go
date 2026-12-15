@@ -361,6 +361,11 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 		return notApplied("hostd is shutting down; the config is saved but the server was not started.")
 	}
 	log.Info("config saved; starting the server")
+	return a.start(ctx, log, restore)
+}
+
+// start runs Start and waits for the server to reach Running.
+func (a *Applier) start(ctx context.Context, log *slog.Logger, restore bool) Report {
 	if _, err := a.sup.Start(ctx); err != nil {
 		return Report{Phase: RestartFailed, Restore: restore, Detail: "Could not start the server: " + err.Error() + "."}
 	}
