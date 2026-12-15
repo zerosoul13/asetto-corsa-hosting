@@ -23,6 +23,7 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 | Reachability check | Says which port or firewall rule is blocking players, and how to fix it. On Windows it also reads Windows Firewall and points at [`deploy/windows/firewall.ps1`](deploy/windows/README.md). |
 | Content inventory | Lists installed cars and tracks as official (Kunos), third-party, or do-not-share. |
 | Match setup | Edit track, cars and sessions from the screen; the server restarts safely around the change. |
+| AI opponents | AI cars that race you, with five difficulties, using the separately installed RubberbandPlugin (AssettoServer 0.0.54). See [Race against AI](docs/race-against-ai.md). |
 | Remote admin | The admin screen over Tailscale, behind a password. |
 | Linux install | `deploy/linux/install.sh` installs `hostd` and AssettoServer as a systemd service. See [Deploy to an existing Linux server](deploy/linux/README.md). |
 | Monitoring | Prometheus metrics for server starts, stops and time to ready. |
