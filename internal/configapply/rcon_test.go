@@ -307,3 +307,22 @@ func TestCloseRconPortNeedsTheExtraEditorAndFile(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoExtra", err)
 	}
 }
+
+func TestRconPortsAtTheEdgesOfTheRange(t *testing.T) {
+	e := aiEnv(t, available)
+	if changed, err := e.applier.SetRconPort(65535); err != nil || !changed {
+		t.Fatalf("SetRconPort(65535) = %t, %v; the highest port must be accepted", changed, err)
+	}
+	marker := filepath.Join(e.dir, ".hostd-rcon")
+	for _, tc := range []struct {
+		text string
+		want int
+	}{{"1", 1}, {"65535", 65535}, {"65536", 0}} {
+		if err := os.WriteFile(marker, []byte(tc.text+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.applier.RconOwned(); got != tc.want {
+			t.Errorf("marker %q: RconOwned = %d, want %d", tc.text, got, tc.want)
+		}
+	}
+}
