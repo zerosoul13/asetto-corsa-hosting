@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -99,6 +100,9 @@ type Options struct {
 	Downloads     func() DownloadsView // nil hides the downloads list
 	Platform      func() Platform      // nil reads as not configured
 	AI            AIControl            // nil hides the AI card
+	// Live reports the live-controls state for its card: on with the actions
+	// hostd can send, or off with the reason. nil hides the card.
+	Live func() agent.LiveControls
 }
 
 //go:embed templates static
@@ -221,6 +225,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		SetupSet      bool
 		Downloads     *DownloadsView
 		AI            *aiCard
+		Live          *agent.LiveControls
 	}{
 		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
@@ -235,6 +240,10 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		ContentSet:    h.opts.Content != nil,
 		SetupSet:      h.opts.Setup != nil,
 		AI:            h.aiCard(),
+	}
+	if h.opts.Live != nil {
+		live := h.opts.Live()
+		data.Live = &live
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
 	if h.opts.Downloads != nil {
