@@ -41,6 +41,9 @@ type Config struct {
 	// AI says whether the server can race AI. Absent from an older hostd,
 	// which appd treats as not available.
 	AI *AICapability `json:"ai,omitempty"`
+	// Live says whether hostd can run admin commands on the server. Absent
+	// from an older hostd, and from one not asked to offer live controls.
+	Live *LiveControls `json:"live_controls,omitempty"`
 }
 
 // ConfigOutcome is how the last config change ended on the host.
@@ -67,6 +70,11 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
+	if c.Live != nil {
+		if err := c.Live.Validate(); err != nil {
+			return err
+		}
+	}
 	return ValidateMatch(c.Match)
 }
 
@@ -86,6 +94,10 @@ func (c Config) Bounded() Config {
 	if c.AI != nil {
 		ai := c.AI.Bounded()
 		c.AI = &ai
+	}
+	if c.Live != nil {
+		live := c.Live.Bounded()
+		c.Live = &live
 	}
 	return c
 }
