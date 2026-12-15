@@ -32,6 +32,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/ui"
 )
 
 // Lifecycle is the supervisor the screen reads and commands.
@@ -146,6 +147,9 @@ func NewHandler(sup Lifecycle, opts Options) http.Handler {
 	h.mux.HandleFunc("GET /config", h.configPage)
 	h.mux.HandleFunc("POST /config/apply", h.applyConfig)
 	h.mux.HandleFunc("POST /config/restore", h.restoreConfig)
+	for _, name := range ui.Sheets {
+		h.mux.Handle("GET /static/"+name, ui.Handler(name))
+	}
 	h.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	return h
 }

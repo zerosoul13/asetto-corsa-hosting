@@ -351,6 +351,11 @@ func TestPagesLoadNothingFromOutsideAndRunNoInlineCode(t *testing.T) {
 				t.Errorf("%s: script that is not an embedded file: %s", p, m[0])
 			}
 		}
+		for _, sheet := range []string{"tokens.css", "base.css", "portal.css"} {
+			if !strings.Contains(body, `<link rel="stylesheet" href="/portal/static/`+sheet+`">`) {
+				t.Errorf("%s does not link %s", p, sheet)
+			}
+		}
 		if regexp.MustCompile(`(?i)\son[a-z]+\s*=`).MatchString(body) || strings.Contains(body, " style=") || strings.Contains(body, "<style") {
 			t.Errorf("%s: inline handler or style", p)
 		}
@@ -532,7 +537,7 @@ func TestSignedInNameIsEscaped(t *testing.T) {
 
 func TestStaticAssetsAreServedWithoutSignIn(t *testing.T) {
 	e := newEnv(t, false)
-	for path, ctype := range map[string]string{"/portal/static/portal.css": "text/css", "/portal/static/htmx.min.js": "text/javascript"} {
+	for path, ctype := range map[string]string{"/portal/static/portal.css": "text/css", "/portal/static/tokens.css": "text/css", "/portal/static/base.css": "text/css", "/portal/static/htmx.min.js": "text/javascript"} {
 		rec := e.serve(http.MethodGet, path, nil, "")
 		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), ctype) {
 			t.Errorf("%s = %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
