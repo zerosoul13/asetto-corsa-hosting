@@ -95,7 +95,13 @@ func (v configView) AIPitboxText() string {
 	if err != nil || players < 0 {
 		return ""
 	}
-	if left := pitboxes - players; left > 0 {
+	left := pitboxes - players
+	switch {
+	case left > servercfg.MaxAISlots:
+		return fmt.Sprintf("%s has %d pit boxes. With %d players, up to %d AI cars fit.", name, pitboxes, players, servercfg.MaxAISlots)
+	case left == 1:
+		return fmt.Sprintf("%s has %d pit boxes. With %d players, 1 is left for an AI car.", name, pitboxes, players)
+	case left > 1:
 		return fmt.Sprintf("%s has %d pit boxes. With %d players, %d are left for AI cars.", name, pitboxes, players, left)
 	}
 	return fmt.Sprintf("%s has %d pit boxes and all of them are taken by players. Lower Max players to add AI cars.", name, pitboxes)
@@ -107,11 +113,7 @@ func (v configView) selectedLayout() (string, int) {
 	for _, t := range v.Tracks {
 		for _, l := range t.Layouts {
 			if l.Key == v.Form.Track {
-				name := l.Name
-				if name == "" {
-					name = t.Name
-				}
-				return name, l.Pitboxes
+				return l.Name, l.Pitboxes
 			}
 		}
 	}

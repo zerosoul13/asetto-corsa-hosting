@@ -108,10 +108,10 @@
   <section class="card" aria-labelledby="config-ai-title">
     <h2 id="config-ai-title" class="card-title">AI opponents</h2>
     {{template "problems" index .Fields "ai"}}
-    {{with .AIPitboxText}}<p class="hint">{{.}}</p>{{end}}
     {{if eq .AIState "unavailable"}}
     <p class="muted" role="status">{{.AIReason}}</p>
     {{else}}
+    {{with .AIPitboxText}}<p class="hint">{{.}}</p>{{end}}
     {{if eq .AIState "noline"}}<p class="hint" role="status">This layout has no AI line on the server.</p>{{end}}
     {{with .AILine}}{{if and $.Config.CanEdit (not .Server)}}
     {{if .Game}}

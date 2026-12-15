@@ -245,3 +245,31 @@ func TestCopyAIFormIsNotNestedInTheConfigForm(t *testing.T) {
 		t.Fatal("the page has no ai-copy-form")
 	}
 }
+
+func TestAIPitboxTextCoversTheEdges(t *testing.T) {
+	for _, tc := range []struct {
+		players string
+		want    string
+	}{
+		{"17", "Magione has 18 pit boxes. With 17 players, 1 is left for an AI car."},
+		{"18", "Magione has 18 pit boxes and all of them are taken by players."},
+		{"25", "Magione has 18 pit boxes and all of them are taken by players."},
+	} {
+		e := configEnv(t, false, "Stopped")
+		e.channel.reportAI("srv-1", aiCapable())
+		m := configMatch()
+		m.MaxClients, _ = strconv.Atoi(tc.players)
+		e.channel.reportConfig("srv-1", agent.Config{Match: m, Version: cfgVersion})
+		if _, body := e.get(configURL, nil); !strings.Contains(body, tc.want) {
+			t.Errorf("%s players: page lacks %q", tc.players, tc.want)
+		}
+	}
+}
+
+func TestAIPitboxTextHiddenWhenAIUnavailable(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", agent.AICapability{Reason: "RubberbandPlugin not installed"})
+	if _, body := e.get(configURL, nil); strings.Contains(body, "pit boxes. With") || strings.Contains(body, "taken by players") {
+		t.Fatal("pit box arithmetic shown while AI is unavailable")
+	}
+}
