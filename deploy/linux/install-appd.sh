@@ -13,7 +13,7 @@
 # when that file is missing, and never overwrites your config. See README.md.
 set -euo pipefail
 
-APPD_VERSION="v0.5.4"
+APPD_VERSION="v0.5.5"
 REPO="zerosoul13/asetto-corsa-hosting"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

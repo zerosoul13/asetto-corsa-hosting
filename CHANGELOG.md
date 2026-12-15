@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v0.5.5 (2026-12-15)
+
+### Highlights
+
+- **Turning on AI on a new track just works (issue #200, PR #205).** Pick a track, tick "Add AI opponents" and save: if the server has no AI line for that layout but your game install does, the portal copies it first and then applies. If neither has one, the save is refused up front with the reason.
+- **Live controls, behind a switch (issue #171, PR #199).** hostd can drive AssettoServer's RCON (set time, set weather, broadcast, kick, ban, whois) from this machine only. Off by default: start hostd with `-live-controls`, and it turns on only when the RCON port is proven closed to the network.
+- **A shared look for the portal and hostd (issue #192, PR #204).** One set of colour, type and spacing tokens and one base stylesheet, the foundation of the redesign (issue #191).
+
+### Upgrade notes
+
+1. No database migration. Back up appd's database anyway (on Windows, stop appd and copy `appd.db*`: `appd backup` fails there, issue #170).
+2. Upgrade appd before hostd, as usual. The automatic AI line copy uses the existing `copy_ai` command, so it works with a v0.5.4 hostd too.
+3. Live controls stay off unless you pass `-live-controls`. To use them, first close the RCON port (default `HTTP_PORT`+1, or `-rcon-port N`) to the network: on Windows run `deploy/windows/firewall.ps1 -Rcon N` as administrator; on Linux see `deploy/linux/README.md`. Without that, hostd refuses, resets `RconPort` to 0 and says why.
+
+### Added
+
+- **Live controls over RCON (issue #171, PR #199).** New `internal/rcon` client that dials 127.0.0.1 only, authenticates with the server's admin password, and sends an allowlist of commands (`settime`, `setweather`, `say` up to 200 characters, `kick`, `ban`, `whois`). With `-live-controls`, hostd writes `RconPort` to `extra_cfg.yml` (marked in `cfg/.hostd-rcon` so it only ever resets a port it set) and reports a `live_controls` capability. A fail-closed guard checks the port is blocked first: on Windows, a Block rule for every network profile with no narrowing conditions; on Linux, UFW with IPv6 on and no rule that opens the port; containers are refused. If the port is not proven closed, hostd resets `RconPort` to 0 before the server starts. `deploy/windows/firewall.ps1 -Rcon N` creates that Block rule, and `-Remove` deletes it.
+- **Design tokens and a shared base stylesheet (issue #192, PR #204).** `tokens.css` and `base.css` are served to both appd (`/portal/static/`) and hostd (`/static/`). Colours, type, spacing and radii are defined only there, every text pair meets WCAG 2.2 AA, focus rings are visible and motion respects `prefers-reduced-motion`. A test fails the build if a colour or pixel font size appears anywhere else.
+
+### Fixed
+
+- **Saving AI on a track without a server AI line (issue #200, PR #205).** The save was refused with "This layout has no AI line on the server", so the owner had to copy the line and save again, and a second save without AI looked like AI had vanished. The portal now copies the line from the game install and then applies, stops and says why if the copy fails, and refuses before anything is sent when no AI line exists anywhere.
+- **Release binaries are built from a clean tree (PR #198).** v0.5.4's appd reported `+dirty` because an untracked build folder was in the checkout. The release now refuses any binary that is not built from the tagged commit with no local changes.
+
 ## v0.5.4 (2026-12-14)
 
 ### Highlights
