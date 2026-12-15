@@ -34,7 +34,7 @@ func TestAIProblems(t *testing.T) {
 		"over the pit boxes":    {&AISetup{Slots: 13, Difficulty: "Easy"}, 8, 20, "from 1 to 12"},
 		"bounded by the cap":    {&AISetup{Slots: 33, Difficulty: "Easy"}, 2, 64, "from 1 to 32"},
 		"unknown pit boxes":     {good, 2, 0, "known pit boxes"},
-		"no box left":           {good, 20, 20, "no pit box left"},
+		"no box left":           {good, 20, 20, "There is no pit box left for an AI car: the layout has 20 pit boxes and 20 players. Lower the number of players."},
 		"unknown difficulty":    {&AISetup{Slots: 2, Difficulty: "Godlike"}, 8, 20, "Choose an AI difficulty"},
 		"lower case difficulty": {&AISetup{Slots: 2, Difficulty: "hard"}, 8, 20, "Choose an AI difficulty"},
 	} {
@@ -217,18 +217,23 @@ func TestAIProblemsAtTheEdgesOfTheFreePitBoxes(t *testing.T) {
 		ai                *AISetup
 		players, pitboxes int
 		want              int
+		wantText          string
 	}{
-		"one free box takes one car":  {&AISetup{Slots: 1, Difficulty: "Easy"}, 19, 20, 0},
-		"one free box refuses two":    {&AISetup{Slots: 2, Difficulty: "Easy"}, 19, 20, 1},
-		"no free box":                 {&AISetup{Slots: 1, Difficulty: "Easy"}, 20, 20, 1},
-		"more players than pit boxes": {&AISetup{Slots: 1, Difficulty: "Easy"}, 21, 20, 1},
-		"the cap itself is allowed":   {&AISetup{Slots: MaxAISlots, Difficulty: "Easy"}, 2, 64, 0},
-		"negative slots":              {&AISetup{Slots: -1, Difficulty: "Easy"}, 2, 20, 1},
-		"bad slots and difficulty":    {&AISetup{Slots: 0, Difficulty: ""}, 2, 20, 2},
+		"one free box takes one car":  {&AISetup{Slots: 1, Difficulty: "Easy"}, 19, 20, 0, ""},
+		"one free box refuses two":    {&AISetup{Slots: 2, Difficulty: "Easy"}, 19, 20, 1, "from 1 to 1"},
+		"no free box":                 {&AISetup{Slots: 1, Difficulty: "Easy"}, 20, 20, 1, "the layout has 20 pit boxes and 20 players"},
+		"more players than pit boxes": {&AISetup{Slots: 1, Difficulty: "Easy"}, 21, 20, 1, "the layout has 20 pit boxes and 21 players"},
+		"the cap itself is allowed":   {&AISetup{Slots: MaxAISlots, Difficulty: "Easy"}, 2, 64, 0, ""},
+		"negative slots":              {&AISetup{Slots: -1, Difficulty: "Easy"}, 2, 20, 1, "from 1 to 18"},
+		"bad slots and difficulty":    {&AISetup{Slots: 0, Difficulty: ""}, 2, 20, 2, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := c.ai.Problems(c.players, c.pitboxes); len(got) != c.want {
+			got := c.ai.Problems(c.players, c.pitboxes)
+			if len(got) != c.want {
 				t.Fatalf("Problems = %q, want %d", got, c.want)
+			}
+			if c.wantText != "" && !strings.Contains(strings.Join(got, " "), c.wantText) {
+				t.Fatalf("Problems = %q, want %q", got, c.wantText)
 			}
 		})
 	}

@@ -39,6 +39,15 @@
 {{else if .CanEdit}}
 {{template "config-presets" .}}
 <form class="form config-form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
+  {{with .ProblemList}}
+  <div class="notice notice-bad" role="alert">
+    <p>Not applied. Fix the problems below and try again:</p>
+    <ul>
+      {{range .}}<li><a href="#{{.Anchor}}">{{.Text}}</a></li>
+      {{end}}
+    </ul>
+  </div>
+  {{end}}
   <input type="hidden" name="version" value="{{.Version}}">
   <section class="card" aria-labelledby="config-name-title">
     <h2 id="config-name-title" class="card-title">Server name</h2>
@@ -99,18 +108,17 @@
   <section class="card" aria-labelledby="config-ai-title">
     <h2 id="config-ai-title" class="card-title">AI opponents</h2>
     {{template "problems" index .Fields "ai"}}
+    {{with .AIPitboxText}}<p class="hint">{{.}}</p>{{end}}
     {{if eq .AIState "unavailable"}}
     <p class="muted" role="status">{{.AIReason}}</p>
     {{else}}
     {{if eq .AIState "noline"}}<p class="hint" role="status">This layout has no AI line on the server.</p>{{end}}
     {{with .AILine}}{{if and $.Config.CanEdit (not .Server)}}
     {{if .Game}}
-    <form class="form" method="post" action="/portal/servers/{{$.Config.ServerID}}/config/ai/copy?tenant={{id $.Config.TenantID}}">
-      <input type="hidden" name="track" value="{{.Track}}">
-      <input type="hidden" name="layout" value="{{.Layout}}">
-      {{if .Other}}<p class="hint">The server's AI line is for another layout; copying replaces it.</p>{{end}}
-      <button class="btn btn-primary" type="submit">Copy AI line from your game install</button>
-    </form>
+    <input type="hidden" name="track" value="{{.Track}}" form="ai-copy-form">
+    <input type="hidden" name="layout" value="{{.Layout}}" form="ai-copy-form">
+    {{if .Other}}<p class="hint">The server's AI line is for another layout; copying replaces it.</p>{{end}}
+    <button class="btn btn-primary" type="submit" form="ai-copy-form">Copy AI line from your game install</button>
     {{else}}
     <p class="hint">Your game install has no AI line for this layout either.</p>
     {{end}}
@@ -141,6 +149,9 @@
     <a class="btn btn-ghost" href="/portal/servers?tenant={{id .TenantID}}">Cancel</a>
   </p>
 </form>
+{{with .AILine}}{{if and $.Config.CanEdit (not .Server)}}{{if .Game}}
+<form id="ai-copy-form" class="form" method="post" action="/portal/servers/{{$.Config.ServerID}}/config/ai/copy?tenant={{id $.Config.TenantID}}"></form>
+{{end}}{{end}}{{end}}
 {{template "config-history" .}}
 {{else}}
 <section class="card" aria-labelledby="config-ro-title">

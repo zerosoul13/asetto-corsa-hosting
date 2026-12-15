@@ -2,8 +2,10 @@ package portal
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
@@ -80,6 +82,41 @@ func (v configView) AIText() string {
 
 // DifficultyOptions are the choices of the difficulty select.
 func (configView) DifficultyOptions() []string { return servercfg.Difficulties }
+
+// AIPitboxText says how many pit boxes the chosen layout has and how many are
+// left for AI cars after the players in the form. It is "" when the layout's
+// pit box count is unknown.
+func (v configView) AIPitboxText() string {
+	name, pitboxes := v.selectedLayout()
+	if pitboxes <= 0 {
+		return ""
+	}
+	players, err := strconv.Atoi(strings.TrimSpace(v.Form.MaxClients))
+	if err != nil || players < 0 {
+		return ""
+	}
+	if left := pitboxes - players; left > 0 {
+		return fmt.Sprintf("%s has %d pit boxes. With %d players, %d are left for AI cars.", name, pitboxes, players, left)
+	}
+	return fmt.Sprintf("%s has %d pit boxes and all of them are taken by players. Lower Max players to add AI cars.", name, pitboxes)
+}
+
+// selectedLayout names the layout in the form and its pit box count, or ""
+// and 0 when the server does not have it.
+func (v configView) selectedLayout() (string, int) {
+	for _, t := range v.Tracks {
+		for _, l := range t.Layouts {
+			if l.Key == v.Form.Track {
+				name := l.Name
+				if name == "" {
+					name = t.Name
+				}
+				return name, l.Pitboxes
+			}
+		}
+	}
+	return "", 0
+}
 
 // aiCardText is "AI: Hard, 5 cars" for the server card, or "" with no AI.
 func (p *Portal) aiCardText(id string) string {
