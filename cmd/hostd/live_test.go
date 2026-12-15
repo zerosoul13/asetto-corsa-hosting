@@ -198,26 +198,49 @@ func TestRconPortIsResetWhenTheGuardFailsAfterItWasOn(t *testing.T) {
 	}
 }
 
-func TestRconPortIsResetWithoutTheFlag(t *testing.T) {
+func TestWithoutTheFlagHostdLeavesRconPortAloneAndWarns(t *testing.T) {
 	e := newLiveEnv(t, rconSecret)
 	e.setRcon(8083)
+	before := func() []byte { b, _ := os.ReadFile(filepath.Join(e.dir, "extra_cfg.yml")); return b }()
 	lc := e.controls(0)
 	lc.enabled = false
-	if changed, reason := lc.Enable(t.Context()); changed || reason != "" {
-		t.Fatalf("Enable = %t, %q", changed, reason)
+	want := "RCON is enabled in extra_cfg.yml (port 8083) and hostd is not managing it. AssettoServer's RCON listens on every network interface with the admin password. Set RconPort: 0 or run hostd with -live-controls so it can check the port is blocked."
+	for i := 0; i < 3; i++ {
+		if changed, reason := lc.Enable(t.Context()); changed || reason != "" {
+			t.Fatalf("Enable = %t, %q", changed, reason)
+		}
+		if err := lc.BeforeStart(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := lc.Capability(t.Context()); got.Available || got.Reason != want {
+			t.Fatalf("capability = %+v, want the unmanaged warning", got)
+		}
+		e.now = e.now.Add(liveTTL + time.Second)
 	}
-	if port, _ := e.applier.RconPort(); port != 0 {
-		t.Fatalf("RconPort = %d, want 0: RCON set by hand stays open without -live-controls", port)
+	if after, _ := os.ReadFile(filepath.Join(e.dir, "extra_cfg.yml")); !bytes.Equal(before, after) {
+		t.Fatal("hostd changed a RconPort it does not own")
 	}
 	if e.guardN != 0 || e.dialN != 0 {
 		t.Fatalf("guard ran %d times and dial %d without -live-controls", e.guardN, e.dialN)
 	}
-	if got := lc.Capability(t.Context()); got.Available || got.Reason != liveClosedNotice {
-		t.Fatalf("capability = %+v", got)
+	if n := strings.Count(e.logs.String(), "not managing it"); n != 1 {
+		t.Fatalf("warning logged %d times, want once\n%s", n, e.logs.String())
 	}
 	cfg, _ := withLive(t.Context(), newConfigSource(e.cfg, e.applier), lc)()
-	if cfg.Live == nil || cfg.Live.Reason != liveClosedNotice {
-		t.Fatalf("frame live = %+v, want the notice", cfg.Live)
+	if cfg.Live == nil || cfg.Live.Reason != want {
+		t.Fatalf("frame live = %+v, want the warning", cfg.Live)
+	}
+	e.setRcon(8090) // a change warns again
+	lc.Capability(t.Context())
+	e.now = e.now.Add(liveTTL + time.Second)
+	lc.Capability(t.Context())
+	if n := strings.Count(e.logs.String(), "not managing it"); n != 2 {
+		t.Fatalf("warning logged %d times after the port changed, want 2", n)
+	}
+	e.setRcon(0)
+	e.now = e.now.Add(liveTTL + time.Second)
+	if got := lc.Capability(t.Context()); got.Reason != "" {
+		t.Fatalf("capability = %+v after RconPort was turned off", got)
 	}
 }
 
