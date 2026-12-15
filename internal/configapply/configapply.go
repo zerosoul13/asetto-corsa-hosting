@@ -92,6 +92,11 @@ type Options struct {
 	StopWait  time.Duration
 	StartWait time.Duration
 	Log       *slog.Logger
+	// ParseExtra edits extra_cfg.yml, and AICheck says whether AI can run on a
+	// layout. Both are needed to apply a match with AI; without them AI is
+	// refused and extra_cfg.yml is never touched.
+	ParseExtra ParseExtra
+	AICheck    AICheck
 }
 
 // Default waits, used when Options leaves them zero.
@@ -131,11 +136,29 @@ func New(ctx context.Context, sup Supervisor, opts Options) *Applier {
 
 // Current reads the match from the files on disk.
 func (a *Applier) Current() (servercfg.Match, error) {
-	server, err := servercfg.Load(a.opts.Dir)
+	snap, err := a.Snapshot()
+	return snap.Match, err
+}
+
+// Snapshot is the config on disk as hostd reports and edits it.
+type Snapshot struct {
+	Match                         servercfg.Match // with the AI that extra_cfg.yml and entry_list.ini describe
+	Version                       string
+	PasswordSet, AdminPasswordSet bool
+}
+
+// Snapshot reads the config fresh. It is the one place that derives the match
+// with its AI, so the report to the portal and the forms agree.
+func (a *Applier) Snapshot() (Snapshot, error) {
+	server, version, err := servercfg.LoadVersioned(a.opts.Dir)
 	if err != nil {
-		return servercfg.Match{}, err
+		return Snapshot{}, err
 	}
-	return server.Config().Match, nil
+	server.SetAIOwned(a.aiOwned(server))
+	snap := Snapshot{Match: server.Config().Match, Version: version}
+	snap.Match.AI = a.currentAI(snap.Match.AI)
+	snap.PasswordSet, snap.AdminPasswordSet = server.ConfigDocument().PasswordSet()
+	return snap, nil
 }
 
 // Report returns the outcome of the last change.
@@ -179,16 +202,15 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 	if !a.acquire() {
 		return nil, ErrBusy
 	}
-	server, current, err := servercfg.LoadVersioned(a.opts.Dir)
+	server, current, err := a.loadFor(base)
 	if err != nil {
 		a.release(Report{})
 		return nil, err
 	}
-	if base != "" && current != base {
+	if refusal, err := a.stage(server, m); err != nil || refusal != nil {
 		a.release(Report{})
-		return nil, ErrStale
+		return refusal, err
 	}
-	server.SetMatch(m, a.opts.Skin)
 	if server.Version() == current {
 		a.release(Report{})
 		return nil, ErrNoChanges
@@ -198,6 +220,60 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 		return problems, nil
 	}
 	return nil, a.commit(server, false, opts.NoRestart)
+}
+
+// stage puts m into server, with extra_cfg.yml, in memory. It returns the
+// problems that refuse m.
+func (a *Applier) stage(server *servercfg.Server, m servercfg.Match) ([]string, error) {
+	was, refusal := a.adoptAI(server, m)
+	if refusal != nil {
+		return refusal, nil
+	}
+	server.SetMatch(m, a.opts.Skin)
+	extra, refusal, err := a.plan(m, was)
+	if err != nil || refusal != nil {
+		return refusal, err
+	}
+	if extra != nil {
+		server.SetExtra(extra)
+	}
+	return nil, nil
+}
+
+// adoptAI tells server whether its AI=fixed slots are ours and returns the match
+// it has now, AI included, read before SetMatch changes the entries. Turning our AI on over
+// hand-made slots is refused.
+func (a *Applier) adoptAI(server *servercfg.Server, m servercfg.Match) (servercfg.Match, []string) {
+	owned := a.aiOwned(server)
+	if !owned && m.AI != nil {
+		return servercfg.Match{}, []string{servercfg.ForeignAIProblem}
+	}
+	server.SetAIOwned(owned)
+	was := server.Config().Match
+	was.AI = a.currentAI(was.AI)
+	return was, nil
+}
+
+// loadFor reads the files on disk, ErrStale when base is set and is not their version.
+func (a *Applier) loadFor(base string) (*servercfg.Server, string, error) {
+	server, current, err := servercfg.LoadVersioned(a.opts.Dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if base != "" && current != base {
+		return nil, "", ErrStale
+	}
+	return server, current, nil
+}
+
+// plan is planExtra with a refusal turned into the problems to report.
+func (a *Applier) plan(m, was servercfg.Match) (extra []byte, problems []string, err error) {
+	extra, err = a.planExtra(m, was)
+	var refusal problem
+	if errors.As(err, &refusal) {
+		return nil, []string{string(refusal)}, nil
+	}
+	return extra, nil, err
 }
 
 // Restore puts back the files the last save replaced, the same way Apply
@@ -279,12 +355,17 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 		return notApplied(fmt.Sprintf("The server did not stop within %v (it is %v). Nothing was changed.", a.opts.StopWait, state))
 	}
 	if err := server.Save(a.opts.Dir); err != nil {
-		return notApplied("Could not save the config: " + err.Error() + ". The server is stopped; start it to use the old config.")
+		return notApplied("Could not save the config: " + err.Error() + ". The server is stopped.")
 	}
 	if ctx.Err() != nil {
 		return notApplied("hostd is shutting down; the config is saved but the server was not started.")
 	}
 	log.Info("config saved; starting the server")
+	return a.start(ctx, log, restore)
+}
+
+// start runs Start and waits for the server to reach Running.
+func (a *Applier) start(ctx context.Context, log *slog.Logger, restore bool) Report {
 	if _, err := a.sup.Start(ctx); err != nil {
 		return Report{Phase: RestartFailed, Restore: restore, Detail: "Could not start the server: " + err.Error() + "."}
 	}

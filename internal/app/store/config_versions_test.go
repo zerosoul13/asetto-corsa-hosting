@@ -323,3 +323,37 @@ func TestOnlyTheNewestPendingVersionIsSettled(t *testing.T) {
 		t.Fatalf("newer = %+v", got)
 	}
 }
+
+func TestAISurvivesAPresetAndAVersionWithoutItReadsAsNoAI(t *testing.T) {
+	ctx := context.Background()
+	f := newVersionFixture(t)
+	record := func(m servercfg.Match, at time.Time) ConfigVersion {
+		t.Helper()
+		v, err := f.s.RecordConfigVersion(ctx, ConfigVersion{
+			AgentID: f.agent, TenantID: f.tenant, CreatedBy: f.user.ID, CreatedAt: at, OldVersion: "v1", Outcome: ConfigPending, Match: m,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	withAI := servercfg.Match{Name: "Thursday GT3", Track: "magione", Cars: []string{"bmw"}, MaxClients: 8,
+		AI: &servercfg.AISetup{Slots: 6, Difficulty: "Hard", Overtaking: true}}
+	v := record(withAI, teamTestTime)
+	if err := f.s.SetConfigPreset(ctx, f.tenant, f.agent, v.ID, "Thursday GT3 vs Hard AI"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.ConfigVersionByID(ctx, f.tenant, f.agent, v.ID)
+	if err != nil || !reflect.DeepEqual(got.Match, withAI) {
+		t.Fatalf("preset match = %+v, %v; want %+v", got.Match, err, withAI)
+	}
+	// A version stored before AI existed has no "ai" key.
+	if _, err = f.s.db.ExecContext(ctx, `UPDATE config_versions SET match_json = ? WHERE id = ?`,
+		`{"name":"Old","track":"magione","trackLayout":"","cars":["bmw"],"maxClients":4,"practice":null,"qualify":null,"race":null}`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	old, err := f.s.ConfigVersionByID(ctx, f.tenant, f.agent, v.ID)
+	if err != nil || old.Match.AI != nil || old.Match.Name != "Old" {
+		t.Fatalf("old version = %+v, %v; want no AI", old.Match, err)
+	}
+}

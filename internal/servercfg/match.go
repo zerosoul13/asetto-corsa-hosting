@@ -26,7 +26,9 @@ func (s *Server) SetMatch(m Match, skin func(model string) string) {
 	set("SERVER", "TRACK", m.Track)
 	set("SERVER", "CONFIG_TRACK", m.TrackLayout)
 	set("SERVER", "CARS", strings.Join(m.Cars, ";"))
-	set("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients))
+	// MAX_CLIENTS counts every slot of the entry list: the players' and the AI's.
+	aiSlots := m.AI.count()
+	set("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients+aiSlots+s.foreignAISlots()))
 
 	for _, session := range []struct {
 		section, name string
@@ -57,11 +59,12 @@ func (s *Server) SetMatch(m Match, skin func(model string) string) {
 		set("RACE", "WAIT_TIME", strconv.Itoa(m.Race.WaitSeconds))
 	}
 
-	s.setEntries(m.Cars, m.MaxClients, skin)
+	s.setEntries(m.Cars, m.MaxClients, aiSlots, skin)
 }
 
-func (s *Server) setEntries(cars []string, count int, skin func(string) string) {
+func (s *Server) setEntries(cars []string, count, aiSlots int, skin func(string) string) {
 	doc := s.entryFile
+	kept := s.takeForeignAISlots()
 	var slots []sectionRange
 	for _, section := range doc.sections() {
 		if isCarSection(section.name) {
@@ -77,6 +80,7 @@ func (s *Server) setEntries(cars []string, count int, skin func(string) string) 
 		doc.lines[slot.headerLine].text = "[" + carSection(i) + "]"
 	}
 	if len(cars) == 0 {
+		doc.appendSlots(kept, count)
 		return
 	}
 	for i := range count {
@@ -93,6 +97,8 @@ func (s *Server) setEntries(cars []string, count int, skin func(string) string) 
 			doc.Set(name, "SKIN", skin(model))
 		}
 	}
+	doc.appendSlots(kept, count)
+	doc.appendAISlots(cars, count+len(kept), aiSlots, skin)
 }
 
 func carSection(i int) string { return "CAR_" + strconv.Itoa(i) }

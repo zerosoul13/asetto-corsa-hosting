@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/aidetect"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -70,10 +71,11 @@ type config struct {
 	agentPairing        bool      // no credential yet: pair with appd first
 	out                 io.Writer // where the pairing prompt goes (default: stdout)
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
-	join                func() (agent.Join, bool)           // join info for the agent channel; nil reports none
-	players             func() (online, slots int, ok bool) // player count for the agent channel; nil reports none
-	config              func() (agent.Config, bool)         // server config for the agent channel; nil reports none
-	platform            *platformStatus                     // the agent channel as the screen shows it; nil when off
+	join                func() (agent.Join, bool)                             // join info for the agent channel; nil reports none
+	players             func() (online, slots int, ok bool)                   // player count for the agent channel; nil reports none
+	config              func() (agent.Config, bool)                           // server config for the agent channel; nil reports none
+	aiCopy              func(ctx context.Context, track, layout string) error // copies a layout's AI lines for the agent channel; nil refuses
+	platform            *platformStatus                                       // the agent channel as the screen shows it; nil when off
 }
 
 // tailscaleCLI is the CLI hostd shells out to for the tailnet state, the
@@ -226,6 +228,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		}, log)
 	}
 
+	ai := newAIDetector(cfg, contentState)
 	var launcher lifecycle.Adapter = inviteAdapter{Adapter: adapter, holder: invites}
 	var offered *downloads
 	if cfg.serverCfg != "" {
@@ -243,9 +246,10 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
-	applier := newConfigApplier(ctx, cfg, sup, log)
+	applier := newConfigApplier(ctx, cfg, sup, ai, log)
 	cfg.platform = newPlatformStatus(cfg.agentURL)
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
+	opts.AI = ai
 	checker, off := newChecker(cfg.serverCfg, cfg.Path, cfg.tailscaleCLI())
 	if checker == nil {
 		log.Warn("reachability checks off", "reason", off)
@@ -262,7 +266,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	var stopPlayers func()
 	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
-	cfg.config = newConfigSource(cfg.serverCfg, applier)
+	cfg.config = withAI(newConfigSource(cfg.serverCfg, applier), ai)
+	cfg.aiCopy = ai.Copy
 	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 
 	if cfg.autoStart {
@@ -376,16 +381,18 @@ func autoStartServer(ctx context.Context, enabled bool, sup *lifecycle.Superviso
 	return err
 }
 
-func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor, log *slog.Logger) *configapply.Applier {
+func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor, ai *aidetect.Detector, log *slog.Logger) *configapply.Applier {
 	if cfg.serverCfg == "" {
 		return nil
 	}
 	return configapply.New(ctx, sup, configapply.Options{
-		Dir:       filepath.Dir(cfg.serverCfg),
-		Skin:      func(model string) string { return firstSkin(cfg.contentDir, model) },
-		StopWait:  cfg.StopGrace + 10*time.Second,
-		StartWait: cfg.ReadyTimeout + 10*time.Second,
-		Log:       log,
+		Dir:        filepath.Dir(cfg.serverCfg),
+		Skin:       func(model string) string { return firstSkin(cfg.contentDir, model) },
+		StopWait:   cfg.StopGrace + 10*time.Second,
+		StartWait:  cfg.ReadyTimeout + 10*time.Second,
+		Log:        log,
+		ParseExtra: configapply.ParseExtraFile,
+		AICheck:    aiCheck(ai.Capability),
 	})
 }
 

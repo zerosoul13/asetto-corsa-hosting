@@ -252,6 +252,32 @@
     {{end}}
   </section>
 
+  {{with .AI}}
+  <section class="card ai-card" aria-labelledby="ai-title">
+    <h2 class="card-title" id="ai-title">AI racing</h2>
+    {{if .Available}}
+    <p class="content-message">AI racing is available{{with .ServerVersion}} (AssettoServer <span class="num">{{.}}</span>{{with $.AI.Plugin}}, RubberbandPlugin <span class="num">{{.}}</span>{{end}}){{end}}.</p>
+    {{else}}
+    <p class="content-message content-error">AI racing is not available: {{.Reason}}</p>
+    {{end}}
+    {{if .Message}}
+    <p class="content-message">{{.Message}}{{if and (eq .State "ready") .Lines}} <span class="num">{{.Lines}}</span> overtaking {{if eq .Lines 1}}line{{else}}lines{{end}}.{{end}}</p>
+    {{end}}
+    {{if and (eq .State "copyable") .Other}}<p class="content-message content-error">Careful: the server's AI line is for an unknown layout, so this layout cannot use it. AssettoServer 0.0.54 reads one AI line per track.</p>{{end}}
+    {{if eq .State "copyable"}}
+    <form method="post" action="/ai/copy" class="ai-copy">
+      <input type="hidden" name="csrf" value="{{$.Token}}">
+      <input type="hidden" name="track" value="{{.Track}}">
+      <input type="hidden" name="layout" value="{{.Layout}}">
+      <button class="btn btn-secondary" type="submit" data-pending="Copying…">
+        <span class="btn-label">Copy AI line from your game install</span>
+      </button>
+    </form>
+    <p class="fine">Copies this layout's <span class="num">ai</span> folder into the server's <span class="num">content</span> folder. It never replaces a line the server already has.</p>
+    {{end}}
+  </section>
+  {{end}}
+
   {{if and (eq .View.State "Running") .View.Invite}}
   <section class="card invite" aria-labelledby="invite-title">
     <h2 class="card-title" id="invite-title">Invite link</h2>

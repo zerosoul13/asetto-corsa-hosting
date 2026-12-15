@@ -1,0 +1,321 @@
+package aidetect
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Why a copy did not happen. The web screen maps each to its own notice.
+var (
+	ErrInvalidName = errors.New("that track or layout name is not valid")
+	ErrNoSource    = errors.New("the game install has no AI line for this layout")
+	ErrExists      = errors.New("the server already has the AI line for this layout")
+	ErrNotHostd    = errors.New("the server already has an AI folder for this track that hostd did not create; move it aside to let hostd copy one")
+	ErrUnsafe      = errors.New("refused: a link or an unexpected file is in the way")
+)
+
+// maxLineBytes bounds one copied file; real AI lines are a few megabytes.
+const maxLineBytes = 64 << 20
+
+// Copy copies the AI lines of one layout, ai/fast_lane.ai and any
+// ai/fast_lane_rbN.ai, from the game's content folder into the server's
+// content folder, then forgets the cached capability. It writes only under
+// the server folder, refuses any link in either path, never replaces a
+// fast_lane.ai the server already has, and either finishes or leaves no file
+// behind.
+func (d *Detector) Copy(ctx context.Context, track, layout string) error {
+	if !validNames(track, layout) {
+		return ErrInvalidName
+	}
+	if d.o.ContentDir == "" {
+		return ErrNoSource
+	}
+	d.copyMu.Lock()
+	defer d.copyMu.Unlock()
+	src, err := os.OpenRoot(d.o.ContentDir)
+	if err != nil {
+		return ErrNoSource
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenRoot(d.o.ServerDir)
+	if err != nil {
+		return fmt.Errorf("open the server folder: %w", err)
+	}
+	defer func() { _ = dst.Close() }()
+	if err := copyLayout(ctx, src, dst, track, layout, d.beforeSwap); err != nil {
+		return err
+	}
+	d.Invalidate()
+	return nil
+}
+
+// copyLayout copies one layout's lines. AssettoServer 0.0.54 reads
+// content/tracks/<track>/ai/ and ignores the layout (AiSplineLocator.cs at
+// v0.0.54), so the lines of a layout go to that one folder, with a marker that
+// names the layout; a single-layout track just gets its ai folder.
+func copyLayout(ctx context.Context, src, dst *os.Root, track, layout string, before func() error) error {
+	srcDir := "tracks/" + path.Join(layoutRel(track, layout), "ai")
+	names, err := sourceLines(src, srcDir)
+	if err != nil {
+		return err
+	}
+	p := swapPlan{src: src, srcDir: srcDir, dst: dst, trackDir: "content/tracks/" + track, layout: layout, names: names, before: before}
+	if err := noLinks(dst, p.trackDir+"/ai"); err != nil {
+		return err
+	}
+	if err := replaceable(dst, p.trackDir+"/ai", layout); err != nil {
+		return err
+	}
+	return swapAI(ctx, p)
+}
+
+// swapPlan is one copy of AI lines into trackDir/ai.
+type swapPlan struct {
+	src      *os.Root
+	srcDir   string
+	dst      *os.Root
+	trackDir string
+	layout   string // "" for a single-layout track; written to the marker
+	names    []string
+	before   func() error // test hook: runs once the new folder is built, before the swap
+}
+
+// swapAI builds the new ai folder beside the old one and swaps them with
+// renames, so the server never sees a half-written folder. The old folder is
+// moved aside and only ever holds files hostd wrote, so a failure puts it back whole.
+func swapAI(ctx context.Context, p swapPlan) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.dst.MkdirAll(p.trackDir, 0o755); err != nil {
+		return fmt.Errorf("create the server's track folder: %w", err)
+	}
+	token := make([]byte, 6)
+	_, _ = rand.Read(token)
+	fresh, old := p.trackDir+"/.ai-new-"+hex.EncodeToString(token), p.trackDir+"/.ai-old-"+hex.EncodeToString(token)
+	defer func() { _ = p.dst.RemoveAll(fresh) }()
+	if err := buildAIDir(ctx, p, fresh); err != nil {
+		return err
+	}
+	if p.before != nil {
+		if err := p.before(); err != nil {
+			return err
+		}
+	}
+	return swapDirs(p.dst, fresh, p.trackDir+"/ai", old)
+}
+
+func buildAIDir(ctx context.Context, p swapPlan, dir string) error {
+	if err := p.dst.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	for _, n := range p.names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := copyFile(p.src, p.srcDir+"/"+n, p.dst, dir+"/"+n); err != nil {
+			return fmt.Errorf("copy %s: %w", n, err)
+		}
+	}
+	return writeMarker(p.dst, dir+"/"+MarkerFile, p.layout)
+}
+
+func writeMarker(dst *os.Root, name, layout string) error {
+	f, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err = f.WriteString(layout + "\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// swapDirs renames fresh to ai, moving a current ai aside first and removing
+// it once the new one is in place. A failure puts the old folder back.
+func swapDirs(dst *os.Root, fresh, ai, old string) error {
+	_, statErr := dst.Lstat(ai)
+	had := statErr == nil
+	if had {
+		if err := dst.Rename(ai, old); err != nil {
+			return fmt.Errorf("move the old ai folder aside: %w", err)
+		}
+	}
+	if err := dst.Rename(fresh, ai); err != nil {
+		if had {
+			if rerr := dst.Rename(old, ai); rerr != nil {
+				return fmt.Errorf("place the ai folder: %w; could not put the old one back, it is at %s", err, old)
+			}
+		}
+		return fmt.Errorf("place the ai folder: %w", err)
+	}
+	if had {
+		_ = dst.RemoveAll(old)
+	}
+	return nil
+}
+
+// replaceable reports whether the server's ai folder may be replaced with the
+// lines of layout. It may when it is missing, or when hostd made it (its
+// marker is there) for another layout, or without a fast_lane.ai. A folder
+// without the marker is the owner's and is never touched.
+func replaceable(dst *os.Root, ai, layout string) error {
+	if _, err := dst.Lstat(ai); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	held, marked := readMarkerRoot(dst, ai+"/"+MarkerFile)
+	if !marked {
+		return ErrNotHostd
+	}
+	if _, err := dst.Lstat(ai + "/" + lineFile); held == layout && err == nil {
+		return ErrExists
+	}
+	return nil
+}
+
+// readMarkerRoot returns the layout the marker names and whether the marker is
+// there as a small plain file.
+func readMarkerRoot(r *os.Root, name string) (layout string, marked bool) {
+	info, err := r.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMarkerBytes {
+		return "", false
+	}
+	f, err := r.Open(name)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = f.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(f, maxMarkerBytes))
+	return strings.TrimSpace(string(b)), true
+}
+
+func layoutRel(track, layout string) string {
+	if layout == "" {
+		return track
+	}
+	return track + "/" + layout
+}
+
+// sourceLines lists the AI files in the game's ai folder. A link anywhere on
+// the way, or as one of the files, refuses the copy.
+func sourceLines(src *os.Root, dir string) ([]string, error) {
+	if err := noLinks(src, dir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNoSource
+		}
+		return nil, err
+	}
+	f, err := src.Open(dir)
+	if err != nil {
+		return nil, ErrNoSource
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return nil, fmt.Errorf("read the game's ai folder: %w", err)
+	}
+	return lineNames(entries)
+}
+
+// lineNames picks the AI files out of entries and checks each is a plain file.
+func lineNames(entries []fs.DirEntry) ([]string, error) {
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if name != lineFile && !overtakeLine.MatchString(name) {
+			continue
+		}
+		if !e.Type().IsRegular() {
+			return nil, ErrUnsafe // a link, folder or device named like a line
+		}
+		names = append(names, name)
+	}
+	if !slices.Contains(names, lineFile) {
+		return nil, ErrNoSource
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// noLinks walks rel from the root of r and refuses a link or a file where a
+// folder belongs. A missing folder ends the walk without an error from the
+// root's side only when it does not exist yet (the caller creates it); for a
+// source, the caller reads it afterwards and finds it absent.
+func noLinks(r *os.Root, rel string) error {
+	cur := ""
+	for _, part := range splitSlash(rel) {
+		cur = path.Join(cur, part)
+		info, err := r.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return fmt.Errorf("%w: %w", ErrUnsafe, err)
+		case info.Mode()&fs.ModeSymlink != 0 || !info.IsDir():
+			return ErrUnsafe
+		}
+	}
+	return nil
+}
+
+func splitSlash(p string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		if i == len(p) || p[i] == '/' {
+			if i > start {
+				out = append(out, p[start:i])
+			}
+			start = i + 1
+		}
+	}
+	return out
+}
+
+// copyFile copies one regular file of at most maxLineBytes.
+func copyFile(src *os.Root, from string, dst *os.Root, to string) (err error) {
+	in, err := src.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return cmpErr(err, ErrUnsafe)
+	}
+	out, err := dst.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	n, err := io.Copy(out, io.LimitReader(in, maxLineBytes+1))
+	if err != nil {
+		return err
+	}
+	if n > maxLineBytes {
+		return fmt.Errorf("%s is larger than %d MiB", from, maxLineBytes>>20)
+	}
+	return out.Sync()
+}
+
+// cmpErr returns err when set, else fallback.
+func cmpErr(err, fallback error) error {
+	if err != nil {
+		return err
+	}
+	return fallback
+}

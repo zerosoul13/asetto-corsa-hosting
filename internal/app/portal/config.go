@@ -77,6 +77,10 @@ type configView struct {
 	Stale bool
 	// Presets and History are for owners and admins only; see versions.go.
 	Presets, History []versionRow
+	// ConfirmAI is "AI: 5 cars, Hard" on the restart confirmation when the match has AI.
+	ConfirmAI string
+	// AICap is what the server reported about AI; see ai.go.
+	AICap agent.AICapability
 	// Notice is a one-line result of a preset action, shown above the page.
 	Notice string
 }
@@ -131,6 +135,7 @@ func (p *Portal) readConfigView(c request, a store.Agent) configView {
 		return v
 	}
 	v.fill(cfg, inv)
+	p.readAI(a.ID, &v)
 	if len(v.Tracks) == 0 || len(v.Cars) == 0 {
 		v.Off = "The server reported no cars or no tracks with layouts. Update hostd on the server, then reload."
 	}
@@ -289,6 +294,7 @@ func (p *Portal) applyForm(w http.ResponseWriter, r *http.Request, c request, a 
 		p.renderConfig(w, c, http.StatusUnprocessableEntity, v)
 		return
 	}
+	v.ConfirmAI = aiConfirmText(match.AI)
 	if p.askRestart(w, r, c, a.ID, &v) {
 		return
 	}
@@ -346,6 +352,9 @@ func (p *Portal) postedConfig(w http.ResponseWriter, r *http.Request, c request,
 		return v, base, false
 	}
 	v.Form, v.Version = matchform.FromValues(r.PostForm), base
+	if info, ok := p.servers.Config(a.ID); ok {
+		v.Form.AIKeep = info.Match.AI // a form without the AI fieldset keeps the server's AI
+	}
 	v.label()
 	if r.PostForm.Get("back") != "" {
 		p.renderConfig(w, c, http.StatusOK, v)

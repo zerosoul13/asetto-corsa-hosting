@@ -93,3 +93,22 @@ func SettleVersions(ctx context.Context, log *slog.Logger, st VersionSettler) fu
 		}
 	}
 }
+
+// OldHostdAIReason is the reason shown when hostd's config frame has no AI
+// capability: an older hostd cannot tell, so AI counts as unavailable.
+const OldHostdAIReason = "This server's hostd is too old to report AI. Update hostd."
+
+// AI returns whether the VM's server can race AI, from the latest config it
+// reported. It is false when the VM is not connected or has sent no config. A
+// config without an AI capability (an older hostd) reads as unavailable, with
+// a reason. The layouts slice is shared and must not be modified.
+func (s *Service) AI(id string) (agent.AICapability, bool) {
+	info, ok := s.Config(id)
+	if !ok {
+		return agent.AICapability{}, false
+	}
+	if info.AI == nil {
+		return agent.AICapability{Reason: OldHostdAIReason}, true
+	}
+	return *info.AI, true
+}

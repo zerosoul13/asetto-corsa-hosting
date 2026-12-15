@@ -24,6 +24,9 @@ const (
 	MaxSessionMinutes = 240
 	MaxRaceLaps       = 200
 	MaxWaitSeconds    = 300
+	// What the AI controls show before anyone chose.
+	DefaultAISlots      = 5
+	DefaultAIDifficulty = "Medium"
 )
 
 // Field names a form control, so a problem can be shown next to it.
@@ -36,6 +39,7 @@ const (
 	FieldQualify  = "qualify"
 	FieldRace     = "race"
 	FieldSessions = "sessions"
+	FieldAI       = "ai"
 	FieldNone     = "" // not about one field
 )
 
@@ -82,6 +86,16 @@ type Form struct {
 	PracticeMinutes, QualifyMinutes string
 	PracticeOpen, QualifyOpen       bool
 	RaceMode, RaceLength, RaceWait  string
+	// The AI opponents. The slots and difficulty keep a value while AI is off,
+	// so the controls show the last choice.
+	AIOn, AIOvertaking    bool
+	AISlots, AIDifficulty string
+	// AIPresent says the form carries the AI fieldset (the hidden ai_form
+	// marker). Only such a form may change AI: one without it (hostd's local
+	// form, or a portal page whose server cannot do AI) keeps AIKeep, the AI
+	// the server has now, so omitting the fieldset never turns AI off.
+	AIPresent bool
+	AIKeep    *servercfg.AISetup
 }
 
 // TrackKey is the form value of one layout: the track folder, then "/" and the
@@ -99,6 +113,11 @@ func FromMatch(m servercfg.Match) Form {
 		Name: m.Name, Track: TrackKey(m.Track, m.TrackLayout), MaxClients: strconv.Itoa(m.MaxClients),
 		Cars: map[string]bool{}, PracticeMinutes: "0", QualifyMinutes: "0",
 		RaceMode: "laps", RaceLength: "0", RaceWait: "60",
+		AISlots: strconv.Itoa(DefaultAISlots), AIDifficulty: DefaultAIDifficulty,
+	}
+	f.AIPresent = true // a match states its AI, on or off
+	if ai := m.AI; ai != nil {
+		f.AIOn, f.AISlots, f.AIDifficulty, f.AIOvertaking = true, strconv.Itoa(ai.Slots), ai.Difficulty, ai.Overtaking
 	}
 	for _, car := range m.Cars {
 		f.Cars[car] = true
@@ -125,6 +144,8 @@ func FromValues(v url.Values) Form {
 		PracticeMinutes: v.Get("practice_minutes"), PracticeOpen: v.Get("practice_open") != "",
 		QualifyMinutes: v.Get("qualify_minutes"), QualifyOpen: v.Get("qualify_open") != "",
 		RaceMode: v.Get("race_mode"), RaceLength: v.Get("race_length"), RaceWait: v.Get("race_wait"),
+		AIOn: v.Get("ai_on") != "", AISlots: v.Get("ai_slots"), AIDifficulty: v.Get("ai_difficulty"),
+		AIOvertaking: v.Get("ai_overtaking") != "", AIPresent: v.Get("ai_form") != "",
 	}
 	for _, car := range v["car"] {
 		f.Cars[car] = true
@@ -148,6 +169,7 @@ func (f Form) Parse(cat Catalog) (servercfg.Match, []Problem) {
 	f.parseCars(&m, cat, &found)
 	f.parsePlayers(&m, layout, &found)
 	f.parseSessions(&m, &found)
+	f.parseAI(&m, layout, &found)
 	return m, found
 }
 
@@ -270,4 +292,42 @@ func bounded(raw string, lo, hi int) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// parseAI reads the AI opponents. With AI off, whatever the other AI fields hold
+// is ignored. The cars fit the layout's pit boxes next to the players.
+func (f Form) parseAI(m *servercfg.Match, layout *Layout, found *problems) {
+	if !f.AIPresent {
+		if f.AIKeep != nil {
+			kept := *f.AIKeep
+			f.checkAI(m, layout, &kept, true, found)
+		}
+		return
+	}
+	if !f.AIOn {
+		return
+	}
+	ai := &servercfg.AISetup{Difficulty: f.AIDifficulty, Overtaking: f.AIOvertaking}
+	slots, ok := bounded(f.AISlots, 1, servercfg.MaxAISlots)
+	if !ok {
+		found.add(FieldAI, "AI cars must be a whole number from 1 to %d.", servercfg.MaxAISlots)
+		slots = 1
+	}
+	ai.Slots = slots
+	f.checkAI(m, layout, ai, ok, found)
+}
+
+// checkAI sets ai as the match's AI after checking it fits the players and the
+// layout's pit boxes. slotsOK false hides the slot-count message already given.
+func (f Form) checkAI(m *servercfg.Match, layout *Layout, ai *servercfg.AISetup, slotsOK bool, found *problems) {
+	pitboxes := 0
+	if layout != nil {
+		pitboxes = layout.Pitboxes
+	}
+	for _, text := range ai.Problems(m.MaxClients, pitboxes) {
+		if slotsOK || !strings.HasPrefix(text, "AI cars") {
+			found.add(FieldAI, "%s", text)
+		}
+	}
+	m.AI = ai
 }

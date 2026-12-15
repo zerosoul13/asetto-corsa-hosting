@@ -25,6 +25,7 @@
 <section class="card" aria-labelledby="config-confirm-title">
   <h2 id="config-confirm-title" class="card-title">Confirm the restart</h2>
   <p class="notice notice-bad" role="alert">{{.Warning}} The server restarts with the new match config and everyone must rejoin.</p>
+  {{if .ConfirmAI}}<p>{{.ConfirmAI}}</p>{{end}}
   <form class="form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
     {{template "config-carry" .}}
     <input type="hidden" name="confirm" value="1">
@@ -95,6 +96,29 @@
       <input id="cfg-wait" type="number" name="race_wait" value="{{.Form.RaceWait}}" min="0" max="300" required></p>
   </section>
 
+  <section class="card" aria-labelledby="config-ai-title">
+    <h2 id="config-ai-title" class="card-title">AI opponents</h2>
+    {{template "problems" index .Fields "ai"}}
+    {{if eq .AIState "unavailable"}}
+    <p class="muted" role="status">{{.AIReason}}</p>
+    {{else}}
+    {{if eq .AIState "noline"}}<p class="hint" role="status">This layout has no AI line on the server.</p>{{end}}
+    <fieldset>
+      <legend>Race against AI cars</legend>
+      <input type="hidden" name="ai_form" value="1">
+      <p><label><input type="checkbox" name="ai_on"{{if .Form.AIOn}} checked{{end}}> Add AI opponents</label></p>
+      <p class="field"><label for="cfg-ai-slots">AI cars (on top of the players, within the layout's pit boxes)</label>
+        <input id="cfg-ai-slots" type="number" name="ai_slots" value="{{.Form.AISlots}}" min="1" max="32"></p>
+      <p class="field"><label for="cfg-ai-difficulty">Difficulty</label>
+        <select id="cfg-ai-difficulty" name="ai_difficulty">
+          {{range .DifficultyOptions}}<option value="{{.}}"{{if eq . $.Config.Form.AIDifficulty}} selected{{end}}>{{.}}</option>
+          {{end}}
+        </select></p>
+      <p><label><input type="checkbox" name="ai_overtaking"{{if .Form.AIOvertaking}} checked{{end}}> AI cars overtake each other</label></p>
+    </fieldset>
+    {{end}}
+  </section>
+
   <section class="card" aria-labelledby="config-passwords-title">
     <h2 id="config-passwords-title" class="card-title">Passwords</h2>
     <p class="muted">Server password: {{if .PasswordSet}}set{{else}}not set{{end}}. Admin password: {{if .AdminPasswordSet}}set{{else}}not set{{end}}. They are changed on the host and never sent here.</p>
@@ -118,6 +142,7 @@
     <div><dt>Practice</dt><dd>{{.Form.PracticeMinutes}} min</dd></div>
     <div><dt>Qualify</dt><dd>{{.Form.QualifyMinutes}} min</dd></div>
     <div><dt>Race</dt><dd>{{.Form.RaceLength}} {{.Form.RaceMode}}, {{.Form.RaceWait}} s wait</dd></div>
+    <div><dt>AI opponents</dt><dd>{{.AIText}}</dd></div>
   </dl>
 </section>
 {{end}}
@@ -136,7 +161,12 @@
     {{if .Form.QualifyOpen}}<input type="hidden" name="qualify_open" value="on">{{end}}
     <input type="hidden" name="race_mode" value="{{.Form.RaceMode}}">
     <input type="hidden" name="race_length" value="{{.Form.RaceLength}}">
-    <input type="hidden" name="race_wait" value="{{.Form.RaceWait}}">{{end}}
+    <input type="hidden" name="race_wait" value="{{.Form.RaceWait}}">
+    {{if .Form.AIPresent}}<input type="hidden" name="ai_form" value="1">{{end}}
+    {{if .Form.AIOn}}<input type="hidden" name="ai_on" value="on">{{end}}
+    <input type="hidden" name="ai_slots" value="{{.Form.AISlots}}">
+    <input type="hidden" name="ai_difficulty" value="{{.Form.AIDifficulty}}">
+    {{if .Form.AIOvertaking}}<input type="hidden" name="ai_overtaking" value="on">{{end}}{{end}}
 
 {{define "config-presets"}}{{if .Presets}}
 <section class="card" aria-labelledby="config-presets-title">
@@ -144,7 +174,7 @@
   <p class="hint">Apply a saved setup in one click. It goes through the same checks as the form below, including the restart question.</p>
   {{range .Presets}}
   <div class="actions">
-    <strong>{{.Preset}}</strong> <span class="muted">{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}</span>
+    <strong>{{.Preset}}</strong> <span class="muted">{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}{{if .AI}}, {{.AI}}{{end}}</span>
     <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/restore?tenant={{id $.TenantID}}">
       <input type="hidden" name="version" value="{{$.Version}}">
       <button class="btn btn-primary" type="submit">Apply preset</button>
@@ -169,7 +199,7 @@
     <tr>
       <td>{{.When}}</td>
       <td>{{.Who}}</td>
-      <td>{{if .Preset}}<strong>{{.Preset}}</strong> {{end}}{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}</td>
+      <td>{{if .Preset}}<strong>{{.Preset}}</strong> {{end}}{{.Track}}, {{.Cars}} {{if eq .Cars 1}}car{{else}}cars{{end}}{{if .AI}}, {{.AI}}{{end}}</td>
       <td>{{.Outcome}}</td>
       <td>
         <form class="form" method="post" action="/portal/servers/{{$.ServerID}}/config/versions/{{.ID}}/restore?tenant={{id $.TenantID}}">

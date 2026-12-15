@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/auth"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
@@ -87,6 +88,9 @@ type ServerChannel interface {
 	// confirmation first; see agents.Service.RestartCheck. Every portal path
 	// that ends the game server asks it, so none can skip the question.
 	RestartCheck(id string, confirmedPlayers int, confirmed bool) (needConfirm bool, players int, known bool)
+	// AI returns what the server reported about AI opponents, and false when
+	// it is not connected or has not reported a config.
+	AI(id string) (agent.AICapability, bool)
 	// Config returns the match config the server last reported, and false when
 	// it has none or is not connected. It holds password flags, never passwords.
 	Config(id string) (agents.ConfigInfo, bool)

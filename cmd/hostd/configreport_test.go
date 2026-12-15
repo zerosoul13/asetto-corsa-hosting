@@ -145,3 +145,36 @@ func TestWireInventoryCarriesLayoutIDsAndPitBoxes(t *testing.T) {
 		t.Fatalf("the layout names older appds read changed: %+v", inv.Tracks[0].Layouts)
 	}
 }
+
+func TestConfigSourceReportsTheAIThatIsOnDisk(t *testing.T) {
+	dir, path := configDirWith(t, strings.Repeat("pw", 6), strings.Repeat("ad", 6))
+	extra, err := os.ReadFile(filepath.Join("..", "..", "internal", "extracfg", "testdata", "extra_cfg.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "extra_cfg.yml"), extra, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applier := configapply.New(t.Context(), hostdSupervisor(t), configapply.Options{
+		Dir: dir, ParseExtra: configapply.ParseExtraFile, AICheck: func(string, string) string { return "" },
+	})
+	match, err := applier.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	match.AI = &servercfg.AISetup{Slots: 3, Difficulty: "Hard", Overtaking: true}
+	if problems, applyErr := applier.Apply(t.Context(), match); applyErr != nil || len(problems) != 0 {
+		t.Fatalf("apply AI: %v, %v", problems, applyErr)
+	}
+	cfg, ok := newConfigSource(path, applier)()
+	if !ok {
+		t.Fatal("the config was not reported")
+	}
+	want := servercfg.AISetup{Slots: 3, Difficulty: "Hard", Overtaking: true}
+	if cfg.Match.AI == nil || *cfg.Match.AI != want {
+		t.Fatalf("reported AI = %+v, want %+v", cfg.Match.AI, want)
+	}
+	if cfg.Match.MaxClients != match.MaxClients {
+		t.Fatalf("reported players = %d, want %d", cfg.Match.MaxClients, match.MaxClients)
+	}
+}
