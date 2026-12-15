@@ -30,7 +30,7 @@ The AI cars on your server can race you, instead of driving around like traffic.
 
 AssettoServer reads AI lines only from `content\tracks\<track>\ai\` in the server folder, never per layout. If the layout you picked has no AI line on the server:
 
-- **Your game install has one:** use **Copy AI line from your game install** on hostd's screen. hostd copies that layout's `ai\` folder into the server's track folder and remembers which layout it is for.
+- **Your game install has one:** use **Copy AI line from your game install**, either on the portal's Configure page (owners and admins) or on hostd's screen. hostd copies that layout's `ai\` folder into the server's track folder and remembers which layout it is for.
 - **Your game install has none:** AI can't run on that layout. Pick another layout or track.
 
 For a track with several layouts, the server holds one layout's AI line at a time. Copy again after switching layouts.
