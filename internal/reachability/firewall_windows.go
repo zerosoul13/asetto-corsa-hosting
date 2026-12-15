@@ -59,3 +59,6 @@ func encodeCommand(script string) string {
 	}
 	return base64.StdEncoding.EncodeToString(raw)
 }
+
+// newFirewallProber is the prober the RCON exposure guard reads rules with.
+func newFirewallProber(program string) FirewallProber { return powershellProber{program: program} }
