@@ -65,6 +65,13 @@ type storedMatch struct {
 	Practice    *storedTimed `json:"practice"`
 	Qualify     *storedTimed `json:"qualify"`
 	Race        *storedRace  `json:"race"`
+	AI          *storedAI    `json:"ai,omitempty"`
+}
+
+type storedAI struct {
+	Slots      int    `json:"slots"`
+	Difficulty string `json:"difficulty"`
+	Overtaking bool   `json:"overtaking"`
 }
 
 type storedTimed struct {
@@ -92,6 +99,9 @@ func toStored(m servercfg.Match) storedMatch {
 	if r := m.Race; r != nil {
 		out.Race = &storedRace{Name: r.Name, Laps: r.Laps, Minutes: r.Minutes, WaitSeconds: r.WaitSeconds, Open: r.Open}
 	}
+	if a := m.AI; a != nil {
+		out.AI = &storedAI{Slots: a.Slots, Difficulty: a.Difficulty, Overtaking: a.Overtaking}
+	}
 	return out
 }
 
@@ -105,6 +115,9 @@ func (m storedMatch) match() servercfg.Match {
 	}
 	if r := m.Race; r != nil {
 		out.Race = &servercfg.RaceSession{Name: r.Name, Laps: r.Laps, Minutes: r.Minutes, WaitSeconds: r.WaitSeconds, Open: r.Open}
+	}
+	if a := m.AI; a != nil {
+		out.AI = &servercfg.AISetup{Slots: a.Slots, Difficulty: a.Difficulty, Overtaking: a.Overtaking}
 	}
 	return out
 }

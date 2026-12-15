@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/aidetect"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/cmcontent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -245,7 +246,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	go func() { sup.Run(supCtx); close(supDone) }()
 	defer func() { endSup(); <-supDone }()
 
-	applier := newConfigApplier(ctx, cfg, sup, log)
+	applier := newConfigApplier(ctx, cfg, sup, ai, log)
 	cfg.platform = newPlatformStatus(cfg.agentURL)
 	opts := adminScreenOptions(&cfg, log, invites, contentState, applier, offered)
 	opts.AI = ai
@@ -380,16 +381,18 @@ func autoStartServer(ctx context.Context, enabled bool, sup *lifecycle.Superviso
 	return err
 }
 
-func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor, log *slog.Logger) *configapply.Applier {
+func newConfigApplier(ctx context.Context, cfg config, sup *lifecycle.Supervisor, ai *aidetect.Detector, log *slog.Logger) *configapply.Applier {
 	if cfg.serverCfg == "" {
 		return nil
 	}
 	return configapply.New(ctx, sup, configapply.Options{
-		Dir:       filepath.Dir(cfg.serverCfg),
-		Skin:      func(model string) string { return firstSkin(cfg.contentDir, model) },
-		StopWait:  cfg.StopGrace + 10*time.Second,
-		StartWait: cfg.ReadyTimeout + 10*time.Second,
-		Log:       log,
+		Dir:        filepath.Dir(cfg.serverCfg),
+		Skin:       func(model string) string { return firstSkin(cfg.contentDir, model) },
+		StopWait:   cfg.StopGrace + 10*time.Second,
+		StartWait:  cfg.ReadyTimeout + 10*time.Second,
+		Log:        log,
+		ParseExtra: configapply.ParseExtraFile,
+		AICheck:    aiCheck(ai.Capability),
 	})
 }
 

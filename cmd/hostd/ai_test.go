@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/aidetect"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
@@ -43,5 +44,30 @@ func TestConfigSourceCarriesTheAICapability(t *testing.T) {
 	}
 	if _, ok := withAI(newConfigSource(path, applier), det)(); ok {
 		t.Fatal("an unreadable config was reported")
+	}
+}
+
+func TestAICheckRefusesUnlessTheLayoutHasALineOnTheServer(t *testing.T) {
+	capability := agent.AICapability{Available: true, Layouts: []agent.AILayout{
+		{Track: "magione", Server: true},
+		{Track: "ks_vallelunga", Layout: "club_circuit", Other: true},
+	}}
+	check := aiCheck(func() agent.AICapability { return capability })
+	for _, c := range []struct{ track, layout, want string }{
+		{"magione", "", ""},
+		{"ks_vallelunga", "club_circuit", noAILineProblem},
+		{"imola", "", noAILineProblem},
+	} {
+		if got := check(c.track, c.layout); got != c.want {
+			t.Errorf("check(%q, %q) = %q, want %q", c.track, c.layout, got, c.want)
+		}
+	}
+	capability = agent.AICapability{Reason: "RubberbandPlugin not installed"}
+	if got := check("magione", ""); got != "RubberbandPlugin not installed" {
+		t.Errorf("unavailable: %q", got)
+	}
+	capability = agent.AICapability{}
+	if got := check("magione", ""); got == "" {
+		t.Error("an unavailable capability without a reason was accepted")
 	}
 }

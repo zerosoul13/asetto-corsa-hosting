@@ -32,6 +32,7 @@ type versionRow struct {
 	Outcome string
 	Tone    string
 	Preset  string
+	AI      string // "vs Hard AI (6)", empty without AI
 }
 
 var outcomeLabels = map[string]struct{ text, tone string }{
@@ -51,7 +52,7 @@ func (v *configView) versionRow(cv store.ConfigVersion) versionRow {
 	return versionRow{
 		ID: cv.ID, When: cv.CreatedAt.Format("2006-01-02 15:04 UTC"), Who: who, Name: cv.Match.Name,
 		Track: v.trackLabel(matchform.TrackKey(cv.Match.Track, cv.Match.TrackLayout)), Cars: len(cv.Match.Cars),
-		Outcome: out.text, Tone: out.tone, Preset: cv.Preset,
+		Outcome: out.text, Tone: out.tone, Preset: cv.Preset, AI: presetAI(cv.Match),
 	}
 }
 

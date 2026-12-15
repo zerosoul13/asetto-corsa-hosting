@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/aidetect"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/content"
 )
 
@@ -43,5 +44,31 @@ func withAI(src func() (agent.Config, bool), det *aidetect.Detector) func() (age
 		cfg.AI = &ai
 		cfg = cfg.Bounded()
 		return cfg, cfg.Validate() == nil
+	}
+}
+
+// noAILineProblem is why AI is refused on a layout without an AI line on the server.
+const noAILineProblem = "This layout has no AI line on the server"
+
+// aiCheck is the configapply.AICheck for a detector: AI is refused unless the
+// capability is Available and the server holds an AI line for the layout.
+func aiCheck(capability func() agent.AICapability) configapply.AICheck {
+	if capability == nil {
+		return nil
+	}
+	return func(track, layout string) string {
+		c := capability()
+		if !c.Available {
+			if c.Reason == "" {
+				return "AI opponents are not available on this server."
+			}
+			return c.Reason
+		}
+		for _, l := range c.Layouts {
+			if l.Track == track && l.Layout == layout && l.Server {
+				return ""
+			}
+		}
+		return noAILineProblem
 	}
 }

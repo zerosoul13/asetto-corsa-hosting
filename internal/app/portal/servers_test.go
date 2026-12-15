@@ -37,6 +37,7 @@ type fakeServers struct {
 	// guards is what the restart guard knows: absent means the count is unknown.
 	guards  map[string]int
 	cfgs    map[string]agents.ConfigInfo
+	ais     map[string]agent.AICapability
 	applies []applyCall
 	onApply func(servercfg.Match)
 	// strict makes the fake behave like hostd: an apply based on a version
@@ -160,6 +161,24 @@ func (f *fakeServers) ApplyIfVersion(_ context.Context, id string, m servercfg.M
 		f.onApply(m)
 	}
 	return f.result, f.err
+}
+
+// AI is the optional capability reader of the portal's channel.
+func (f *fakeServers) AI(id string) (agent.AICapability, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.ais[id]
+	return c, ok
+}
+
+// reportAI makes a server report an AI capability.
+func (f *fakeServers) reportAI(id string, c agent.AICapability) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ais == nil {
+		f.ais = map[string]agent.AICapability{}
+	}
+	f.ais[id] = c
 }
 
 // reportConfig makes a server have a reported config.

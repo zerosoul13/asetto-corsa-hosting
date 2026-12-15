@@ -61,6 +61,8 @@ type serverView struct {
 	// PlayersText is "3 / 18 players" while the server is Running and reported
 	// a count; empty otherwise.
 	PlayersText string
+	// AIText is "AI: Hard, 5 cars" while the match has AI opponents.
+	AIText string
 	// Confirm is set when a Stop was refused until it is confirmed.
 	Confirm *confirmView
 }
@@ -121,6 +123,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 	}
 	s.Content, s.ContentReported = p.contentSummary(a.ID)
 	s.Host = a.Name
+	s.AIText = p.aiCardText(a.ID)
 	if !view.LastSeen.IsZero() {
 		s.LastSeen = view.LastSeen.UTC().Format(time.RFC3339)
 		s.LastSeenAgo = relativeTime(time.Now(), view.LastSeen)
