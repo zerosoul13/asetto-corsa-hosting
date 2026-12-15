@@ -260,6 +260,9 @@ func (p *Portal) serverConfig(w http.ResponseWriter, r *http.Request, c request)
 	}
 	v := p.serverConfigView(r.Context(), c, a)
 	v.Notice = presetNotices[r.URL.Query().Get("preset")]
+	if v.Notice == "" {
+		v.Notice = aiNotices[r.URL.Query().Get("ai")]
+	}
 	p.renderConfig(w, c, http.StatusOK, v)
 }
 

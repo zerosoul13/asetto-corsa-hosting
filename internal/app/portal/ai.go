@@ -1,9 +1,13 @@
 package portal
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/tenant"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/matchform"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
@@ -36,6 +40,20 @@ func (v configView) AIState() string {
 		}
 	}
 	return aiNoLine
+}
+
+// aiNotices are the messages a redirect after an AI action may ask for.
+var aiNotices = map[string]string{"copied": "AI line copied. It can take a few seconds to show."}
+
+// AILine is the capability entry for the layout in the form, or nil when the
+// server did not report one for it.
+func (v configView) AILine() *agent.AILayout {
+	for i := range v.AICap.Layouts {
+		if matchform.TrackKey(v.AICap.Layouts[i].Track, v.AICap.Layouts[i].Layout) == v.Form.Track {
+			return &v.AICap.Layouts[i]
+		}
+	}
+	return nil
 }
 
 // AIReason is the sentence for an unavailable capability.
@@ -93,4 +111,75 @@ func aiConfirmText(ai *servercfg.AISetup) string {
 		cars = "car"
 	}
 	return "AI: " + strconv.Itoa(ai.Slots) + " " + cars + ", " + ai.Difficulty
+}
+
+// copyAI copies one layout's AI line from the game install into the server's
+// content folder. Owners and admins only, re-checked from the database.
+func (p *Portal) copyAI(w http.ResponseWriter, r *http.Request, c request) {
+	if _, err := p.tenants.Authorize(r.Context(), c.user, c.tenant.ID, tenant.Admin); err != nil {
+		p.refuse(w, r, err)
+		return
+	}
+	a, ok := p.tenantServer(w, r, c)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	track, layout := r.PostForm.Get("track"), r.PostForm.Get("layout")
+	v := p.serverConfigView(r.Context(), c, a)
+	if p.servers == nil {
+		v.Problems = append(v.Problems, "Not copied: the server is not connected.")
+		p.renderConfig(w, c, http.StatusConflict, v)
+		return
+	}
+	res, err := p.servers.CopyAI(r.Context(), a.ID, track, layout)
+	if err != nil {
+		text, status := copyAIErrorNotice(err)
+		v.Problems = append(v.Problems, text)
+		p.renderConfig(w, c, status, v)
+		return
+	}
+	if !res.OK {
+		v.Problems = append(v.Problems, copyAIRefusal(res)...)
+		p.renderConfig(w, c, http.StatusUnprocessableEntity, v)
+		return
+	}
+	http.Redirect(w, r, "/portal/servers/"+a.ID+"/config"+tenantQuery(c.tenant.ID)+"&ai=copied", http.StatusSeeOther)
+}
+
+// copyAIRefusal is what the person reads when hostd refused the copy.
+func copyAIRefusal(res agents.Result) []string {
+	if len(res.Problems) == 0 {
+		return []string{"Could not copy the AI line: " + truncateNotice(res.Error)}
+	}
+	out := make([]string, 0, len(res.Problems))
+	for _, problem := range res.Problems {
+		out = append(out, truncateNotice(problem))
+	}
+	return out
+}
+
+// copyAIErrorNotice says in a sentence why the channel could not carry a copy
+// and the status to answer with.
+func copyAIErrorNotice(err error) (string, int) {
+	for _, known := range []struct {
+		target error
+		text   string
+		status int
+	}{
+		{agents.ErrNotConnected, "Not copied: the server is not connected.", http.StatusConflict},
+		{agents.ErrOutcomeUnknown, "Sent, but no answer came back. It may have been copied; reload to see the server's config.", http.StatusBadGateway},
+		{agents.ErrRevoked, "Refused: this server's credential was revoked.", http.StatusConflict},
+		{agents.ErrBusy, "Busy: another command is still running. Try again in a moment.", http.StatusConflict},
+		{agents.ErrBadAction, "Refused: invalid track or layout.", http.StatusUnprocessableEntity},
+	} {
+		if errors.Is(err, known.target) {
+			return known.text, known.status
+		}
+	}
+	return "Refused: the AI line could not be copied.", http.StatusBadGateway
 }

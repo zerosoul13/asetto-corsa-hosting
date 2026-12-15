@@ -155,7 +155,7 @@ func (s *session) deliver(f agent.Frame) {
 	}
 }
 
-func (s *session) send(ctx context.Context, action string, match *servercfg.Match, base string, allow *bool) (Result, error) {
+func (s *session) send(ctx context.Context, action string, match *servercfg.Match, base string, allow *bool, track, layout string) (Result, error) {
 	id, ch := newCommandID(), make(chan agent.Frame, 1)
 	s.mu.Lock()
 	if len(s.pending) >= maxPending {
@@ -169,7 +169,7 @@ func (s *session) send(ctx context.Context, action string, match *servercfg.Matc
 		delete(s.pending, id)
 		s.mu.Unlock()
 	}
-	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match, BaseVersion: base, AllowRestart: allow}); err != nil {
+	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match, BaseVersion: base, AllowRestart: allow, Track: track, Layout: layout}); err != nil {
 		forget() // a frame cut short never decodes on hostd, so nothing ran
 		return Result{}, fmt.Errorf("%w: %w", ErrNotConnected, err)
 	}

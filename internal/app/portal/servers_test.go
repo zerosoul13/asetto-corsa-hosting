@@ -39,6 +39,7 @@ type fakeServers struct {
 	cfgs    map[string]agents.ConfigInfo
 	ais     map[string]agent.AICapability
 	applies []applyCall
+	copies  []copyCall
 	onApply func(servercfg.Match)
 	// strict makes the fake behave like hostd: an apply based on a version
 	// other than the one the server reported last is refused as stale.
@@ -51,6 +52,13 @@ type applyCall struct {
 	Match servercfg.Match
 	Base  string
 	Allow bool
+}
+
+// copyCall is one AI line copy the portal sent to a server.
+type copyCall struct {
+	ID     string
+	Track  string
+	Layout string
 }
 
 func newFakeServers() *fakeServers {
@@ -186,6 +194,19 @@ func (f *fakeServers) reportConfig(id string, c agent.Config) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cfgs[id] = agents.ConfigInfo{Config: c}
+}
+
+func (f *fakeServers) CopyAI(_ context.Context, id, track, layout string) (agents.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.copies = append(f.copies, copyCall{ID: id, Track: track, Layout: layout})
+	return f.result, f.err
+}
+
+func (f *fakeServers) copiesSent() []copyCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]copyCall(nil), f.copies...)
 }
 
 func (f *fakeServers) applied() []applyCall {
