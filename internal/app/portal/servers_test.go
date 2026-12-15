@@ -41,9 +41,18 @@ type fakeServers struct {
 	applies []applyCall
 	copies  []copyCall
 	onApply func(servercfg.Match)
+	// host, when set, answers applies and AI line copies the way a real hostd
+	// would, in place of result and err.
+	host fakeHost
 	// strict makes the fake behave like hostd: an apply based on a version
 	// other than the one the server reported last is refused as stale.
 	strict bool
+}
+
+// fakeHost is the hostd behind the fake channel, when a test needs one.
+type fakeHost interface {
+	apply(servercfg.Match) (agents.Result, error)
+	copyAI(track, layout string) (agents.Result, error)
 }
 
 // applyCall is one match the portal sent to a server.
@@ -168,6 +177,9 @@ func (f *fakeServers) ApplyIfVersion(_ context.Context, id string, m servercfg.M
 	if f.onApply != nil {
 		f.onApply(m)
 	}
+	if f.host != nil {
+		return f.host.apply(m)
+	}
 	return f.result, f.err
 }
 
@@ -200,6 +212,9 @@ func (f *fakeServers) CopyAI(_ context.Context, id, track, layout string) (agent
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.copies = append(f.copies, copyCall{ID: id, Track: track, Layout: layout})
+	if f.host != nil {
+		return f.host.copyAI(track, layout)
+	}
 	return f.result, f.err
 }
 

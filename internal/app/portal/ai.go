@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -56,6 +57,54 @@ func (v configView) AILine() *agent.AILayout {
 		}
 	}
 	return nil
+}
+
+// missingAILine is the capability entry for the layout the match races AI on
+// when the server has no AI line for it, or nil when there is nothing to do:
+// no AI, AI unavailable (hostd says why), the server has the line, or the
+// layout is not listed (hostd checks it).
+func (v configView) missingAILine(match servercfg.Match) *agent.AILayout {
+	if match.AI == nil || !v.AICap.Available {
+		return nil
+	}
+	if line := v.AILine(); line != nil && !line.Server {
+		return line
+	}
+	return nil
+}
+
+// refuseAIWithoutLine refuses AI on a layout that has an AI line neither on
+// the server nor in the game install, and reports whether it did.
+func (v *configView) refuseAIWithoutLine(match servercfg.Match) bool {
+	line := v.missingAILine(match)
+	if line == nil || line.Game {
+		return false
+	}
+	v.Fields[matchform.FieldAI] = append(v.Fields[matchform.FieldAI],
+		v.trackLabel(v.Form.Track)+" has no AI line on the server or in your game install, so AI cars cannot race there.")
+	return true
+}
+
+// copyGameAILine copies the game install's AI line for the layout the match
+// races AI on when the server has none, so the apply can switch AI on instead
+// of hostd refusing it. It returns http.StatusOK when the apply may go on, or
+// the status to answer with, v filled with why.
+func (p *Portal) copyGameAILine(ctx context.Context, id string, match servercfg.Match, v *configView) int {
+	line := v.missingAILine(match)
+	if line == nil {
+		return http.StatusOK
+	}
+	res, err := p.servers.CopyAI(ctx, id, line.Track, line.Layout)
+	if err != nil {
+		text, status := copyAIErrorNotice(err)
+		v.Problems = append(v.Problems, text)
+		return status
+	}
+	if !res.OK {
+		v.Problems = append(v.Problems, copyAIRefusal(res)...)
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusOK
 }
 
 // AIReason is the sentence for an unavailable capability.
