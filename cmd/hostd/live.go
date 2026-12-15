@@ -217,16 +217,22 @@ func (l *liveControls) verdictFor(ctx context.Context, port int, fresh bool) rea
 		return reachability.RconVerdict{Reason: off("RCON port %d cannot be proven closed: hostd is stopping", port).Reason}
 	}
 	l.guardAt, l.guardFor, l.verdict = l.now(), port, v
-	for _, w := range v.Warnings {
-		if !l.warned[w] {
-			if l.warned == nil {
-				l.warned = map[string]bool{}
-			}
-			l.warned[w] = true
-			l.log.Warn("rcon exposure guard", "warning", w)
-		}
-	}
+	l.warnOnce(v.Warnings)
 	return v
+}
+
+// warnOnce logs each guard warning the first time only. The caller holds mu.
+func (l *liveControls) warnOnce(warnings []string) {
+	for _, w := range warnings {
+		if l.warned[w] {
+			continue
+		}
+		if l.warned == nil {
+			l.warned = map[string]bool{}
+		}
+		l.warned[w] = true
+		l.log.Warn("rcon exposure guard", "warning", w)
+	}
 }
 
 // Enable makes extra_cfg.yml match what is proven. When live controls are on

@@ -1,6 +1,7 @@
 package configapply
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -67,22 +68,9 @@ func (a *Applier) saveRcon(port int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if data == nil {
-		return false, ErrNoExtra
-	}
-	editor, err := a.opts.ParseExtra(data)
-	if err != nil {
-		return false, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
-	}
-	if cur, ok := editor.GetInt(rconKey); port == 0 && (!ok || cur == 0) {
-		return false, nil // already off: do not add a key just to say so
-	}
-	if err := editor.SetInt(rconKey, port); err != nil {
-		return false, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
-	}
-	next := editor.Bytes()
-	if string(next) == string(data) {
-		return false, nil
+	next, err := a.editRcon(data, port)
+	if err != nil || next == nil {
+		return false, err
 	}
 	server.SetExtra(next)
 	if err := server.Save(a.opts.Dir); err != nil {
@@ -90,6 +78,28 @@ func (a *Applier) saveRcon(port int) (bool, error) {
 	}
 	a.opts.Log.Info("config saved", "change", "rcon port", "state", a.sup.Status().State.String())
 	return true, nil
+}
+
+// editRcon returns extra_cfg.yml with RconPort set to port, or nil when that
+// changes nothing.
+func (a *Applier) editRcon(data []byte, port int) ([]byte, error) {
+	if data == nil {
+		return nil, ErrNoExtra
+	}
+	editor, err := a.opts.ParseExtra(data)
+	if err != nil {
+		return nil, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
+	}
+	if cur, ok := editor.GetInt(rconKey); port == 0 && (!ok || cur == 0) {
+		return nil, nil // already off: do not add a key just to say so
+	}
+	if err := editor.SetInt(rconKey, port); err != nil {
+		return nil, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
+	}
+	if next := editor.Bytes(); !bytes.Equal(next, data) {
+		return next, nil
+	}
+	return nil, nil
 }
 
 // CloseRconPort sets RconPort to 0 so the next start of AssettoServer does not

@@ -149,12 +149,18 @@ func findProfile(snap FirewallSnapshot, name string) (FirewallProfile, bool) {
 // game server's own.
 func blockedForEveryone(rules []FirewallRule, q fwQuery) bool {
 	for _, r := range rules {
-		if strings.EqualFold(r.Action, "block") && r.applies(q) && isAny(r.Interface) && isAny(r.InterfaceType) &&
-			isAny(r.LocalAddress) && isAny(r.RemoteAddress) && isAny(r.RemotePort) && isAny(stringList{r.Service}) {
+		if strings.EqualFold(r.Action, "block") && r.applies(q) && r.unconditional() {
 			return true
 		}
 	}
 	return false
+}
+
+// unconditional is true when no interface, address, port or service condition
+// narrows the rule.
+func (r FirewallRule) unconditional() bool {
+	return isAny(r.Interface) && isAny(r.InterfaceType) && isAny(r.LocalAddress) &&
+		isAny(r.RemoteAddress) && isAny(r.RemotePort) && isAny(stringList{r.Service})
 }
 
 // allowsProgramOnPort is a program-wide (or port-wide) Allow rule for the game
@@ -181,8 +187,12 @@ func (g RconGuard) checkLinux(ctx context.Context, port int) RconVerdict {
 	if v := evaluateUFW(string(out), port); !v.OK {
 		return v
 	}
-	// Tailnet traffic can arrive over IPv6 (fd7a:...). With UFW's IPv6 off
-	// it is not filtered at all.
+	return g.checkIPv6(port)
+}
+
+// checkIPv6 passes only when UFW filters IPv6: tailnet traffic can arrive over
+// IPv6 (fd7a:...), and with UFW's IPv6 off it is not filtered at all.
+func (g RconGuard) checkIPv6(port int) RconVerdict {
 	if g.UFWIPv6 == nil {
 		return rconOff("RCON port %d cannot be proven closed because UFW's IPv6 setting cannot be read", port)
 	}
@@ -324,7 +334,12 @@ func ufwRule(row string, port int) string {
 	case !allows || !inbound:
 		return ufwRuleFine // a deny, or an outbound or forwarded rule
 	}
-	to := strings.TrimSpace(ufwTail.ReplaceAllString(strings.TrimSpace(cols[0]), ""))
+	return ufwTarget(strings.TrimSpace(ufwTail.ReplaceAllString(strings.TrimSpace(cols[0]), "")), port)
+}
+
+// ufwTarget classifies the To cell of an inbound allow rule, without its
+// "(v6)" and interface tail.
+func ufwTarget(to string, port int) string {
 	fields := strings.Fields(to)
 	if len(fields) == 0 {
 		return ufwRuleUnreadable
@@ -336,16 +351,22 @@ func ufwRule(row string, port int) string {
 	case first[0] < '0' || first[0] > '9':
 		return ufwRuleAppProfile // OpenSSH, "Nginx Full": ports unknown here
 	}
-	spec := first
-	if len(fields) == 2 && isAddr(first) {
+	return ufwPortCell(fields, port)
+}
+
+// ufwPortCell classifies a To cell that starts with a digit: a port spec, or
+// an address followed by one.
+func ufwPortCell(fields []string, port int) string {
+	spec := fields[0]
+	if len(fields) == 2 && isAddr(fields[0]) {
 		spec = fields[1] // "10.0.0.5 8082/tcp" names a destination first
 	} else if len(fields) != 1 {
 		return ufwRuleUnreadable
 	}
-	if spec[0] < '0' || spec[0] > '9' {
+	switch {
+	case spec[0] < '0' || spec[0] > '9':
 		return ufwRuleUnreadable
-	}
-	if ufwPortsInclude(spec, port) {
+	case ufwPortsInclude(spec, port):
 		return ufwRuleOpens
 	}
 	return ufwRuleFine
@@ -367,28 +388,27 @@ func isAddr(s string) bool {
 	return err == nil
 }
 
-// ufwAction reads "ALLOW IN", "LIMIT", "DENY OUT"...: whether it is inbound
-// (no direction means inbound), whether it admits traffic, and whether it was
-// understood.
+// ufwVerbs says whether each action verb admits traffic; ufwDirections says
+// whether each direction is inbound. A missing direction is inbound.
+var (
+	ufwVerbs      = map[string]bool{"ALLOW": true, "LIMIT": true, "DENY": false, "REJECT": false}
+	ufwDirections = map[string]bool{"": true, "IN": true, "OUT": false, "FWD": false}
+)
+
+// ufwAction reads "ALLOW IN", "LIMIT", "DENY OUT"...: whether it is inbound,
+// whether it admits traffic, and whether it was understood.
 func ufwAction(cell string) (inbound, allows, ok bool) {
 	f := strings.Fields(strings.ToUpper(cell))
 	if len(f) < 1 || len(f) > 2 {
 		return false, false, false
 	}
-	switch f[0] {
-	case "ALLOW", "LIMIT":
-		allows = true
-	case "DENY", "REJECT":
-	default:
-		return false, false, false
+	dir := ""
+	if len(f) == 2 {
+		dir = f[1]
 	}
-	switch {
-	case len(f) == 1 || f[1] == "IN":
-		return true, allows, true
-	case f[1] == "OUT" || f[1] == "FWD":
-		return false, allows, true
-	}
-	return false, false, false
+	allows, verbOK := ufwVerbs[f[0]]
+	inbound, dirOK := ufwDirections[dir]
+	return inbound, allows, verbOK && dirOK
 }
 
 // ufwPortsInclude reads "8082", "8082/tcp", "8000:8100/tcp" and "80,8082/tcp".
