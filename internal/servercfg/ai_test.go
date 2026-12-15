@@ -211,3 +211,120 @@ func TestSaveFailureOnTheThirdFilePutsAllThreeBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAIProblemsAtTheEdgesOfTheFreePitBoxes(t *testing.T) {
+	for name, c := range map[string]struct {
+		ai                *AISetup
+		players, pitboxes int
+		want              int
+	}{
+		"one free box takes one car":  {&AISetup{Slots: 1, Difficulty: "Easy"}, 19, 20, 0},
+		"one free box refuses two":    {&AISetup{Slots: 2, Difficulty: "Easy"}, 19, 20, 1},
+		"no free box":                 {&AISetup{Slots: 1, Difficulty: "Easy"}, 20, 20, 1},
+		"more players than pit boxes": {&AISetup{Slots: 1, Difficulty: "Easy"}, 21, 20, 1},
+		"the cap itself is allowed":   {&AISetup{Slots: MaxAISlots, Difficulty: "Easy"}, 2, 64, 0},
+		"negative slots":              {&AISetup{Slots: -1, Difficulty: "Easy"}, 2, 20, 1},
+		"bad slots and difficulty":    {&AISetup{Slots: 0, Difficulty: ""}, 2, 20, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := c.ai.Problems(c.players, c.pitboxes); len(got) != c.want {
+				t.Fatalf("Problems = %q, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+func TestConfigHasNoAIWhenTheEntryListHasNoAISlots(t *testing.T) {
+	if ai := loadFixture(t).Config().AI; ai != nil {
+		t.Fatalf("AI = %+v, want nil", ai)
+	}
+}
+
+func TestTakeAISlotsKeepsTheOrderAndTheFirstSection(t *testing.T) {
+	doc := Parse([]byte("[CAR_0]\nMODEL=a\nAI=fixed\n\n[CAR_1]\nMODEL=b\n\n[CAR_2]\nMODEL=c\nAI=fixed\n"))
+	taken := doc.takeAISlots()
+	if len(taken) != 2 || taken[0][1].text != "MODEL=a" || taken[1][1].text != "MODEL=c" {
+		t.Fatalf("taken = %v, want CAR_0 then CAR_2", taken)
+	}
+	if got := string(doc.Bytes()); got != "[CAR_1]\nMODEL=b\n\n" {
+		t.Fatalf("left %q, want only CAR_1", got)
+	}
+}
+
+func TestAppendSlotsRenumbersFromFirstAndTerminatesTheLastLine(t *testing.T) {
+	blocks := [][]iniLine{
+		{{text: "[CAR_9]", ending: "\n"}, {text: "MODEL=a", ending: "\n"}},
+		{{text: "[CAR_8]", ending: "\n"}, {text: "MODEL=b", ending: "\n"}},
+	}
+	doc := Parse([]byte("[CAR_0]\nMODEL=x"))
+	doc.appendSlots(blocks, 4)
+	if got, want := string(doc.Bytes()), "[CAR_0]\nMODEL=x\n[CAR_4]\nMODEL=a\n[CAR_5]\nMODEL=b\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	empty := Parse(nil)
+	empty.appendSlots([][]iniLine{{{text: "[CAR_9]", ending: "\n"}}}, 0)
+	if got := string(empty.Bytes()); got != "[CAR_0]\n" {
+		t.Fatalf("empty document got %q", got)
+	}
+}
+
+func TestSetMatchNumbersAISlotsAfterHandMadeOnes(t *testing.T) {
+	server := loadFixture(t)
+	server.SetAIOwned(false)
+	server.EntryListDocument().lines = Parse([]byte("[CAR_0]\nMODEL=bmw_m3_e30\nSKIN=a\n\n[CAR_1]\nMODEL=bmw_m3_e30\nAI=fixed\n\n")).lines
+	match := server.Config().Match
+	match.AI = &AISetup{Slots: 2, Difficulty: "Hard"}
+	players := match.MaxClients
+	server.SetMatch(match, skinOf)
+	entries := server.EntryListDocument()
+	for i := range players + 3 {
+		want := ""
+		if i >= players {
+			want = "fixed"
+		}
+		if got, _ := entries.Get(carSection(i), "AI"); got != want {
+			t.Errorf("CAR_%d AI = %q, want %q", i, got, want)
+		}
+	}
+	if _, ok := entries.Get(carSection(players+3), "MODEL"); ok {
+		t.Error("an AI slot was numbered too far")
+	}
+	if got, _ := server.ConfigDocument().Get("SERVER", "MAX_CLIENTS"); got != strconv.Itoa(players+3) {
+		t.Errorf("MAX_CLIENTS = %q, want %d", got, players+3)
+	}
+}
+
+func TestSetMatchGrowsTheListByExactlyTheMissingPlayers(t *testing.T) {
+	server := loadFixture(t)
+	match := server.Config().Match
+	have := len(server.Entries())
+	match.MaxClients = have + 1
+	server.SetMatch(match, skinOf)
+	last := carSection(have)
+	for key, want := range map[string]string{"SPECTATOR_MODE": "0", "BALLAST": "0", "RESTRICTOR": "0"} {
+		if got, ok := server.EntryListDocument().Get(last, key); !ok || got != want {
+			t.Errorf("%s %s = %q (present %t), want a full new slot", last, key, got, ok)
+		}
+	}
+}
+
+func TestRemoveSectionTakesTheFirstSectionToo(t *testing.T) {
+	doc := Parse([]byte("[A]\nx=1\n[B]\ny=2\n"))
+	doc.removeSection("A")
+	if got := string(doc.Bytes()); got != "[B]\ny=2\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAppendSectionAfterAnUnterminatedLine(t *testing.T) {
+	doc := Parse([]byte("[A]\r\nx=1"))
+	doc.appendSection("B", [][2]string{{"y", "2"}})
+	if got, want := string(doc.Bytes()), "[A]\r\nx=1\r\n\r\n[B]\r\ny=2\r\n\r\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	empty := Parse(nil)
+	empty.appendSection("B", nil)
+	if got := string(empty.Bytes()); got != "[B]\n\n" {
+		t.Fatalf("empty document got %q", got)
+	}
+}

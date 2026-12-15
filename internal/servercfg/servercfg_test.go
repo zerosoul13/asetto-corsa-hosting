@@ -328,3 +328,110 @@ func TestPasswordSetReportsFlagsNeverValues(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTakesTheNewlineFromTheFirstLine(t *testing.T) {
+	doc := Parse([]byte("[A]\r\nx=1\r\ny=2\n"))
+	doc.Set("B", "k", "v")
+	if got, want := string(doc.Bytes()), "[A]\r\nx=1\r\ny=2\n[B]\r\nk=v\r\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestSetOnEmptyAndUnterminatedDocuments(t *testing.T) {
+	empty := Parse(nil)
+	empty.Set("A", "k", "v")
+	if got := string(empty.Bytes()); got != "[A]\nk=v" {
+		t.Fatalf("empty got %q", got)
+	}
+	doc := Parse([]byte("[A]\nx=1"))
+	doc.Set("A", "y", "2")
+	if got := string(doc.Bytes()); got != "[A]\nx=1\ny=2\n" {
+		t.Fatalf("unterminated got %q", got)
+	}
+	crlf := Parse([]byte("[A]\r\nx=1\r\n"))
+	crlf.Set("A", "y", "2")
+	if got := string(crlf.Bytes()); got != "[A]\r\nx=1\r\ny=2\r\n" {
+		t.Fatalf("crlf got %q", got)
+	}
+	middle := Parse([]byte("[A]\nx=1\n[B]\nz=3"))
+	middle.Set("A", "y", "2")
+	if got := string(middle.Bytes()); got != "[A]\nx=1\ny=2\n[B]\nz=3" {
+		t.Fatalf("middle got %q", got)
+	}
+	var none Document
+	none.insertLine(0, iniLine{text: "k=v"})
+	if got := string(none.Bytes()); got != "k=v" {
+		t.Fatalf("insert into nothing got %q", got)
+	}
+}
+
+func TestSetKeepsTheSpacingAroundAValue(t *testing.T) {
+	doc := Parse([]byte("[A]\nk = \told \t\nempty=\n=bare\n"))
+	doc.Set("A", "k", "new")
+	doc.Set("A", "empty", "v")
+	doc.Set("A", "", "x")
+	if got, want := string(doc.Bytes()), "[A]\nk = \tnew \t\nempty=v\n=x\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestParseSectionAndKeyValueAtTheirSmallestForms(t *testing.T) {
+	if name, ok := parseSection("[]"); !ok || name != "" {
+		t.Errorf("parseSection([]) = %q, %t", name, ok)
+	}
+	if _, ok := parseSection("["); ok {
+		t.Error("a lone [ is not a section")
+	}
+	if key, value, ok := parseKeyValue("=x"); !ok || key != "" || value != "x" {
+		t.Errorf("parseKeyValue(=x) = %q %q %t", key, value, ok)
+	}
+}
+
+func TestValidateAcceptsThePortLimitsAndRefusesOutsideThem(t *testing.T) {
+	for name, c := range map[string]struct {
+		port string
+		bad  bool
+	}{"zero": {"0", true}, "one": {"1", false}, "top": {"65535", false}, "over": {"65536", true}} {
+		t.Run(name, func(t *testing.T) {
+			server := loadFixture(t)
+			for _, key := range []string{"TCP_PORT", "UDP_PORT", "HTTP_PORT"} {
+				server.ConfigDocument().Set("SERVER", key, c.port)
+			}
+			count := 0
+			for _, p := range server.Validate() {
+				if strings.Contains(p, "between 1 and 65535") {
+					count++
+				}
+			}
+			if want := map[bool]int{true: 3, false: 0}[c.bad]; count != want {
+				t.Fatalf("port problems = %d, want %d", count, want)
+			}
+		})
+	}
+}
+
+func TestRollBackSaysWhenTheFilesCouldNotAllBePutBack(t *testing.T) {
+	dir := t.TempDir()
+	if got := rollBack(dir, []saveFile{{name: "a.ini", existed: true, previous: []byte("x"), perm: 0o600}}); !strings.Contains(got, "were put back") {
+		t.Fatalf("clean rollback said %q", got)
+	}
+	gone := filepath.Join(dir, "missing")
+	if got := rollBack(gone, []saveFile{{name: "a.ini", existed: true, previous: []byte("x"), perm: 0o600}, {name: "b.ini"}}); !strings.Contains(got, "could not all") {
+		t.Fatalf("failed rollback said %q", got)
+	}
+}
+
+func TestAtomicWriteFailsWhenTheTargetCannotBeReplaced(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(filepath.Join(target, "inner"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWrite(target, []byte("x"), 0o600); err == nil {
+		t.Fatal("atomicWrite over a directory succeeded")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("a temp file was left behind: %v", entries)
+	}
+}
