@@ -232,3 +232,22 @@ func TestEvaluateFirewallNeverNamesTheRconPort(t *testing.T) {
 		}
 	}
 }
+
+func TestFirewallScriptBlocksRconAndNeverAllowsIt(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "deploy", "windows", "firewall.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	_, allow, ok := strings.Cut(script, "$PSBoundParameters.ContainsKey('Rcon')")
+	if !ok {
+		t.Fatal("firewall.ps1 has no -Rcon branch")
+	}
+	branch, rest, _ := strings.Cut(allow, "\n}\n")
+	if !strings.Contains(branch, "-Action Block") || strings.Contains(branch, "-Action Allow") {
+		t.Errorf("the -Rcon branch must create a Block rule only:\n%s", branch)
+	}
+	if strings.Contains(rest, "$Rcon") {
+		t.Errorf("the Allow rules refer to the RCON port:\n%s", rest)
+	}
+}
