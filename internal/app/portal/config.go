@@ -101,6 +101,37 @@ func (v configView) catalog() matchform.Catalog {
 	return cat
 }
 
+// problemLink is one problem in the summary at the top of the form and the id
+// of the section it links to.
+type problemLink struct {
+	Text, Anchor string
+}
+
+// problemFields orders the form's field problems by the section that shows them.
+var problemFields = []struct{ field, anchor string }{
+	{matchform.FieldName, "config-name-title"},
+	{matchform.FieldTrack, "config-track-title"},
+	{matchform.FieldCars, "config-cars-title"},
+	{matchform.FieldPlayers, "config-players-title"},
+	{matchform.FieldSessions, "config-sessions-title"},
+	{matchform.FieldPractice, "cfg-practice"},
+	{matchform.FieldQualify, "cfg-qualify"},
+	{matchform.FieldRace, "cfg-race"},
+	{matchform.FieldAI, "config-ai-title"},
+}
+
+// ProblemList is the field problems in the order the form's sections appear,
+// for the summary at the top of the form.
+func (v configView) ProblemList() []problemLink {
+	var out []problemLink
+	for _, f := range problemFields {
+		for _, text := range v.Fields[f.field] {
+			out = append(out, problemLink{Text: text, Anchor: f.anchor})
+		}
+	}
+	return out
+}
+
 // serverConfigView reads what the page needs from the agent channel and, for
 // owners and admins, the server's version history.
 func (p *Portal) serverConfigView(ctx context.Context, c request, a store.Agent) configView {
