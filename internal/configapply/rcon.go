@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
@@ -69,15 +74,36 @@ func (a *Applier) saveRcon(port int) (bool, error) {
 		return false, err
 	}
 	next, err := a.editRcon(data, port)
-	if err != nil || next == nil {
+	if err != nil {
 		return false, err
+	}
+	if next == nil {
+		if port == 0 {
+			return false, a.removeMarker() // nothing to turn off; drop a stale claim
+		}
+		return false, nil
+	}
+	return true, a.writeRcon(server, next, port)
+}
+
+// writeRcon saves next as extra_cfg.yml and keeps the marker in step.
+func (a *Applier) writeRcon(server *servercfg.Server, next []byte, port int) error {
+	if port != 0 {
+		// The claim comes first: if the save fails the marker names a port the
+		// file does not hold, which reads as hand-set and is left alone.
+		if err := a.writeMarker(port); err != nil {
+			return err
+		}
 	}
 	server.SetExtra(next)
 	if err := server.Save(a.opts.Dir); err != nil {
-		return false, err
+		return err
 	}
 	a.opts.Log.Info("config saved", "change", "rcon port", "state", a.sup.Status().State.String())
-	return true, nil
+	if port == 0 {
+		return a.removeMarker()
+	}
+	return nil
 }
 
 // editRcon returns extra_cfg.yml with RconPort set to port, or nil when that
@@ -103,12 +129,23 @@ func (a *Applier) editRcon(data []byte, port int) ([]byte, error) {
 }
 
 // CloseRconPort sets RconPort to 0 so the next start of AssettoServer does not
-// open RCON, and reports whether the file changed. It is SetRconPort(0) with
-// one difference: when an apply owns the files it writes anyway instead of
-// returning ErrBusy. hostd calls it from inside the server's launch, which an
-// apply's restart reaches only after its own save, so no other write is in
-// flight; refusing would leave RCON open or block the start.
+// open RCON, and reports whether the file changed. It is SetRconPort(0): an
+// apply in flight returns ErrBusy and the caller tries again later. It never
+// writes through the lock, because outside a launch nothing serializes it with
+// that apply and it could lose the apply's update or clobber the .bak files.
 func (a *Applier) CloseRconPort() (bool, error) {
+	return a.SetRconPort(0)
+}
+
+// CloseRconPortAtLaunch is CloseRconPort for hostd's launch hook, the only
+// caller allowed past an apply's lock, and only when that apply's own restart
+// is the launch. The restart saves the files before it asks the supervisor to
+// start, and the supervisor runs one launch at a time, so while starting is set
+// no write is in flight and the lock is held by the very sequence that is
+// launching. A launch from any other source, for instance a Start from the
+// screen between the restart's Stop and Save, finds the lock busy and gets
+// ErrBusy, so the caller must refuse to start.
+func (a *Applier) CloseRconPortAtLaunch() (bool, error) {
 	if a.opts.ParseExtra == nil {
 		return false, ErrNoExtra
 	}
@@ -117,5 +154,53 @@ func (a *Applier) CloseRconPort() (bool, error) {
 		a.release(Report{})
 		return changed, err
 	}
-	return a.saveRcon(0)
+	if a.starting.Load() {
+		return a.saveRcon(0)
+	}
+	return false, ErrBusy
+}
+
+// rconMarker names the file that records the RconPort hostd itself wrote. It
+// sits next to server_cfg.ini. With -live-controls off, a RconPort that
+// matches it is one hostd opened and may close; any other is the owner's.
+const rconMarker = ".hostd-rcon"
+
+// RconOwned returns the RconPort hostd recorded writing, 0 when there is no
+// marker or it does not hold a port.
+func (a *Applier) RconOwned() int {
+	data, err := os.ReadFile(filepath.Join(a.opts.Dir, rconMarker)) //nolint:gosec // G304: next to server_cfg.ini.
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || n < 1 || n > 65535 {
+		return 0
+	}
+	return n
+}
+
+// writeMarker records port atomically: a temporary file renamed into place.
+func (a *Applier) writeMarker(port int) error {
+	tmp, err := os.CreateTemp(a.opts.Dir, rconMarker+".*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", rconMarker, err)
+	}
+	_, werr := tmp.WriteString(strconv.Itoa(port) + "\n")
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write %s: %w", rconMarker, err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(a.opts.Dir, rconMarker)); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write %s: %w", rconMarker, err)
+	}
+	return nil
+}
+
+func (a *Applier) removeMarker() error {
+	if err := os.Remove(filepath.Join(a.opts.Dir, rconMarker)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", rconMarker, err)
+	}
+	return nil
 }

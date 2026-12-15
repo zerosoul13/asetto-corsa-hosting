@@ -27,7 +27,7 @@ From the same folder, as administrator:
 powershell -ExecutionPolicy Bypass -File C:\path\to\firewall.ps1 -Rcon 8082
 ```
 
-Use the port hostd will use: `-rcon-port`, or `HTTP_PORT + 1` (8082 with the default 8081). The script creates one inbound Block rule for that TCP port on every network profile, in the group "Asetto Corsa Hosting (RCON block)", and refuses a game port. Block beats Allow, so the port stays closed to the tailnet and the LAN; only programs on this PC reach it. It never creates an Allow rule for it, and the RCON port is not part of the join link or the reachability checks. `firewall.ps1 -Remove` deletes this rule too.
+Use the port hostd will use: `-rcon-port`, or `HTTP_PORT + 1` (8082 with the default 8081). The script creates one inbound Block rule for that TCP port on every network profile, in the group "Asetto Corsa Hosting (RCON block)", and refuses a game port. Block beats Allow, so the port stays closed to the tailnet and the LAN; only programs on this PC reach it. It never creates an Allow rule for it, and the RCON port is not part of the join link or the reachability checks. `firewall.ps1 -Remove` deletes this rule too. When hostd turns RCON on it records the port in `cfg/.hostd-rcon` next to `server_cfg.ini`; if you later start hostd without `-live-controls` it resets a `RconPort` that matches that file to 0, and only warns about any other `RconPort`, which it treats as yours.
 
 ## Verify
 

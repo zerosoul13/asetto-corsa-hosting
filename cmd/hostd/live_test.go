@@ -141,6 +141,15 @@ func TestLiveControlsStayOffWithAReasonAndNeverConnect(t *testing.T) {
 	}
 }
 
+// handSet makes RconPort the owner's own setting: no hostd marker.
+func (e *liveEnv) handSet(port int) {
+	e.t.Helper()
+	e.setRcon(port)
+	if err := os.Remove(filepath.Join(e.dir, ".hostd-rcon")); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *liveEnv) setRcon(port int) {
 	e.t.Helper()
 	if _, err := e.applier.SetRconPort(port); err != nil {
@@ -198,9 +207,9 @@ func TestRconPortIsResetWhenTheGuardFailsAfterItWasOn(t *testing.T) {
 	}
 }
 
-func TestWithoutTheFlagHostdLeavesRconPortAloneAndWarns(t *testing.T) {
+func TestWithoutTheFlagHostdLeavesAHandSetRconPortAloneAndWarns(t *testing.T) {
 	e := newLiveEnv(t, rconSecret)
-	e.setRcon(8083)
+	e.handSet(8083)
 	before := func() []byte { b, _ := os.ReadFile(filepath.Join(e.dir, "extra_cfg.yml")); return b }()
 	lc := e.controls(0)
 	lc.enabled = false
@@ -230,7 +239,7 @@ func TestWithoutTheFlagHostdLeavesRconPortAloneAndWarns(t *testing.T) {
 	if cfg.Live == nil || cfg.Live.Reason != want {
 		t.Fatalf("frame live = %+v, want the warning", cfg.Live)
 	}
-	e.setRcon(8090) // a change warns again
+	e.handSet(8090) // a change warns again
 	lc.Capability(t.Context())
 	e.now = e.now.Add(liveTTL + time.Second)
 	lc.Capability(t.Context())
@@ -314,10 +323,18 @@ func TestBeforeStartClosesRconAndRefusesWhenItCannot(t *testing.T) {
 	}
 }
 
-// brokenStore reads RconPort fine but cannot write.
+// brokenStore reads RconPort fine but cannot close it.
 type brokenStore struct{ *configapply.Applier }
 
-func (brokenStore) CloseRconPort() (bool, error) { return false, errors.New("disk full") }
+func (brokenStore) CloseRconPort() (bool, error)         { return false, errors.New("disk full") }
+func (brokenStore) CloseRconPortAtLaunch() (bool, error) { return false, errors.New("disk full") }
+
+// busyStore reads fine but an apply holds the files, so every write is busy.
+type busyStore struct{ *configapply.Applier }
+
+func (busyStore) SetRconPort(int) (bool, error)        { return false, configapply.ErrBusy }
+func (busyStore) CloseRconPort() (bool, error)         { return false, configapply.ErrBusy }
+func (busyStore) CloseRconPortAtLaunch() (bool, error) { return false, configapply.ErrBusy }
 
 type unreadableStore struct{ *configapply.Applier }
 
@@ -689,5 +706,124 @@ func TestStartLiveWiresTheScreenAndKeepsRconOffWhenTheGuardFails(t *testing.T) {
 	}
 	if real := newLiveControls(config{liveControls: true, serverCfg: e.cfg}, e.applier, e.log); real.guard == nil {
 		t.Fatal("no default guard")
+	}
+}
+
+func TestLaunchIsRefusedWhenAStaleRconPortCannotBeReplaced(t *testing.T) {
+	// The file holds an old port, the guard proved a different one, and an
+	// apply holds the files, so the write is busy.
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(9000)
+	lc := e.controls(0) // proves 8083
+	lc.store = busyStore{e.applier}
+	err := lc.BeforeStart(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "refusing to start") || !strings.Contains(err.Error(), "9000") || !strings.Contains(err.Error(), "8083") {
+		t.Fatalf("BeforeStart = %v, want a refusal naming both ports", err)
+	}
+	if !strings.Contains(e.logs.String(), "refusing to start") {
+		t.Fatalf("no reason logged:\n%s", e.logs.String())
+	}
+	if strings.Contains(err.Error(), rconSecret) || strings.Contains(e.logs.String(), rconSecret) {
+		t.Fatal("the password leaked")
+	}
+	// Not a launch: nothing at stake, no error; the next evaluation retries.
+	if _, reason, err := lc.secure(t.Context(), false); err != nil || reason == "" {
+		t.Fatalf("secure outside a launch = %q, %v", reason, err)
+	}
+	// Safe states: no port, the proven port, no extra_cfg.yml.
+	for name, port := range map[string]int{"off": 0, "the proven port": 8083} {
+		e2 := newLiveEnv(t, rconSecret)
+		if port != 0 {
+			e2.setRcon(port)
+		}
+		lc := e2.controls(0)
+		lc.store = busyStore{e2.applier}
+		if err := lc.BeforeStart(t.Context()); err != nil {
+			t.Errorf("%s: BeforeStart = %v, want the launch to go ahead", name, err)
+		}
+	}
+	e3 := newLiveEnv(t, rconSecret)
+	_ = os.Remove(filepath.Join(e3.dir, "extra_cfg.yml"))
+	lc3 := e3.controls(0)
+	lc3.store = busyStore{e3.applier}
+	if err := lc3.BeforeStart(t.Context()); err != nil {
+		t.Errorf("no extra_cfg.yml: %v", err)
+	}
+	lc3.store = unreadableStore{e3.applier}
+	if err := lc3.BeforeStart(t.Context()); err == nil {
+		t.Error("an unreadable RconPort let the launch through")
+	}
+}
+
+func TestWithoutTheFlagHostdResetsOnlyThePortItWroteItself(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  func(e *liveEnv)
+		reset  bool
+		launch bool
+	}{
+		{"marker matches", func(e *liveEnv) { e.setRcon(8083) }, true, false},
+		{"marker matches, at a launch", func(e *liveEnv) { e.setRcon(8083) }, true, true},
+		{"no marker", func(e *liveEnv) { e.handSet(8083) }, false, false},
+		{"marker names another port", func(e *liveEnv) {
+			e.setRcon(8083)
+			if err := os.WriteFile(filepath.Join(e.dir, ".hostd-rcon"), []byte("9999\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newLiveEnv(t, rconSecret)
+			tc.setup(e)
+			lc := e.controls(0)
+			lc.enabled = false
+			if tc.launch {
+				if err := lc.BeforeStart(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				lc.Enable(t.Context())
+			}
+			port, _ := e.applier.RconPort()
+			_, markerErr := os.Stat(filepath.Join(e.dir, ".hostd-rcon"))
+			got := lc.Capability(t.Context())
+			if tc.reset {
+				if port != 0 || !errors.Is(markerErr, os.ErrNotExist) || got.Reason != liveOffNotice || !strings.Contains(e.logs.String(), "resetting RconPort") {
+					t.Fatalf("port %d, marker err %v, reason %q, logs:\n%s", port, markerErr, got.Reason, e.logs.String())
+				}
+				return
+			}
+			if port != 8083 || !strings.Contains(got.Reason, "hostd is not managing it") || !strings.Contains(e.logs.String(), "not managing it") {
+				t.Fatalf("port %d, reason %q: a hand-set port must be left and warned about", port, got.Reason)
+			}
+			if errors.Is(markerErr, os.ErrNotExist) && tc.name != "no marker" {
+				t.Fatal("hostd removed a marker it did not match")
+			}
+		})
+	}
+}
+
+func TestResetFailureWithoutTheFlagDoesNotBlockTheStart(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	e.setRcon(8083)
+	lc := e.controls(0)
+	lc.enabled = false
+	lc.store = brokenStore{e.applier}
+	if err := lc.BeforeStart(t.Context()); err != nil {
+		t.Fatalf("BeforeStart = %v; without -live-controls the start must go ahead", err)
+	}
+	if got := lc.Capability(t.Context()); !strings.Contains(got.Reason, "not managing it") {
+		t.Fatalf("capability = %+v, want the warning when the reset failed", got)
+	}
+}
+
+func TestEvaluateRetriesAWriteThatWasBusy(t *testing.T) {
+	e := newLiveEnv(t, rconSecret)
+	lc := e.controls(0)
+	if got := lc.Capability(t.Context()); got.Available || !strings.Contains(got.Reason, "not 8083") {
+		t.Fatalf("capability = %+v", got)
+	}
+	if port, _ := e.applier.RconPort(); port != 8083 {
+		t.Fatalf("RconPort = %d: evaluate did not retry the write", port)
 	}
 }

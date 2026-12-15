@@ -30,6 +30,8 @@ type rconStore interface {
 	RconPort() (int, error)
 	SetRconPort(port int) (bool, error)
 	CloseRconPort() (bool, error)
+	CloseRconPortAtLaunch() (bool, error)
+	RconOwned() int
 }
 
 // liveClosedNotice is shown, logged and sent when hostd found RCON switched on
@@ -43,6 +45,10 @@ const liveClosedNotice = "Live controls turned off: RCON was enabled but the por
 // asked to manage it (-live-controls): the setting is the owner's, so hostd
 // leaves it and says so.
 const unmanagedNotice = "RCON is enabled in extra_cfg.yml (port %d) and hostd is not managing it. AssettoServer's RCON listens on every network interface with the admin password. Set RconPort: 0 or run hostd with -live-controls so it can check the port is blocked."
+
+// liveOffNotice is shown when hostd closed a RconPort it had opened earlier and
+// was started without -live-controls.
+const liveOffNotice = "hostd was started without -live-controls, so it reset the RconPort it had set to 0; takes effect on the next restart."
 
 const liveRunningNotice = " The running server may still have RCON open on port %d: restart it to close it."
 
@@ -258,19 +264,19 @@ func (l *liveControls) BeforeStart(ctx context.Context) error {
 // open and hostd could not close it.
 func (l *liveControls) secure(ctx context.Context, starting bool) (changed bool, reason string, err error) {
 	if !l.enabled {
-		l.unmanaged()
+		l.unmanaged(starting)
 		return false, "", nil
 	}
 	p, reason := l.prepare(ctx, true)
 	if reason != "" {
 		l.log.Warn("live controls off", "reason", reason)
-		return false, reason, l.closeRcon(reason, starting)
+		return false, reason, l.closeRcon(reason, liveClosedNotice, starting)
 	}
 	changed, err = l.store.SetRconPort(p.port)
 	if err != nil {
 		reason = off("%s", extraProblem(err)).Reason
-		l.log.Warn("live controls off", "reason", reason)
-		return false, reason, nil // nothing was written, so RCON is no more open than before
+		l.log.Warn("live controls off", "reason", reason, "error", err)
+		return false, reason, l.safeToStart(starting, p.port, err)
 	}
 	if changed {
 		l.reset()
@@ -279,16 +285,47 @@ func (l *liveControls) secure(ctx context.Context, starting bool) (changed bool,
 	return changed, "", nil
 }
 
-// unmanaged reports RconPort when live controls are off. It never writes: the
-// setting is the owner's. It returns the warning to show, "" when RCON is off or
-// there is no extra_cfg.yml to read, and logs once per change of the port.
-func (l *liveControls) unmanaged() string {
+// safeToStart is the last check before a launch when hostd could not write the
+// port the guard just proved closed (an apply holds the files): the server may
+// start only if extra_cfg.yml holds no RCON port, or that very port. Outside a
+// launch nothing is at stake, and the next evaluation tries again.
+func (l *liveControls) safeToStart(starting bool, proven int, cause error) error {
+	if !starting {
+		return nil
+	}
+	cur, err := l.store.RconPort()
+	switch {
+	case errors.Is(err, configapply.ErrNoExtra):
+		return nil
+	case err != nil:
+		l.log.Error("refusing to start: RconPort cannot be read", "error", err)
+		return fmt.Errorf("refusing to start: RconPort in extra_cfg.yml cannot be read: %w", err)
+	case cur == 0 || cur == proven:
+		return nil
+	}
+	err = fmt.Errorf("refusing to start: RconPort in extra_cfg.yml is %d, not the port %d proven closed, and hostd could not update it: %w", cur, proven, cause)
+	l.log.Error("refusing to start", "rcon_port", cur, "proven_port", proven, "error", cause)
+	return err
+}
+
+// unmanaged handles RconPort when live controls are off. A port that matches
+// the marker hostd left when it wrote it is hostd's own earlier work, so it is
+// reset to 0. Any other is the owner's: it is never written, only warned about
+// once per change of the port and returned as the text to show. It returns ""
+// when RCON is off, there is no extra_cfg.yml to read, or hostd closed it.
+func (l *liveControls) unmanaged(starting bool) string {
 	port, err := l.store.RconPort()
+	if err == nil && port != 0 && l.store.RconOwned() == port {
+		l.log.Warn("live controls are off but hostd had enabled RCON; resetting RconPort", "port", port)
+		if l.closeRcon("hostd was started without -live-controls", liveOffNotice, starting) == nil {
+			return l.noticeOr("")
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err != nil || port == 0 {
 		l.warnedAt = 0
-		return ""
+		return l.notice // what hostd closed, if it did; else nothing
 	}
 	if l.warnedAt != port {
 		l.warnedAt = port
@@ -299,7 +336,7 @@ func (l *liveControls) unmanaged() string {
 
 // closeRcon sets RconPort to 0 when it is not, and remembers to say so. No
 // extra_cfg.yml means no RCON to close. An error means RCON may be open.
-func (l *liveControls) closeRcon(why string, starting bool) error {
+func (l *liveControls) closeRcon(why, base string, starting bool) error {
 	was, err := l.store.RconPort()
 	switch {
 	case errors.Is(err, configapply.ErrNoExtra):
@@ -310,11 +347,15 @@ func (l *liveControls) closeRcon(why string, starting bool) error {
 	case was == 0:
 		return nil
 	}
-	if _, err := l.store.CloseRconPort(); err != nil {
+	closeFn := l.store.CloseRconPort
+	if starting {
+		closeFn = l.store.CloseRconPortAtLaunch
+	}
+	if _, err := closeFn(); err != nil {
 		l.log.Error("cannot reset RconPort to 0; RCON may open at the next restart", "error", err, "port", was)
 		return err
 	}
-	notice := liveClosedNotice
+	notice := base
 	if !starting && l.running != nil && l.running() {
 		notice += fmt.Sprintf(liveRunningNotice, was)
 	}
@@ -359,11 +400,11 @@ func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 
 func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 	if !l.enabled {
-		return agent.LiveControls{Reason: l.unmanaged()}
+		return agent.LiveControls{Reason: l.unmanaged(false)}
 	}
 	p, reason := l.prepare(ctx, false)
 	if reason != "" {
-		_ = l.closeRcon(reason, false)
+		_ = l.closeRcon(reason, liveClosedNotice, false)
 		return agent.LiveControls{Reason: l.noticeOr(reason)}
 	}
 	set, err := l.store.RconPort()
@@ -371,6 +412,10 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 	case err != nil:
 		return off("%s", extraProblem(err))
 	case set != p.port:
+		// An apply may have held the files when hostd tried; try again now.
+		if _, err := l.store.SetRconPort(p.port); err != nil {
+			l.log.Debug("RconPort not set yet", "error", err)
+		}
 		return off("RconPort in extra_cfg.yml is %d, not %d; restart the server after hostd sets it", set, p.port)
 	}
 	conn, err := l.dial(ctx, p.port, p.password)
