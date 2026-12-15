@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
@@ -110,6 +111,10 @@ type Applier struct {
 	sup  Supervisor
 	opts Options
 	wg   sync.WaitGroup
+	// starting is true while an apply's restart has asked the supervisor to
+	// start the server and waits for it. The server's launch then runs under
+	// the apply's lock, which only CloseRconPortAtLaunch may write through.
+	starting atomic.Bool
 
 	mu     sync.Mutex
 	busy   bool
@@ -366,6 +371,8 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 
 // start runs Start and waits for the server to reach Running.
 func (a *Applier) start(ctx context.Context, log *slog.Logger, restore bool) Report {
+	a.starting.Store(true)
+	defer a.starting.Store(false)
 	if _, err := a.sup.Start(ctx); err != nil {
 		return Report{Phase: RestartFailed, Restore: restore, Detail: "Could not start the server: " + err.Error() + "."}
 	}

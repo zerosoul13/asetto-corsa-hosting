@@ -435,3 +435,18 @@ func TestAtomicWriteFailsWhenTheTargetCannotBeReplaced(t *testing.T) {
 		t.Fatalf("a temp file was left behind: %v", entries)
 	}
 }
+
+func TestWriteAtomicReplacesTheFileWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marker")
+	for _, want := range []string{"8082\n", "9000\n"} {
+		if err := WriteAtomic(path, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("file = %q, %v; want %q", got, err, want)
+		}
+	}
+	if err := WriteAtomic(filepath.Join(t.TempDir(), "missing", "marker"), []byte("x"), 0o600); err == nil {
+		t.Fatal("write into a missing directory succeeded")
+	}
+}

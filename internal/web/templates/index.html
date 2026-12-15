@@ -278,6 +278,17 @@
   </section>
   {{end}}
 
+  {{with .Live}}
+  <section class="card live-card" aria-labelledby="live-title">
+    <h2 class="card-title" id="live-title">Live controls</h2>
+    {{if .Available}}
+    <p class="content-message">Live controls are on. hostd can send these admin commands to the server over loopback:{{range .Actions}} <span class="num">{{.}}</span>{{end}}.</p>
+    {{else}}
+    <p class="content-message content-error">{{.Reason}}</p>
+    {{end}}
+  </section>
+  {{end}}
+
   {{if and (eq .View.State "Running") .View.Invite}}
   <section class="card invite" aria-labelledby="invite-title">
     <h2 class="card-title" id="invite-title">Invite link</h2>

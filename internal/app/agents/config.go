@@ -112,3 +112,23 @@ func (s *Service) AI(id string) (agent.AICapability, bool) {
 	}
 	return *info.AI, true
 }
+
+// OldHostdLiveReason is the reason shown when hostd's config frame has no
+// live-controls capability: an older hostd, or one not asked to offer them.
+const OldHostdLiveReason = "Live controls are not offered by this server's hostd."
+
+// Live returns whether hostd can run live admin commands, from the latest
+// config it reported. It is false when the VM is not connected or has sent no
+// config. A config without the capability reads as unavailable, with a reason:
+// the portal must hide live controls then. The actions slice is shared and
+// must not be modified.
+func (s *Service) Live(id string) (agent.LiveControls, bool) {
+	info, ok := s.Config(id)
+	if !ok {
+		return agent.LiveControls{}, false
+	}
+	if info.Live == nil {
+		return agent.LiveControls{Reason: OldHostdLiveReason}, true
+	}
+	return *info.Live, true
+}

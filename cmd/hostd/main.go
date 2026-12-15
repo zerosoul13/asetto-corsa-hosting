@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -62,14 +63,18 @@ type config struct {
 	tailscale           string // tailscale CLI; empty searches the usual places
 	tailscaleSocket     string // tailscaled socket passed to the CLI as --socket; empty uses its default
 	contentDir          string // the game's "content" folder, for the car and track inventory; empty skips the scan
+	liveControls        bool   // -live-controls: enable RCON and offer live admin commands
+	rconPort            int    // -rcon-port; 0 means HTTP_PORT+1
+	rconSet             bool   // -rcon-port was given
 	discordVoice        string // Discord voice-channel invite added to the ready message
 	agentURL            string // appd base URL; empty turns the agent channel off
 	agentCredentialFile string
-	agentCredential     string    // read from agentCredentialFile or the state file; never logged
-	agentStateDir       string    // where hostd keeps the credential it received by pairing
-	agentStatePath      string    // the credential file inside the state dir
-	agentPairing        bool      // no credential yet: pair with appd first
-	out                 io.Writer // where the pairing prompt goes (default: stdout)
+	agentCredential     string                                                       // read from agentCredentialFile or the state file; never logged
+	agentStateDir       string                                                       // where hostd keeps the credential it received by pairing
+	agentStatePath      string                                                       // the credential file inside the state dir
+	agentPairing        bool                                                         // no credential yet: pair with appd first
+	out                 io.Writer                                                    // where the pairing prompt goes (default: stdout)
+	liveGuard           func(ctx context.Context, port int) reachability.RconVerdict // nil uses the host's own guard
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
 	join                func() (agent.Join, bool)                             // join info for the agent channel; nil reports none
 	players             func() (online, slots int, ok bool)                   // player count for the agent channel; nil reports none
@@ -123,6 +128,12 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs.StringVar(&c.contentDir, "content-dir", "", "the Assetto Corsa \"content\" folder, for listing installed cars and tracks (default: none, no scan)")
 	fs.StringVar(&c.tailscale, "tailscale", "", "path of the tailscale CLI (default: PATH, then the usual install locations)")
 	fs.StringVar(&c.tailscaleSocket, "tailscale-socket", "", "path of the tailscaled socket, passed to the tailscale CLI as --socket (default: the CLI's own; set it when tailscaled runs in another container)")
+	fs.BoolVar(&c.liveControls, "live-controls", false, "let hostd send a fixed set of admin commands to the game server over loopback RCON: it sets RconPort in extra_cfg.yml (taking effect at the next server restart) only when ADMIN_PASSWORD is set and the host firewall provably closes the RCON port (Windows: run deploy/windows/firewall.ps1 -Rcon <port>; Linux: UFW active with default deny incoming), and says why on its screen when it cannot (default: off)")
+	fs.Func("rcon-port", "with -live-controls, the TCP port for RCON, never a game port (default: HTTP_PORT from server_cfg.ini plus 1)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		c.rconPort, c.rconSet = n, true
+		return err
+	})
 	fs.StringVar(&c.discordVoice, "discord-voice", "", "optional Discord voice-channel invite to include in the ready message")
 	fs.StringVar(&c.agentURL, "agent", "", "appd base URL to dial out to, e.g. https://appd.example.com; hostd keeps one authenticated connection there, reports status and heartbeats, and runs start and stop commands (default: off). Plain http is accepted only for a loopback or tailnet host (Tailscale IP or .ts.net name)")
 	fs.StringVar(&c.agentCredentialFile, "agent-credential-file", "", "file holding this VM's credential from `appd agent mint` (mode 600); without it, -agent pairs: hostd prints a code to enter in the portal and keeps the credential it receives in -agent-state-dir")
@@ -176,10 +187,27 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	return c, c.finish()
 }
 
+// validateRconFlags checks -rcon-port, which only means something with
+// -live-controls and must be a real port when given.
+func (c *config) validateRconFlags() error {
+	switch {
+	case !c.rconSet:
+		return nil
+	case !c.liveControls:
+		return errors.New("-rcon-port requires -live-controls")
+	case c.rconPort < 1 || c.rconPort > 65535:
+		return fmt.Errorf("-rcon-port %d must be a port from 1 to 65535", c.rconPort)
+	}
+	return nil
+}
+
 // finish runs the checks that need files or several flags at once, after
 // every flag is parsed.
 func (c *config) finish() error {
 	if err := c.validateAgentFlags(); err != nil {
+		return err
+	}
+	if err := c.validateRconFlags(); err != nil {
 		return err
 	}
 	return c.loadAdminPassword()
@@ -229,7 +257,8 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	}
 
 	ai := newAIDetector(cfg, contentState)
-	var launcher lifecycle.Adapter = inviteAdapter{Adapter: adapter, holder: invites}
+	rconLaunch := &rconAdapter{Adapter: inviteAdapter{Adapter: adapter, holder: invites}}
+	var launcher lifecycle.Adapter = rconLaunch
 	var offered *downloads
 	if cfg.serverCfg != "" {
 		offered = &downloads{cfgDir: filepath.Dir(cfg.serverCfg), inventory: scannedInventory(contentState, scanned), log: log}
@@ -266,7 +295,9 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	var stopPlayers func()
 	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
-	cfg.config = withAI(newConfigSource(cfg.serverCfg, applier), ai)
+	live, stopLive := startLive(ctx, cfg, applier, sup, rconLaunch, &opts, log)
+	defer stopLive()
+	cfg.config = withLive(ctx, withAI(newConfigSource(cfg.serverCfg, applier), ai), live)
 	cfg.aiCopy = ai.Copy
 	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 

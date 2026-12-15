@@ -54,12 +54,13 @@ $subset = @(Get-NetFirewallRule -PolicyStore $store -Direction Inbound -Enabled 
   $p = $programs[[string]$_.InstanceID]
   (-not $p) -or ($p -ieq 'Any') -or ($p -ieq $exe)
 })
-$ports = @{}; $addrs = @{}; $ifaces = @{}; $types = @{}
+$ports = @{}; $addrs = @{}; $ifaces = @{}; $types = @{}; $svcs = @{}
 if ($subset.Count -gt 0) {
   $subset | Get-NetFirewallPortFilter | ForEach-Object { $ports[[string]$_.InstanceID] = $_ }
   $subset | Get-NetFirewallAddressFilter | ForEach-Object { $addrs[[string]$_.InstanceID] = $_ }
   $subset | Get-NetFirewallInterfaceFilter | ForEach-Object { $ifaces[[string]$_.InstanceID] = $_ }
   $subset | Get-NetFirewallInterfaceTypeFilter | ForEach-Object { $types[[string]$_.InstanceID] = $_ }
+  $subset | Get-NetFirewallServiceFilter | ForEach-Object { $svcs[[string]$_.InstanceID] = $_ }
 }
 $rules = @($subset | ForEach-Object {
   $id = [string]$_.InstanceID
@@ -71,7 +72,10 @@ $rules = @($subset | ForEach-Object {
     Program = $(if ($programs[$id]) { $programs[$id] } else { 'Any' })
     Protocol = $(if ($ports[$id]) { [string]$ports[$id].Protocol } else { 'Any' })
     LocalPort = @(Texts $ports[$id].LocalPort)
+    RemotePort = @(Texts $ports[$id].RemotePort)
+    LocalAddress = @(Texts $addrs[$id].LocalAddress)
     RemoteAddress = @(Texts $addrs[$id].RemoteAddress)
+    Service = $(if ($svcs[$id]) { [string]$svcs[$id].Service } else { 'Any' })
     Interface = @(Texts $ifaces[$id].InterfaceAlias)
     InterfaceType = @(Texts $types[$id].InterfaceType)
   }
@@ -98,7 +102,10 @@ type FirewallRule struct {
 	Program       string
 	Protocol      string
 	LocalPort     stringList
+	RemotePort    stringList // not read by the reachability checks; the RCON guard needs it
+	LocalAddress  stringList // likewise
 	RemoteAddress stringList
+	Service       string // the Windows service the rule is scoped to, empty or Any for none
 	Interface     stringList
 	InterfaceType stringList
 }
