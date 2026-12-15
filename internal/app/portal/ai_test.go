@@ -183,3 +183,93 @@ func TestFieldsetCarriesTheMarker(t *testing.T) {
 		t.Fatal("the fieldset has no ai_form marker")
 	}
 }
+
+func TestPostAIWithNoFreePitBoxesShowsASummaryWithTheNumbers(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", aiCapable())
+	form := aiForm("magione")
+	form.Set("max_clients", "18")
+	rec := e.post(configURL, form, nil)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST = %d, want 422", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Not applied. Fix the problems below",
+		"There is no pit box left for an AI car: the layout has 18 pit boxes and 18 players. Lower the number of players.",
+		`href="#config-ai-title"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if calls := e.channel.applied(); len(calls) != 0 {
+		t.Fatalf("applied = %+v, want none", calls)
+	}
+}
+
+func TestAICardSaysHowManyPitBoxesAreLeftForAI(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", aiCapable())
+	m := configMatch()
+	m.MaxClients = 4
+	e.channel.reportConfig("srv-1", agent.Config{Match: m, Version: cfgVersion, PasswordSet: true})
+	_, body := e.get(configURL, nil)
+	if !strings.Contains(body, "Magione has 18 pit boxes. With 4 players, 14 are left for AI cars.") {
+		t.Fatal("the AI card does not say how many pit boxes are left")
+	}
+}
+
+func TestCopyAIFormIsNotNestedInTheConfigForm(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", aiCapable())
+	e.channel.reportConfig("srv-1", agent.Config{Match: vallelungaMatch(), Version: cfgVersion, PasswordSet: true})
+	_, body := e.get(configURL, nil)
+	open := `<form class="form config-form"`
+	start := strings.Index(body, open)
+	if start < 0 {
+		t.Fatal("the page has no config form")
+	}
+	rest := body[start+len(open):]
+	end := strings.Index(rest, "</form>")
+	if end < 0 {
+		t.Fatal("the config form is not closed")
+	}
+	if strings.Contains(rest[:end], "<form") {
+		t.Fatal("the config form contains a nested form")
+	}
+	if !strings.Contains(body, `<button class="btn btn-primary" type="submit" form="ai-copy-form">Copy AI line from your game install</button>`) {
+		t.Fatal("the copy button is not tied to the ai-copy-form")
+	}
+	if !strings.Contains(body, `<form id="ai-copy-form"`) {
+		t.Fatal("the page has no ai-copy-form")
+	}
+}
+
+func TestAIPitboxTextCoversTheEdges(t *testing.T) {
+	for _, tc := range []struct {
+		players string
+		want    string
+	}{
+		{"17", "Magione has 18 pit boxes. With 17 players, 1 is left for an AI car."},
+		{"18", "Magione has 18 pit boxes and all of them are taken by players."},
+		{"25", "Magione has 18 pit boxes and all of them are taken by players."},
+	} {
+		e := configEnv(t, false, "Stopped")
+		e.channel.reportAI("srv-1", aiCapable())
+		m := configMatch()
+		m.MaxClients, _ = strconv.Atoi(tc.players)
+		e.channel.reportConfig("srv-1", agent.Config{Match: m, Version: cfgVersion})
+		if _, body := e.get(configURL, nil); !strings.Contains(body, tc.want) {
+			t.Errorf("%s players: page lacks %q", tc.players, tc.want)
+		}
+	}
+}
+
+func TestAIPitboxTextHiddenWhenAIUnavailable(t *testing.T) {
+	e := configEnv(t, false, "Stopped")
+	e.channel.reportAI("srv-1", agent.AICapability{Reason: "RubberbandPlugin not installed"})
+	if _, body := e.get(configURL, nil); strings.Contains(body, "pit boxes. With") || strings.Contains(body, "taken by players") {
+		t.Fatal("pit box arithmetic shown while AI is unavailable")
+	}
+}

@@ -54,7 +54,7 @@ func (a *AISetup) Problems(players, pitboxes int) []string {
 	limit := min(MaxAISlots, pitboxes-players)
 	switch {
 	case limit < 1:
-		found = append(found, "There is no pit box left for an AI car: lower the number of players.")
+		found = append(found, fmt.Sprintf("There is no pit box left for an AI car: the layout has %d pit boxes and %d players. Lower the number of players.", pitboxes, players))
 	case a.Slots < 1 || a.Slots > limit:
 		found = append(found, fmt.Sprintf("AI cars must be a whole number from 1 to %d.", limit))
 	}
