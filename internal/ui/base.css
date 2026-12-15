@@ -1,0 +1,126 @@
+/* Base elements shared by the portal and hostd. Consumes tokens only: no
+   literal colours or font sizes here. */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fw-regular) var(--fs-md)/var(--lh-body) var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, p, dl, dd, ul { margin: 0; padding: 0; }
+h1 { font-size: var(--fs-xl); font-weight: var(--fw-bold); line-height: var(--lh-tight); letter-spacing: var(--track-tight); }
+h2 { font-size: var(--fs-lg); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+h3 { font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+small, .fine { font-size: var(--fs-sm); }
+
+/* Section labels */
+.label, .card-title, .eyebrow {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+}
+
+/* Numbers are data: monospace, fixed-width figures so columns line up. */
+.data, .num {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+.data-display { font-family: var(--font-data); font-variant-numeric: tabular-nums; font-size: var(--fs-display); line-height: var(--lh-tight); }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip {
+  position: absolute;
+  left: var(--space-3);
+  top: -3rem;
+  z-index: 10;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.skip:focus { top: var(--space-3); }
+
+/* One visible focus ring everywhere, for keyboard users */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+h1:focus { outline: none; }
+
+/* Buttons: primary (the one accent action), secondary, ghost, danger */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.btn:disabled { cursor: not-allowed; opacity: 0.55; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-secondary { background: var(--surface-2); border-color: var(--line-strong); }
+.btn-secondary:hover:not(:disabled) { background: var(--hover-wash); border-color: var(--text-dim); }
+.btn-ghost {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+.btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.btn-danger { border-color: var(--flag-red); color: var(--flag-red); }
+.btn-danger:hover:not(:disabled) { background: var(--flag-red); color: var(--flag-ink); }
+
+/* Form fields */
+.field { display: grid; gap: var(--space-1); color: var(--text-dim); font-size: var(--fs-sm); }
+.field input, .field select, .field textarea {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-md);
+}
+.field [aria-invalid="true"] { border-color: var(--flag-red); }
+.field-error { color: var(--flag-red); font-size: var(--fs-sm); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
