@@ -347,11 +347,7 @@ func (l *liveControls) closeRcon(why, base string, starting bool) error {
 	case was == 0:
 		return nil
 	}
-	closeFn := l.store.CloseRconPort
-	if starting {
-		closeFn = l.store.CloseRconPortAtLaunch
-	}
-	if _, err := closeFn(); err != nil {
+	if err := l.resetPort(starting); err != nil {
 		l.log.Error("cannot reset RconPort to 0; RCON may open at the next restart", "error", err, "port", was)
 		return err
 	}
@@ -364,6 +360,17 @@ func (l *liveControls) closeRcon(why, base string, starting bool) error {
 	l.mu.Unlock()
 	l.log.Warn("live controls turned off: RconPort reset to 0", "reason", why, "port", was)
 	return nil
+}
+
+// resetPort writes RconPort 0. At a launch it may go through an apply's lock;
+// anywhere else a busy apply makes it fail and the caller tries again later.
+func (l *liveControls) resetPort(starting bool) error {
+	closeFn := l.store.CloseRconPort
+	if starting {
+		closeFn = l.store.CloseRconPortAtLaunch
+	}
+	_, err := closeFn()
+	return err
 }
 
 func (l *liveControls) reset() {
@@ -413,8 +420,8 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 		return off("%s", extraProblem(err))
 	case set != p.port:
 		// An apply may have held the files when hostd tried; try again now.
-		if _, err := l.store.SetRconPort(p.port); err != nil {
-			l.log.Debug("RconPort not set yet", "error", err)
+		if _, setErr := l.store.SetRconPort(p.port); setErr != nil {
+			l.log.Debug("RconPort not set yet", "error", setErr)
 		}
 		return off("RconPort in extra_cfg.yml is %d, not %d; restart the server after hostd sets it", set, p.port)
 	}
