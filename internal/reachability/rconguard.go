@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
@@ -43,6 +44,7 @@ type RconGuard struct {
 	Program     string                                // the game server executable
 	Firewall    FirewallProber                        // Windows: reads the rules
 	UFW         func(context.Context) ([]byte, error) // Linux: prints `ufw status verbose`
+	UFWIPv6     func() (bool, error)                  // Linux: whether UFW filters IPv6 (IPV6=yes in /etc/default/ufw)
 	InContainer func() bool                           // Linux: true inside a container
 }
 
@@ -55,6 +57,7 @@ func NewRconGuard(program string) RconGuard {
 		Firewall:    newFirewallProber(program),
 		UFW:         func(ctx context.Context) ([]byte, error) { return runUFW(ctx, "ufw") },
 		InContainer: func() bool { return inContainerAt("/.dockerenv", "/run/.containerenv") },
+		UFWIPv6:     func() (bool, error) { return ufwIPv6At("/etc/default/ufw") },
 	}
 }
 
@@ -97,19 +100,28 @@ func (g RconGuard) checkWindows(ctx context.Context, port int) RconVerdict {
 	return evaluateRconWindows(snap, port, g.Program)
 }
 
-// evaluateRconWindows passes only when an enabled inbound Block rule covers
-// TCP on port, from any address, on every profile that governs the tailnet.
-// Block beats Allow, including Tailscale's own "Tailscale-In" rule. A rule
-// that this code cannot match with certainty does not count.
+// rconProfiles are the Windows Firewall profiles the Block rule must cover.
+// The Tailscale adapter's own profile is not enough: a program-wide Allow rule
+// on another profile would leave the LAN open.
+var rconProfiles = []string{"domain", "private", "public"}
+
+// evaluateRconWindows passes only when every profile (Domain, Private and
+// Public) is on and an enabled inbound Block rule covers TCP on port there,
+// with no narrowing condition. Block beats Allow, including Tailscale's own
+// "Tailscale-In" rule. A rule this code cannot match with certainty does not
+// count.
 func evaluateRconWindows(snap FirewallSnapshot, port int, program string) RconVerdict {
-	scope := tailnetProfiles(snap)
-	if len(scope) == 0 {
-		return rconOff("RCON port %d is reachable from the tailnet (Windows Firewall is off for the Tailscale network)", port)
-	}
-	for _, p := range scope {
-		q := fwQuery{proto: "TCP", port: port, program: program, profile: strings.ToLower(strings.TrimSpace(p.Name))}
+	for _, name := range rconProfiles {
+		p, ok := findProfile(snap, name)
+		switch {
+		case !ok:
+			return rconOff("RCON port %d cannot be proven closed: the firewall report has no %s profile", port, name)
+		case strings.EqualFold(strings.TrimSpace(p.Enabled), "false"):
+			return rconOff("RCON port %d is reachable (Windows Firewall is off for the %s network)", port, name)
+		}
+		q := fwQuery{proto: "TCP", port: port, program: program, profile: name}
 		if !blockedForEveryone(snap.Rules, q) {
-			return rconOff("RCON port %d is reachable from the tailnet (no Windows Firewall block rule); run deploy/windows/firewall.ps1 -Rcon %d as administrator", port, port)
+			return rconOff("RCON port %d is reachable from the tailnet (no Windows Firewall block rule for every network profile); run deploy/windows/firewall.ps1 -Rcon %d as administrator", port, port)
 		}
 	}
 	v := RconVerdict{OK: true}
@@ -122,10 +134,23 @@ func evaluateRconWindows(snap FirewallSnapshot, port int, program string) RconVe
 	return v
 }
 
-// blockedForEveryone reports whether a Block rule matches q from any address.
+func findProfile(snap FirewallSnapshot, name string) (FirewallProfile, bool) {
+	for _, p := range snap.Profiles {
+		if strings.EqualFold(strings.TrimSpace(p.Name), name) {
+			return p, true
+		}
+	}
+	return FirewallProfile{}, false
+}
+
+// blockedForEveryone reports whether a Block rule matches q with no narrowing
+// condition: any interface, interface type, local and remote address, remote
+// port and service, for any user and app package, and for any program or the
+// game server's own.
 func blockedForEveryone(rules []FirewallRule, q fwQuery) bool {
 	for _, r := range rules {
-		if strings.EqualFold(r.Action, "block") && r.applies(q) && isAny(r.RemoteAddress) {
+		if strings.EqualFold(r.Action, "block") && r.applies(q) && isAny(r.Interface) && isAny(r.InterfaceType) &&
+			isAny(r.LocalAddress) && isAny(r.RemoteAddress) && isAny(r.RemotePort) && isAny(stringList{r.Service}) {
 			return true
 		}
 	}
@@ -153,22 +178,75 @@ func (g RconGuard) checkLinux(ctx context.Context, port int) RconVerdict {
 	if err != nil {
 		return rconOff("RCON port %d cannot be proven closed: UFW status could not be read (%s)", port, shortReason(err))
 	}
-	return evaluateUFW(string(out), port)
+	if v := evaluateUFW(string(out), port); !v.OK {
+		return v
+	}
+	// Tailnet traffic can arrive over IPv6 (fd7a:...). With UFW's IPv6 off
+	// it is not filtered at all.
+	if g.UFWIPv6 == nil {
+		return rconOff("RCON port %d cannot be proven closed because UFW's IPv6 setting cannot be read", port)
+	}
+	v6, err := g.UFWIPv6()
+	switch {
+	case err != nil:
+		return rconOff("RCON port %d cannot be proven closed: UFW's IPv6 setting could not be read (%s)", port, shortReason(err))
+	case !v6:
+		return rconOff("RCON port %d cannot be proven closed: UFW has IPv6 off, so tailnet IPv6 traffic bypasses it", port)
+	}
+	return RconVerdict{OK: true}
 }
 
-var ufwColumns = regexp.MustCompile(`\s{2,}`)
+// ufwIPv6At reads IPV6= from UFW's default file. A missing key is an error:
+// UFW's own default is yes, but this code does not guess.
+func ufwIPv6At(path string) (bool, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: a fixed system path.
+	if err != nil {
+		return false, err
+	}
+	return parseUFWIPv6(string(data))
+}
+
+func parseUFWIPv6(text string) (bool, error) {
+	value, found := "", false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == "IPV6" {
+			value, found = strings.Trim(strings.ToLower(strings.TrimSpace(v)), `"'`), true
+		}
+	}
+	switch {
+	case !found:
+		return false, errors.New("no IPV6= setting")
+	case value == "yes":
+		return true, nil
+	case value == "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("IPV6=%q is not yes or no", value)
+}
+
+// Why a UFW rule row stops the guard.
+const (
+	ufwRuleFine       = ""
+	ufwRuleOpens      = "UFW allows RCON port %d"
+	ufwRuleAppProfile = "UFW has app-profile rules hostd cannot check"
+	ufwRuleUnreadable = "UFW lists a rule hostd cannot read"
+)
 
 // evaluateUFW reads `ufw status verbose`: UFW must be active, deny incoming by
-// default and hold no inbound allow rule that could reach port.
+// default and hold no inbound allow rule that could reach port, on any
+// interface and from any source. A row it does not fully understand fails.
 func evaluateUFW(out string, port int) RconVerdict {
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
 	if len(lines) > maxUFWLines {
 		return rconOff("RCON port %d cannot be proven closed: the UFW listing is too long to read", port)
 	}
-	active, denyIn, allowed := scanUFW(lines, port)
+	active, denyIn, problem := scanUFW(lines, port)
 	switch {
-	case allowed:
-		return rconOff("RCON port %d is reachable: UFW allows RCON port %d", port, port)
+	case problem == ufwRuleOpens:
+		return rconOff("RCON port %d is reachable: "+ufwRuleOpens, port, port)
+	case problem != ufwRuleFine:
+		return rconOff("RCON port %d cannot be proven closed: %s", port, problem)
 	case !active:
 		return rconOff("RCON port %d is not protected: UFW is not active", port)
 	case !denyIn:
@@ -177,8 +255,9 @@ func evaluateUFW(out string, port int) RconVerdict {
 	return RconVerdict{OK: true}
 }
 
-// scanUFW reads the status, the default policy and the rule rows.
-func scanUFW(lines []string, port int) (active, denyIn, allowed bool) {
+// scanUFW reads the status, the default policy and the rule rows. problem is
+// the most serious thing a rule row showed, ufwRuleFine when none.
+func scanUFW(lines []string, port int) (active, denyIn bool, problem string) {
 	inRules := false
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -190,10 +269,21 @@ func scanUFW(lines []string, port int) (active, denyIn, allowed bool) {
 		case strings.HasPrefix(line, "--"):
 			inRules = true
 		case inRules && line != "":
-			allowed = allowed || ufwRuleAllows(line, port)
+			problem = worseUFWProblem(problem, ufwRule(line, port))
 		}
 	}
-	return active, denyIn, allowed
+	return active, denyIn, problem
+}
+
+// worseUFWProblem keeps the more specific of two problems: an open port first.
+func worseUFWProblem(a, b string) string {
+	if a == ufwRuleOpens || b == ufwRuleFine {
+		return a
+	}
+	if b == ufwRuleOpens || a == ufwRuleFine || (a == ufwRuleUnreadable && b == ufwRuleAppProfile) {
+		return b
+	}
+	return a
 }
 
 // ufwDeniesIncoming reads "Default: deny (incoming), allow (outgoing), ...".
@@ -208,34 +298,97 @@ func ufwDeniesIncoming(line string) bool {
 	return false
 }
 
-// ufwRuleAllows reports whether one rule row lets inbound TCP reach port. A
-// row it cannot read counts as allowing.
-func ufwRuleAllows(row string, port int) bool {
-	cols := ufwColumns.Split(row, -1)
-	if len(cols) < 2 {
-		return true
+var (
+	// ufwRow splits a rule row into its To, Action and From cells. UFW pads
+	// the columns but a long To cell can leave a single space, so the action
+	// word is what separates them.
+	ufwRow = regexp.MustCompile(`^(.*?)\s+(ALLOW|DENY|REJECT|LIMIT)(?:\s+(IN|OUT|FWD))?\s+(\S.*)$`)
+	// ufwTail is what UFW appends to a To or From cell: "(v6)" and "on <iface>".
+	ufwTail = regexp.MustCompile(`(\s*\(v6\))?(\s+on\s+\S+)?(\s*\(v6\))?$`)
+)
+
+// ufwRule classifies one rule row: ufwRuleFine when it cannot admit inbound
+// TCP to port, otherwise why it stops the guard. The interface a rule names
+// and its source do not matter: any allow that covers the port opens it. A
+// row, action or cell it cannot read is ufwRuleUnreadable.
+func ufwRule(row string, port int) string {
+	m := ufwRow.FindStringSubmatch(row)
+	if m == nil || strings.TrimSpace(m[1]) == "" || !ufwFromReadable(m[4]) {
+		return ufwRuleUnreadable
 	}
-	if !ufwAllowsInbound(strings.ToUpper(cols[1])) {
-		return false
+	cols := []string{m[1], m[2] + " " + m[3]}
+	inbound, allows, ok := ufwAction(cols[1])
+	switch {
+	case !ok:
+		return ufwRuleUnreadable
+	case !allows || !inbound:
+		return ufwRuleFine // a deny, or an outbound or forwarded rule
 	}
-	to := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(cols[0]), "(v6)"))
+	to := strings.TrimSpace(ufwTail.ReplaceAllString(strings.TrimSpace(cols[0]), ""))
 	fields := strings.Fields(to)
-	if len(fields) == 0 || strings.EqualFold(fields[0], "anywhere") {
-		return true // every port, or nothing readable
+	if len(fields) == 0 {
+		return ufwRuleUnreadable
 	}
-	spec := fields[len(fields)-1] // "10.0.0.5 8082/tcp" names a destination first
-	if c := spec[0]; c < '0' || c > '9' {
-		return false // an application profile such as OpenSSH names a service, not a port
+	first := fields[0]
+	switch {
+	case strings.EqualFold(first, "anywhere"):
+		return ufwRuleOpens // every port
+	case first[0] < '0' || first[0] > '9':
+		return ufwRuleAppProfile // OpenSSH, "Nginx Full": ports unknown here
 	}
-	return ufwPortsInclude(spec, port)
+	spec := first
+	if len(fields) == 2 && isAddr(first) {
+		spec = fields[1] // "10.0.0.5 8082/tcp" names a destination first
+	} else if len(fields) != 1 {
+		return ufwRuleUnreadable
+	}
+	if spec[0] < '0' || spec[0] > '9' {
+		return ufwRuleUnreadable
+	}
+	if ufwPortsInclude(spec, port) {
+		return ufwRuleOpens
+	}
+	return ufwRuleFine
 }
 
-// ufwAllowsInbound is true for the actions that admit inbound traffic.
-func ufwAllowsInbound(action string) bool {
-	if !strings.HasPrefix(action, "ALLOW") && !strings.HasPrefix(action, "LIMIT") {
-		return false
+// ufwFromReadable is true when the From cell starts with Anywhere or an
+// address, as UFW prints it; anything else means the row was not split as
+// expected.
+func ufwFromReadable(from string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(from), " ")
+	return strings.EqualFold(first, "anywhere") || isAddr(first)
+}
+
+func isAddr(s string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
 	}
-	return !strings.HasSuffix(action, " OUT") && !strings.HasSuffix(action, " FWD")
+	_, err := netip.ParsePrefix(s)
+	return err == nil
+}
+
+// ufwAction reads "ALLOW IN", "LIMIT", "DENY OUT"...: whether it is inbound
+// (no direction means inbound), whether it admits traffic, and whether it was
+// understood.
+func ufwAction(cell string) (inbound, allows, ok bool) {
+	f := strings.Fields(strings.ToUpper(cell))
+	if len(f) < 1 || len(f) > 2 {
+		return false, false, false
+	}
+	switch f[0] {
+	case "ALLOW", "LIMIT":
+		allows = true
+	case "DENY", "REJECT":
+	default:
+		return false, false, false
+	}
+	switch {
+	case len(f) == 1 || f[1] == "IN":
+		return true, allows, true
+	case f[1] == "OUT" || f[1] == "FWD":
+		return false, allows, true
+	}
+	return false, false, false
 }
 
 // ufwPortsInclude reads "8082", "8082/tcp", "8000:8100/tcp" and "80,8082/tcp".

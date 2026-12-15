@@ -23,7 +23,12 @@ func winGuard(t *testing.T, out string, err error) RconGuard {
 	return RconGuard{GOOS: "windows", Program: gameExe, Firewall: &fakeProber{out: out, err: err}}
 }
 
+func blockWith(extra string) string {
+	return `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any"` + extra + `}`
+}
+
 func TestRconGuardWindows(t *testing.T) {
+	noBlock := "no Windows Firewall block rule for every network profile"
 	tests := []struct {
 		name     string
 		doc      string
@@ -31,16 +36,27 @@ func TestRconGuardWindows(t *testing.T) {
 		contains string
 	}{
 		{"block on every profile", doc("Private", allBlock, rconBlockAny), true, ""},
-		{"block on the tailscale profile only", doc("Private", allBlock, rconBlockPriv), true, ""},
-		{"block on another profile only", doc("Public", allBlock, rconBlockPriv), false, "no Windows Firewall block rule"},
+		{"block with every condition spelled Any", doc("Private", allBlock, blockWith(`,"Interface":"Any","InterfaceType":"Any","LocalAddress":"Any","RemotePort":"Any","Service":"Any","Owner":"","Package":""`)), true, ""},
+		{"block for the game server's own program", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"c:\\AC\\assettoserver.exe","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any"}`), true, ""},
 		{"block range covers the port", doc("Private", allBlock, rconBlockRange), true, ""},
-		{"no block rule, tailscale-in allows", doc("Private", allBlock, tailscaleIn), false, "RCON port 8082 is reachable from the tailnet (no Windows Firewall block rule)"},
-		{"block for another port", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8083","RemoteAddress":"Any"}`), false, "no Windows Firewall block rule"},
-		{"udp block does not cover tcp", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"UDP","LocalPort":"8082","RemoteAddress":"Any"}`), false, "no Windows Firewall block rule"},
-		{"block only for the tailnet leaves the LAN open", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"100.64.0.0/10"}`), false, "no Windows Firewall block rule"},
-		{"block on another interface", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any","Interface":"Ethernet"}`), false, "no Windows Firewall block rule"},
-		{"block scoped to one user", doc("Private", allBlock, `{"Action":"Block","Owner":"S-1-5-21-1","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any"}`), false, "no Windows Firewall block rule"},
-		{"firewall off for the tailscale profile", doc("Private", `{"Name":"Private","Enabled":"False","DefaultInboundAction":"Block","AllowInboundRules":"True"}`, rconBlockAny), false, "Windows Firewall is off"},
+		{"block listed profile by profile", doc("Private", allBlock, `{"Action":"Block","Profile":"Domain, Private, Public","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any"}`), true, ""},
+		{"block on the tailscale profile only", doc("Private", allBlock, rconBlockPriv), false, noBlock},
+		{"block on two profiles only", doc("Private", allBlock, `{"Action":"Block","Profile":"Domain,Private","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"Any"}`), false, noBlock},
+		{"block on another profile only", doc("Public", allBlock, rconBlockPriv), false, noBlock},
+		{"no block rule, tailscale-in allows", doc("Private", allBlock, tailscaleIn), false, "RCON port 8082 is reachable from the tailnet (" + noBlock},
+		{"block for another port", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8083","RemoteAddress":"Any"}`), false, noBlock},
+		{"udp block does not cover tcp", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"UDP","LocalPort":"8082","RemoteAddress":"Any"}`), false, noBlock},
+		{"block only for the tailnet leaves the LAN open", doc("Private", allBlock, `{"Action":"Block","Profile":"Any","Program":"Any","Protocol":"TCP","LocalPort":"8082","RemoteAddress":"100.64.0.0/10"}`), false, noBlock},
+		{"block on another interface", doc("Private", allBlock, blockWith(`,"Interface":"Ethernet"`)), false, noBlock},
+		{"block on the tailscale interface only", doc("Private", allBlock, blockWith(`,"Interface":"Tailscale"`)), false, noBlock},
+		{"block on one interface type", doc("Private", allBlock, blockWith(`,"InterfaceType":"Wireless"`)), false, noBlock},
+		{"block for one local address", doc("Private", allBlock, blockWith(`,"LocalAddress":"192.168.1.5"`)), false, noBlock},
+		{"block for one remote port", doc("Private", allBlock, blockWith(`,"RemotePort":"1000"`)), false, noBlock},
+		{"block scoped to a service", doc("Private", allBlock, blockWith(`,"Service":"Spooler"`)), false, noBlock},
+		{"block scoped to one user", doc("Private", allBlock, blockWith(`,"Owner":"S-1-5-21-1"`)), false, noBlock},
+		{"block scoped to an app package", doc("Private", allBlock, blockWith(`,"Package":"S-1-15-2-1"`)), false, noBlock},
+		{"firewall off for one profile", doc("Private", strings.Replace(allBlock, `"Name":"Domain","Enabled":"True"`, `"Name":"Domain","Enabled":"False"`, 1), rconBlockAny), false, "Windows Firewall is off for the domain network"},
+		{"profile missing from the report", doc("Private", `{"Name":"Private","Enabled":"True","DefaultInboundAction":"Block","AllowInboundRules":"True"}`, rconBlockAny), false, "no domain profile"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,62 +113,126 @@ func TestRconGuardFailsClosedOnAnyError(t *testing.T) {
 	}
 }
 
+func ipv6(on bool, err error) func() (bool, error) {
+	return func() (bool, error) { return on, err }
+}
+
+func TestParseUFWIPv6(t *testing.T) {
+	for in, want := range map[string]struct {
+		on  bool
+		err bool
+	}{
+		"# comment\nIPV6=yes\n":                       {true, false},
+		"IPV6=\"yes\"\nDEFAULT_INPUT_POLICY=\"DROP\"": {true, false},
+		"IPV6 = YES":   {true, false},
+		"IPV6=no\n":    {false, false},
+		"#IPV6=yes\n":  {false, true},
+		"":             {false, true},
+		"IPV6=maybe\n": {false, true},
+	} {
+		got, err := parseUFWIPv6(in)
+		if got != want.on || (err != nil) != want.err {
+			t.Errorf("parseUFWIPv6(%q) = %t, %v; want %t, err=%t", in, got, err, want.on, want.err)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ufw")
+	if _, err := ufwIPv6At(path); err == nil {
+		t.Error("a missing file read as fine")
+	}
+	if err := os.WriteFile(path, []byte("IPV6=yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := ufwIPv6At(path); err != nil || !on {
+		t.Errorf("ufwIPv6At = %t, %v", on, err)
+	}
+}
+
 func TestRconGuardContainerReason(t *testing.T) {
-	v := RconGuard{GOOS: "linux", UFW: ufwOut(ufwGood), InContainer: func() bool { return true }}.Check(t.Context(), 8082)
+	v := RconGuard{GOOS: "linux", UFW: ufwOut(ufwGood), InContainer: func() bool { return true }, UFWIPv6: ipv6(true, nil)}.Check(t.Context(), 8082)
 	if !strings.Contains(v.Reason, "cannot prove the RCON port is closed") {
 		t.Fatalf("Reason = %q", v.Reason)
 	}
 }
 
-const ufwGood = `Status: active
-Logging: on (low)
-Default: deny (incoming), allow (outgoing), disabled (routed)
-New profiles: skip
+// ufwHead and ufwTable build the exact text of `ufw status verbose`.
+const ufwHead = "Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\nNew profiles: skip\n\nTo                         Action      From\n--                         ------      ----\n"
 
-To                         Action      From
---                         ------      ----
-22/tcp                     ALLOW IN    Anywhere
-9600/udp                   ALLOW IN    Anywhere
-9600/tcp                   ALLOW IN    Anywhere
-8081/tcp                   ALLOW IN    Anywhere
-22/tcp (v6)                ALLOW IN    Anywhere (v6)
-OpenSSH                    ALLOW IN    Anywhere
-`
+func ufwTable(rows ...string) string { return ufwHead + strings.Join(rows, "\n") + "\n" }
+
+// Rows as UFW prints them, v4 then v6.
+const (
+	rowSSH     = "22/tcp                     ALLOW IN    Anywhere"
+	rowSSHv6   = "22/tcp (v6)                ALLOW IN    Anywhere (v6)"
+	rowGameUDP = "9600/udp                   ALLOW IN    Anywhere"
+	rowGameTCP = "9600/tcp                   ALLOW IN    Anywhere"
+	rowHTTP    = "8081/tcp                   ALLOW IN    Anywhere"
+	rowHTTPv6  = "8081/tcp (v6)              ALLOW IN    Anywhere (v6)"
+	ufwGood    = ufwHead + rowSSH + "\n" + rowGameUDP + "\n" + rowGameTCP + "\n" + rowHTTP + "\n" + rowSSHv6 + "\n"
+)
 
 func ufwOut(s string) func(context.Context) ([]byte, error) {
 	return func(context.Context) ([]byte, error) { return []byte(s), nil }
 }
 
 func linuxGuard(out string) RconGuard {
-	return RconGuard{GOOS: "linux", UFW: ufwOut(out), InContainer: func() bool { return false }}
+	return RconGuard{
+		GOOS: "linux", UFW: ufwOut(out), InContainer: func() bool { return false },
+		UFWIPv6: func() (bool, error) { return true, nil },
+	}
 }
 
 func TestRconGuardUFW(t *testing.T) {
-	withRule := func(rule string) string { return ufwGood + rule + "\n" }
 	tests := []struct {
 		name, out string
 		ok        bool
 		contains  string
 	}{
 		{"active, deny incoming, no rule", ufwGood, true, ""},
+		{"README's tailscale0 rules for the game ports", ufwTable(
+			"9600/tcp on tailscale0     ALLOW IN    Anywhere", "9600/udp on tailscale0     ALLOW IN    Anywhere", "8081/tcp on tailscale0     ALLOW IN    Anywhere",
+			"9600/tcp (v6) on tailscale0 ALLOW IN   Anywhere (v6)"), true, ""},
 		{"reject incoming counts as closed", strings.Replace(ufwGood, "deny (incoming)", "reject (incoming)", 1), true, ""},
+		{"no rules at all", ufwHead, true, ""},
 		{"inactive", strings.Replace(ufwGood, "Status: active", "Status: inactive", 1), false, "UFW is not active"},
 		{"default allow incoming", strings.Replace(ufwGood, "deny (incoming)", "allow (incoming)", 1), false, "default"},
 		{"no default line", strings.Replace(ufwGood, "Default: deny (incoming), allow (outgoing), disabled (routed)\n", "", 1), false, "default"},
-		{"allow by port", withRule("8082                       ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
-		{"allow tcp", withRule("8082/tcp                   ALLOW IN    192.168.1.0/24"), false, "allows RCON port 8082"},
-		{"allow v6", withRule("8082/tcp (v6)              ALLOW IN    Anywhere (v6)"), false, "allows RCON port 8082"},
-		{"allow range", withRule("8000:8100/tcp             ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
-		{"allow list", withRule("8081,8082,8083/tcp        ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
-		{"limit counts as allow", withRule("8082/tcp                   LIMIT IN    Anywhere"), false, "allows RCON port 8082"},
-		{"allow to an address and port", withRule("10.0.0.5 8082/tcp           ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
-		{"allow anywhere", withRule("Anywhere                   ALLOW IN    10.0.0.9"), false, "allows RCON port 8082"},
-		{"garbled port is not trusted", withRule("80x2/tcp                   ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
-		{"udp only is fine", withRule("8082/udp                   ALLOW IN    Anywhere"), true, ""},
-		{"other port is fine", withRule("8083/tcp                   ALLOW IN    Anywhere"), true, ""},
-		{"deny rule is fine", withRule("8082/tcp                   DENY IN     Anywhere"), true, ""},
-		{"outbound rule is fine", withRule("8082/tcp                   ALLOW OUT   Anywhere"), true, ""},
-		{"range elsewhere is fine", withRule("9000:9100/tcp             ALLOW IN    Anywhere"), true, ""},
+		{"allow by port", ufwTable(rowSSH, "8082                       ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow tcp from a subnet", ufwTable("8082/tcp                   ALLOW IN    192.168.1.0/24"), false, "allows RCON port 8082"},
+		{"allow v6", ufwTable("8082/tcp (v6)              ALLOW IN    Anywhere (v6)"), false, "allows RCON port 8082"},
+		{"allow range", ufwTable("8000:8100/tcp             ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow list", ufwTable("8081,8082,8083/tcp        ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow list of other ports", ufwTable("80,443/tcp                ALLOW IN    Anywhere"), true, ""},
+		{"allow list without protocol", ufwTable("80,8082                   ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"limit counts as allow", ufwTable("8082/tcp                   LIMIT IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow to an address and port", ufwTable("10.0.0.5 8082/tcp           ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow anywhere", ufwTable("Anywhere                   ALLOW IN    10.0.0.9"), false, "allows RCON port 8082"},
+		{"allow any port on one interface", ufwTable("Anywhere on tailscale0     ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow a range on tailscale0", ufwTable("8000:9700/tcp on tailscale0  ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow the port on tailscale0", ufwTable("8082/tcp on tailscale0      ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"allow the port on tailscale0 over v6", ufwTable("8082/tcp (v6) on tailscale0 ALLOW IN    Anywhere (v6)"), false, "allows RCON port 8082"},
+		{"allow with an interface in the from cell", ufwTable("8082/tcp                   ALLOW IN    Anywhere on tailscale0"), false, "allows RCON port 8082"},
+		{"a range on tailscale0 that misses the port", ufwTable("9000:9700/tcp on tailscale0  ALLOW IN    Anywhere"), true, ""},
+		{"garbled port is not trusted", ufwTable("80x2/tcp                   ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"app profile", ufwTable(rowSSH, "OpenSSH                    ALLOW IN    Anywhere", "OpenSSH (v6)               ALLOW IN    Anywhere (v6)"), false, "UFW has app-profile rules hostd cannot check"},
+		{"app profile with a space", ufwTable("Nginx Full                 ALLOW IN    Anywhere"), false, "app-profile rules"},
+		{"app profile on an interface", ufwTable("OpenSSH on tailscale0        ALLOW IN    Anywhere"), false, "app-profile rules"},
+		{"a denied app profile is fine", ufwTable("OpenSSH                    DENY IN     Anywhere"), true, ""},
+		{"a row with two cells", ufwTable("8082/tcp ALLOW IN"), false, "cannot read"},
+		{"a row with an unknown action", ufwTable("8082/tcp                   PERMIT IN   Anywhere"), false, "cannot read"},
+		{"a row with an unknown direction", ufwTable("8083/tcp                   ALLOW SIDEWAYS Anywhere"), false, "cannot read"},
+		{"a row with an empty to cell", ufwTable("(v6)                       ALLOW IN    Anywhere"), false, "cannot read"},
+		{"a destination with an odd port", ufwTable("10.0.0.5 ssh              ALLOW IN    Anywhere"), false, "cannot read"},
+		{"three words in the to cell", ufwTable("10.0.0.5 8083/tcp extra   ALLOW IN    Anywhere"), false, "cannot read"},
+		{"udp only is fine", ufwTable("8082/udp                   ALLOW IN    Anywhere"), true, ""},
+		{"other port is fine", ufwTable("8083/tcp                   ALLOW IN    Anywhere"), true, ""},
+		{"deny rule is fine", ufwTable("8082/tcp                   DENY IN     Anywhere"), true, ""},
+		{"reject rule is fine", ufwTable("8082/tcp                   REJECT IN   Anywhere"), true, ""},
+		{"outbound rule is fine", ufwTable("8082/tcp                   ALLOW OUT   Anywhere"), true, ""},
+		{"forward rule is fine", ufwTable("8082/tcp                   ALLOW FWD   Anywhere"), true, ""},
+		{"range elsewhere is fine", ufwTable("9000:9100/tcp             ALLOW IN    Anywhere"), true, ""},
+		{"an open port outranks an app profile", ufwTable("OpenSSH                    ALLOW IN    Anywhere", "8082/tcp                   ALLOW IN    Anywhere"), false, "allows RCON port 8082"},
+		{"an app profile after an unreadable row", ufwTable("8082/tcp ALLOW IN", "OpenSSH                    ALLOW IN    Anywhere"), false, "cannot"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,7 +248,7 @@ func TestRconGuardUFW(t *testing.T) {
 }
 
 func TestRconGuardUFWLimits(t *testing.T) {
-	huge := ufwGood + strings.Repeat("22/tcp                     ALLOW IN    Anywhere\n", maxUFWLines+1)
+	huge := ufwGood + strings.Repeat(rowSSH+"\n", maxUFWLines+1)
 	if v := linuxGuard(huge).Check(t.Context(), 8082); v.OK || !strings.Contains(v.Reason, "too long") {
 		t.Fatalf("verdict = %+v, want a failure for an oversized listing", v)
 	}
@@ -215,7 +295,7 @@ func TestInContainerReadsTheMarkers(t *testing.T) {
 
 func TestNewRconGuardWiresTheHost(t *testing.T) {
 	g := NewRconGuard(gameExe)
-	if g.GOOS != runtime.GOOS || g.Program != gameExe || g.InContainer == nil || g.UFW == nil {
+	if g.GOOS != runtime.GOOS || g.Program != gameExe || g.InContainer == nil || g.UFW == nil || g.UFWIPv6 == nil {
 		t.Fatalf("guard = %+v", g)
 	}
 	if runtime.GOOS == "windows" && g.Firewall == nil {
@@ -244,6 +324,9 @@ func TestFirewallScriptBlocksRconAndNeverAllowsIt(t *testing.T) {
 		t.Fatal("firewall.ps1 has no -Rcon branch")
 	}
 	branch, rest, _ := strings.Cut(allow, "\n}\n")
+	if !strings.Contains(branch, "-Profile Any") {
+		t.Errorf("the Block rule must cover every profile:\n%s", branch)
+	}
 	if !strings.Contains(branch, "-Action Block") || strings.Contains(branch, "-Action Allow") {
 		t.Errorf("the -Rcon branch must create a Block rule only:\n%s", branch)
 	}
