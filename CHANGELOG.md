@@ -2,10 +2,32 @@
 
 ## Unreleased
 
+## v0.5.4 (2026-12-14)
+
+### Highlights
+
+- **Race against AI (issue #176).** On a server running AssettoServer 0.0.54 with RubberbandPlugin, turn on "AI opponents" on the Configure page, pick how many AI cars and a difficulty (Easy to Impossible), and race them. The card shows "AI: Hard, 3 cars".
+- **AI lines copied for you (issue #181).** If the chosen layout has no AI line on the server, copy it from your game install with one button, on the portal's Configure page or hostd's screen.
+- **Install guide:** `docs/race-against-ai.md`.
+
+### Upgrade notes
+
+1. No database migration in this release. Back up appd's database anyway (on Windows, stop appd and copy `appd.db*`: `appd backup` fails there, issue #170).
+2. Upgrade appd before hostd, as usual. An older appd ignores the new AI fields; an older hostd reports no AI capability, so the portal hides the AI section.
+3. RubberbandPlugin is a separate download under AGPL-3.0; this project does not ship it. See `docs/race-against-ai.md`.
+
 ### Added
 
 - **Race against AI from the match setup (issue #179, issue #180).** A match can carry AI opponents: a number of AI cars, a difficulty (Easy to Impossible) and an overtaking option. hostd writes them through the same apply path as every other match change (backup, restore, restart confirmation, base version): `AI=fixed` slots in `entry_list.ini`, and `EnableAi`, `RubberbandPlugin` in `EnablePlugins`, race `AiParams` and the plugin's configuration document in `extra_cfg.yml`. Turning AI off reverts the slots, `EnableAi` and the plugin entry and keeps other plugins. Owners and admins get an "AI opponents" section on the Configure page, shown only when the server reports it can run AI; members see it read-only. The server card shows "AI: Hard, 5 cars", and presets and history carry the AI setup ("vs Hard AI (6)"). A form without the AI section (hostd's own screen, or the portal when the server cannot do AI) keeps the current AI; the restart confirmation names it ("AI: 5 cars, Hard"). Turning AI off sets `EnableAi` to false and drops the plugin from `EnablePlugins`; the race `AiParams` values and the plugin's configuration document stay in `extra_cfg.yml`.
 - Added AI racing detection and the AI line copy (issue #178, issue #181). `hostd` reports an `ai` capability on its config frame: the AssettoServer version (read from the executable's file version, never by running it), whether `plugins/RubberbandPlugin/RubberbandPlugin.dll` is installed and its version, and for each track layout with an AI line, whether the server and the game install (`-content-dir`) have `ai/fast_lane.ai` and how many `fast_lane_rbN.ai` overtaking lines the server has. AI is available only on AssettoServer 0.0.54 with the plugin, and otherwise says why ("RubberbandPlugin not installed", "AssettoServer 0.0.55: the AI plugin supports 0.0.54 only"). `appd` keeps it with the config (`agents.Service.AI`) and treats an older `hostd`, which sends none, as not available; unknown fields are ignored, so either side can be upgraded first. When the layout of the current match has no AI line on the server but the game install has one, `hostd`'s screen says "This layout has no AI line on the server." and offers "Copy AI line from your game install", which copies that layout's `fast_lane.ai` and `fast_lane_rbN.ai` into the server's `content/tracks/<track>/ai/` folder, the only place AssettoServer 0.0.54 reads (it ignores the layout), and reports the capability again. For a multi-layout track, hostd records the layout in `ai/.hostd-layout`, swaps the whole folder atomically when you copy another layout, and counts a layout as served only when the marker names it; a line without a marker is left alone and reported as "for an unknown layout". The copy refuses links and paths that leave the layout folder, never replaces a line the server already has, writes only under the server folder, and leaves no partial files. A new `copy_ai` agent command runs the same copy for the portal. `hostd` never downloads, bundles or installs the plugin.
+- **Copy AI line button on the portal (issue #181, PR #188).** Owners and admins can copy the chosen layout's AI line from their game install from the Configure page; hostd does the copy over the agent channel.
+- **Comment-preserving `extra_cfg.yml` editor (issue #177).** hostd changes `extra_cfg.yml` key by key and keeps comments, order, unknown keys and plugin documents byte for byte.
+- **Install guide for RubberbandPlugin (issue #182).** `docs/race-against-ai.md`.
+
+### Fixed
+
+- **A refused AI setup is now impossible to miss (PR #189).** When AI cars do not fit, for example 18 players on an 18-pit-box track, the Configure page opens with "Not applied" and the problem, and the AI card says how many pit boxes are left before you save. Before, the refusal was one small line near the bottom and the page looked saved.
+- **AI settings are submitted on layouts that show the Copy AI line button (PR #189).** The copy form was nested in the config form, so browsers dropped the AI fields.
 
 ## v0.5.3 (2026-12-14)
 
