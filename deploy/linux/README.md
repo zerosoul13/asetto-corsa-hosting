@@ -114,6 +114,8 @@ The reachability check on hostd's screen tests these ports over Tailscale and te
 - **Refused:** nothing is listening, so the game server isn't running. A firewall rule won't fix it.
 - **No answer:** a firewall is likely dropping the traffic. Add the `tailscale0` rule above.
 
+**Live controls (`hostd -live-controls`, off by default):** hostd can send admin commands (time, weather, kick, ban) to AssettoServer over RCON. AssettoServer opens its RCON port on every address, so hostd switches RCON on only when it can prove the port is closed: UFW must be active with `Default: deny (incoming)` and no allow rule for the port (`HTTP_PORT + 1`, or `-rcon-port`), and hostd must be able to run `ufw status verbose`, which needs root. Without that proof, or inside a container, hostd leaves RCON off and its screen says why. Do not open the RCON port.
+
 On a Windows host, see [deploy/windows](../windows/README.md) instead.
 
 ## Run it
