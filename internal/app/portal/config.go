@@ -328,11 +328,18 @@ func (p *Portal) applyForm(w http.ResponseWriter, r *http.Request, c request, a 
 		p.renderConfig(w, c, http.StatusUnprocessableEntity, v)
 		return
 	}
+	if v.refuseAIWithoutLine(match) {
+		p.renderConfig(w, c, http.StatusUnprocessableEntity, v)
+		return
+	}
 	v.ConfirmAI = aiConfirmText(match.AI)
 	if p.askRestart(w, r, c, a.ID, &v) {
 		return
 	}
-	status := p.applyMatch(r.Context(), a.ID, match, base, restartAllowed(r, v.State), &v)
+	status := p.copyGameAILine(r.Context(), a.ID, match, &v)
+	if status == http.StatusOK {
+		status = p.applyMatch(r.Context(), a.ID, match, base, restartAllowed(r, v.State), &v)
+	}
 	if status == http.StatusOK {
 		p.recordApplied(r.Context(), c, a.ID, match, base, v.Unchanged)
 		result := "applied"
