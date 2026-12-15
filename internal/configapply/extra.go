@@ -35,6 +35,7 @@ type ExtraEditor interface {
 	// Bytes is the file as the editor would write it now.
 	Bytes() []byte
 	GetBool(path string) (value, ok bool)
+	GetInt(path string) (value int, ok bool)
 	SetBool(path string, v bool) error
 	SetInt(path string, v int) error
 	SetFloat(path string, v float64) error

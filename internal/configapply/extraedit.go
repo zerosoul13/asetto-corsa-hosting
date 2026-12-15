@@ -30,6 +30,14 @@ func (e extraFileEditor) GetBool(path string) (value, ok bool) {
 	return v.AsBool()
 }
 
+func (e extraFileEditor) GetInt(path string) (value int, ok bool) {
+	v, err := e.f.Get(path)
+	if err != nil {
+		return 0, false
+	}
+	return v.AsInt()
+}
+
 func (e extraFileEditor) SetBool(path string, v bool) error { return e.f.Set(path, extracfg.Bool(v)) }
 func (e extraFileEditor) SetInt(path string, v int) error   { return e.f.Set(path, extracfg.Int(v)) }
 func (e extraFileEditor) SetFloat(path string, v float64) error {
