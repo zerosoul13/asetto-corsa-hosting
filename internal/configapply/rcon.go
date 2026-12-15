@@ -31,12 +31,9 @@ func (a *Applier) RconPort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if data == nil {
-		return 0, ErrNoExtra
-	}
-	editor, err := a.opts.ParseExtra(data)
+	editor, err := a.parseRconExtra(data, "read")
 	if err != nil {
-		return 0, fmt.Errorf("extra_cfg.yml cannot be read: %w", err)
+		return 0, err
 	}
 	port, _ := editor.GetInt(rconKey)
 	return port, nil
@@ -109,12 +106,9 @@ func (a *Applier) writeRcon(server *servercfg.Server, next []byte, port int) err
 // editRcon returns extra_cfg.yml with RconPort set to port, or nil when that
 // changes nothing.
 func (a *Applier) editRcon(data []byte, port int) ([]byte, error) {
-	if data == nil {
-		return nil, ErrNoExtra
-	}
-	editor, err := a.opts.ParseExtra(data)
+	editor, err := a.parseRconExtra(data, "edited")
 	if err != nil {
-		return nil, fmt.Errorf("extra_cfg.yml cannot be edited: %w", err)
+		return nil, err
 	}
 	if cur, ok := editor.GetInt(rconKey); port == 0 && (!ok || cur == 0) {
 		return nil, nil // already off: do not add a key just to say so
@@ -126,6 +120,20 @@ func (a *Applier) editRcon(data []byte, port int) ([]byte, error) {
 		return next, nil
 	}
 	return nil, nil
+}
+
+// parseRconExtra parses extra_cfg.yml for an RconPort read or edit: a file
+// that does not exist yet is ErrNoExtra, and verb names the attempt in the
+// error ("read" or "edited").
+func (a *Applier) parseRconExtra(data []byte, verb string) (ExtraEditor, error) {
+	if data == nil {
+		return nil, ErrNoExtra
+	}
+	editor, err := a.opts.ParseExtra(data)
+	if err != nil {
+		return nil, fmt.Errorf("extra_cfg.yml cannot be %s: %w", verb, err)
+	}
+	return editor, nil
 }
 
 // CloseRconPort sets RconPort to 0 so the next start of AssettoServer does not
@@ -179,20 +187,9 @@ func (a *Applier) RconOwned() int {
 	return n
 }
 
-// writeMarker records port atomically: a temporary file renamed into place.
+// writeMarker records port atomically.
 func (a *Applier) writeMarker(port int) error {
-	tmp, err := os.CreateTemp(a.opts.Dir, rconMarker+".*")
-	if err != nil {
-		return fmt.Errorf("write %s: %w", rconMarker, err)
-	}
-	_, werr := tmp.WriteString(strconv.Itoa(port) + "\n")
-	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("write %s: %w", rconMarker, err)
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(a.opts.Dir, rconMarker)); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := servercfg.WriteAtomic(filepath.Join(a.opts.Dir, rconMarker), []byte(strconv.Itoa(port)+"\n"), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", rconMarker, err)
 	}
 	return nil

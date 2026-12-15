@@ -460,6 +460,12 @@ func (f *saveFile) backUp(dir string) error {
 	return nil
 }
 
+// WriteAtomic writes data to path through a temporary file renamed into
+// place, so a reader never sees a partial file. It is the write Save uses.
+func WriteAtomic(path string, data []byte, mode os.FileMode) error {
+	return atomicWrite(path, data, mode)
+}
+
 // rollBack puts back what files held before the failed Save and says how it went.
 func rollBack(dir string, files []saveFile) string {
 	failed := false
