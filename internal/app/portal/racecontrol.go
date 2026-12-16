@@ -35,11 +35,16 @@ func (p *Portal) raceControls(id string, canCommand bool) *raceControlsView {
 	if !canCommand {
 		return nil
 	}
-	cfg, ok := p.reportedConfig(id)
-	if !ok || !cfg.RaceControls || cfg.Match.Mode == servercfg.ModeFreeRoam {
-		return nil
+	if cfg, ok := p.reportedConfig(id); ok && offersRace(cfg.Config) {
+		return &raceControlsView{CanRace: cfg.Match.Race != nil}
 	}
-	return &raceControlsView{CanRace: cfg.Match.Race != nil}
+	return nil
+}
+
+// offersRace reports whether cfg's hostd runs race controls on a match they
+// make sense for: free roam has no race to start or leave.
+func offersRace(cfg agent.Config) bool {
+	return cfg.RaceControls && cfg.Match.Mode != servercfg.ModeFreeRoam
 }
 
 func isRaceAction(action string) bool {
@@ -81,17 +86,26 @@ func raceConfirmation(action string, players int, known bool) *confirmView {
 	return &confirmView{Action: segment, Label: label, Warning: restartWarning(players, known), Players: players}
 }
 
+// raceStarted is the notice for a race control hostd accepted.
+var raceStarted = map[string]string{
+	agent.ActionRaceNow:  "Restarting the server into the race.",
+	agent.ActionPractice: "Restarting the server at practice.",
+}
+
 // raceNotice is what a person reads after a race control. Like every command
 // notice it never claims the new session began: the server only restarts.
 func raceNotice(action string, res agents.Result, err error) string {
-	if err == nil && !res.OK && len(res.Problems) > 0 {
-		return "Refused: " + truncateNotice(res.Problems[0])
+	if err == nil && res.OK {
+		return raceStarted[action]
 	}
-	if err != nil || !res.OK {
-		return commandNotice(action, res, err)
+	res.Error = refusalReason(res)
+	return commandNotice(action, res, err)
+}
+
+// refusalReason is why hostd refused: its error, else its first problem.
+func refusalReason(res agents.Result) string {
+	if res.Error == "" && len(res.Problems) > 0 {
+		return res.Problems[0]
 	}
-	if action == agent.ActionPractice {
-		return "Restarting the server at practice."
-	}
-	return "Restarting the server into the race."
+	return res.Error
 }

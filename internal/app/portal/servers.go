@@ -315,6 +315,11 @@ func (p *Portal) commandServer(w http.ResponseWriter, r *http.Request, c request
 		p.raceCommand(w, r, c, a, action)
 		return
 	}
+	p.lifecycleCommand(w, r, c, a, action)
+}
+
+// lifecycleCommand sends Start, or Stop once the restart guard lets it.
+func (p *Portal) lifecycleCommand(w http.ResponseWriter, r *http.Request, c request, a store.Agent, action string) {
 	if action == agent.ActionStop {
 		if confirm := p.stopConfirmation(r, a.ID); confirm != nil {
 			p.answerCommandView(w, r, c, a, func(v *serverView) { v.Confirm = confirm })
