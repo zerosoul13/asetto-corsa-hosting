@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,6 +60,20 @@ func (s *session) snapshot() (string, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state, s.seen
+}
+
+// welcome tells hostd appd's public URL, when appd has one, and reports
+// whether the connection stays.
+func (s *session) welcome() bool {
+	public := strings.TrimRight(s.svc.opt.PublicURL, "/")
+	if public == "" {
+		return true
+	}
+	if err := s.codec.Write(agent.Frame{Type: agent.TypeWelcome, PublicURL: public}); err != nil {
+		s.svc.opt.Log.Info("agent welcome not sent; closing", "agent", s.id, "error", err)
+		return false
+	}
+	return true
 }
 
 // maxJunkFrames is how many garbled or unknown frames in a row are skipped

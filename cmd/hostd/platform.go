@@ -11,15 +11,16 @@ import (
 // *platformStatus reads as "not configured" and ignores updates, so a hostd
 // run without -agent needs no special case.
 type platformStatus struct {
-	mu     sync.Mutex
-	state  web.PlatformState
-	url    string
-	code   string
-	reason string
-	since  time.Time // when the channel last came up
-	down   time.Time // when it last went down
-	beat   time.Time // the last heartbeat sent
-	now    func() time.Time
+	mu        sync.Mutex
+	state     web.PlatformState
+	url       string
+	publicURL string // appd's public URL from its welcome; "" from an older appd
+	code      string
+	reason    string
+	since     time.Time // when the channel last came up
+	down      time.Time // when it last went down
+	beat      time.Time // the last heartbeat sent
+	now       func() time.Time
 }
 
 func newPlatformStatus(agentURL string) *platformStatus {
@@ -36,7 +37,7 @@ func (p *platformStatus) View() web.Platform {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return web.Platform{State: p.state, URL: p.url, Code: p.code, Reason: p.reason, Since: p.since, Down: p.down, LastHeartbeat: p.beat}
+	return web.Platform{State: p.state, URL: p.url, PortalURL: p.publicURL, Code: p.code, Reason: p.reason, Since: p.since, Down: p.down, LastHeartbeat: p.beat}
 }
 
 // pairing records the code the operator must enter in the portal.
@@ -48,7 +49,9 @@ func (p *platformStatus) pairing(code string) {
 func (p *platformStatus) link(up bool) {
 	if up && p != nil {
 		p.mu.Lock()
-		p.state, p.code, p.reason, p.since = web.PlatformConnected, "", "", p.now()
+		// A new connection may reach another appd: forget the old one's
+		// public URL until this one's welcome arrives.
+		p.state, p.code, p.reason, p.since, p.publicURL = web.PlatformConnected, "", "", p.now(), ""
 		p.mu.Unlock()
 		return
 	}
@@ -58,6 +61,17 @@ func (p *platformStatus) link(up bool) {
 		p.down = p.now()
 		p.mu.Unlock()
 	}
+}
+
+// portal records appd's public URL, already checked by agent.PortalURL. It is
+// kept while the channel is down, so the link still works then.
+func (p *platformStatus) portal(publicURL string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.publicURL = publicURL
+	p.mu.Unlock()
 }
 
 // heartbeat records a heartbeat sent to appd at t.

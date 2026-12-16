@@ -75,7 +75,7 @@ func newPortalView(p Platform) portalView {
 	if v.Tone == "" {
 		v.State, v.Tone = string(PlatformOff), "idle"
 	}
-	if u, err := url.Parse(p.URL); err == nil && v.State != string(PlatformOff) && u.Host != "" {
+	if u, err := url.Parse(portalBase(p)); err == nil && v.State != string(PlatformOff) && u.Host != "" {
 		v.Host = u.Host
 		v.PlainHTTP = u.Scheme == "http" && !loopbackHost(u.Host)
 		u.Path = strings.TrimRight(u.Path, "/") + "/portal/servers"
@@ -83,6 +83,15 @@ func newPortalView(p Platform) portalView {
 		v.Link = u.String()
 	}
 	return v
+}
+
+// portalBase is where the portal link points: appd's public URL when appd sent
+// a usable one, else the URL hostd dials, which is all an older appd offers.
+func portalBase(p Platform) string {
+	if u, err := url.Parse(p.PortalURL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		return p.PortalURL
+	}
+	return p.URL
 }
 
 // newMatchView describes m, naming its content from inv.
