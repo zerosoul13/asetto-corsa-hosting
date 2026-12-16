@@ -20,8 +20,12 @@ const (
 // pairing and URL is appd's address.
 type Platform struct {
 	State PlatformState
-	URL   string
-	Code  string
+	URL   string // the URL hostd dials appd on
+	// PortalURL is appd's public URL, the one its portal accepts sign-ins on,
+	// as appd sent it. "" from an older appd: the portal link then falls back
+	// to URL.
+	PortalURL string
+	Code      string
 	// Reason is why pairing failed, set only in PlatformFailed.
 	Reason string
 	// Since is when the channel last came up, zero when it never has.

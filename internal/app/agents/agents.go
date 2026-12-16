@@ -91,6 +91,10 @@ type Options struct {
 	// passed validation, on the connection's own goroutine. It must be quick
 	// and must not keep cfg's slices.
 	OnConfig func(agentID string, cfg agent.Config)
+	// PublicURL is appd's -public-url. When set, every new connection gets a
+	// welcome frame carrying it, so hostd links people to the address the
+	// portal accepts sign-ins on rather than the one hostd dials.
+	PublicURL string
 }
 
 // View is what appd knows about one VM right now.
@@ -386,6 +390,9 @@ func (s *Service) serveSession(ctx context.Context, id string, conn net.Conn, r 
 		s.opt.Log.Info("agent disconnected", "agent", id)
 	}()
 	go sess.revalidate(ctx)
+	if !sess.welcome() {
+		return
+	}
 	sess.readLoop()
 }
 

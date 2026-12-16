@@ -109,6 +109,10 @@ type Client struct {
 	// OnHeartbeat, if set, is told each time a heartbeat reaches the
 	// connection to appd, for hostd's own screen.
 	OnHeartbeat func(at time.Time)
+	// OnPortal, if set, is told appd's public URL when a welcome frame brings
+	// a valid one (see PortalURL), for the link on hostd's own screen. An
+	// older appd sends none, and then it is never called.
+	OnPortal func(publicURL string)
 	// JoinResend is how often unchanged join info is sent again. Default: 30s.
 	JoinResend time.Duration
 	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
@@ -274,7 +278,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 				return
 			}
 			silence.Reset(silenceFactor * c.Heartbeat)
-			if f.Type != TypeCommand {
+			if !c.isCommand(f) {
 				continue
 			}
 			select {
@@ -385,6 +389,29 @@ func (c *Client) heartbeat(codec *Codec) error {
 		c.OnHeartbeat(time.Now())
 	}
 	return nil
+}
+
+// isCommand reports whether f is a command to run. It handles a welcome itself;
+// any other frame from appd (an ack) needs nothing.
+func (c *Client) isCommand(f Frame) bool {
+	if f.Type == TypeWelcome {
+		c.welcome(f)
+	}
+	return f.Type == TypeCommand
+}
+
+// welcome hands a valid public URL from appd to OnPortal; an invalid one is
+// logged and dropped, so the screen keeps linking to the agent URL.
+func (c *Client) welcome(f Frame) {
+	if f.PublicURL == "" || c.OnPortal == nil {
+		return
+	}
+	u, ok := PortalURL(f.PublicURL)
+	if !ok {
+		c.Log.Warn("appd sent an unusable public URL; ignoring it", "length", len(f.PublicURL))
+		return
+	}
+	c.OnPortal(u)
 }
 
 func (c *Client) setLink(up bool) {

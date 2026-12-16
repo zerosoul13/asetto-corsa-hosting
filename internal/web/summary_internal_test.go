@@ -28,6 +28,13 @@ func TestPortalViewForEachPlatformState(t *testing.T) {
 		"pairing":          {in: Platform{State: PlatformPairing, URL: "https://appd.example", Code: "ABCD-EFGH"}, state: "pairing", tone: "busy", link: "https://appd.example/portal/servers", host: "appd.example", code: "ABCD-EFGH"},
 		"failed":           {in: Platform{State: PlatformFailed, URL: "https://appd.example", Reason: "code\n expired"}, state: "failed", tone: "bad", link: "https://appd.example/portal/servers", host: "appd.example", reason: "code expired"},
 		"no host, no link": {in: Platform{State: PlatformConnected, URL: "not a url"}, state: "connected", tone: "ok"},
+		// issue #217: appd's public URL wins over the URL hostd dials, which
+		// appd refuses sign-ins from.
+		"public url":               {in: Platform{State: PlatformConnected, URL: "http://127.0.0.1:8190", PortalURL: "http://localhost:8190"}, state: "connected", tone: "ok", link: "http://localhost:8190/portal/servers", host: "localhost:8190"},
+		"public url, https":        {in: Platform{State: PlatformConnected, URL: "http://box.tail1.ts.net:8090", PortalURL: "https://portal.example/base/"}, state: "connected", tone: "ok", link: "https://portal.example/base/portal/servers", host: "portal.example"},
+		"public url, disconnected": {in: Platform{State: PlatformDisconnected, URL: "http://127.0.0.1:8190", PortalURL: "http://localhost:8190"}, state: "disconnected", tone: "bad", link: "http://localhost:8190/portal/servers", host: "localhost:8190"},
+		"public url, off":          {in: Platform{State: PlatformOff, PortalURL: "http://localhost:8190"}, state: "off", tone: "idle"},
+		"public url unusable":      {in: Platform{State: PlatformConnected, URL: "http://127.0.0.1:8190", PortalURL: "javascript:alert(1)"}, state: "connected", tone: "ok", link: "http://127.0.0.1:8190/portal/servers", host: "127.0.0.1:8190"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := newPortalView(tc.in)

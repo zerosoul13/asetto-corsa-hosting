@@ -49,6 +49,10 @@ const (
 	TypeJoin = "join"
 	// TypeConfig is an up frame: the server's current match config.
 	TypeConfig = "config"
+	// TypeWelcome is a down frame appd sends once, right after the upgrade:
+	// PublicURL, where people open the portal. An older appd sends none, and
+	// an older hostd ignores it like any frame that is not a command.
+	TypeWelcome = "welcome"
 )
 
 // Command actions.
@@ -112,6 +116,11 @@ type Frame struct {
 
 	Track  string `json:"track,omitempty"`  // command copy_ai: the track id
 	Layout string `json:"layout,omitempty"` // command copy_ai: the layout id, "" for a single-layout track
+
+	// PublicURL on a welcome frame is appd's -public-url: the address its
+	// portal accepts sign-ins on, which may differ from the URL hostd dials.
+	// Absent when appd has none, and from an older appd.
+	PublicURL string `json:"public_url,omitempty"`
 }
 
 // LogValue logs a frame's envelope only: a join frame carries the server
@@ -152,6 +161,8 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 
 		Track  string `json:"track"`
 		Layout string `json:"layout"`
+
+		PublicURL string `json:"public_url"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -161,7 +172,7 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
 		Players: wire.Players, MaxPlayers: wire.MaxPlayers, Session: wire.Session, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
-		Track: wire.Track, Layout: wire.Layout,
+		Track: wire.Track, Layout: wire.Layout, PublicURL: wire.PublicURL,
 	}
 
 	if len(f.BaseVersion) > MaxVersionBytes {
