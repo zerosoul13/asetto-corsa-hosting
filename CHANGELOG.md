@@ -2,10 +2,29 @@
 
 ## Unreleased
 
+## v0.5.6 (2026-12-16)
+
+### Highlights
+
+- **Race with friends and AI, start to finish (issue #201, PR #208, PR #209, PR #210).** Pick Race weekend or Free roam on the Match page. Then use Start race and Back to practice from the server card, because AssettoServer 0.0.54 never ends a race by itself. The card shows the session the server is in right now.
+- **hostd logs every config change it is asked for (issue #207, PR #211).** Each apply, AI line copy and race control writes one line with the outcome and, if refused, the reason shown to you.
+
+### Upgrade notes
+
+1. No database migration. Back up appd's database anyway. On Windows, stop appd and copy `appd.db*`, because `appd backup` fails there (issue #170).
+2. Upgrade appd before hostd, as usual.
+   - Race weekend and Free roam need a v0.5.6 hostd. With an older hostd, the portal hides those fields and the race controls, and leaves the session keys alone.
+   - An older hostd sends no session, so the card shows none.
+
 ### Added
 
 - **Race weekend or free roam, and race rules (issue #201, part 1).** The Match page, in the portal and on hostd's own screen, picks a session mode: Race weekend runs the sessions you set (at least one), and Free roam is one open practice with `INFINITE=1`, with `[QUALIFY]` and `[RACE]` removed. It also sets the race rules that AssettoServer 0.0.54 acts on: `[RACE] IS_OPEN` (closed or open), `RACE_EXTRA_LAP`, `START_RULE` and the optional pit window. Each is bounded and written only when the value it reads as changes. Keys that do nothing on 0.0.54 (`LOOP_MODE`, `PICKUP_MODE_ENABLED`, `LOCKED_ENTRY_LIST`, `RACE_OVER_TIME`, `RESULT_SCREEN_TIME`, `REVERSED_GRID_RACE_POSITIONS`, `QUALIFY_MAX_WAIT_PERC`) are never written. A rule value AssettoServer reads as a flag (`IS_OPEN=true`) or cannot parse no longer stops the config from loading. Mode and rules round-trip through history and presets, and members see them in words. hostd reports a `race_sessions` capability; the portal shows and sends the new fields only to a hostd that reports it, and a match without them leaves those keys alone, so older appd and hostd keep working.
 - **Start race and Back to practice (issue #201, part 2).** AssettoServer 0.0.54 never ends a race by itself and has no admin or RCON command that changes the session, so the server card's race controls restart the running server into the session asked for. Start race moves the `[PRACTICE]` and `[QUALIFY]` sections, verbatim with their comments and extra keys, into `cfg/.hostd-race-sessions` and restarts into the race alone; pressed again it restarts the race. Back to practice puts them back where they were and restarts at the first session; every other byte of `server_cfg.ini`, `entry_list.ini` and `extra_cfg.yml` stays as it was. The stash is written and removed under the apply lock, only once the save it belongs to succeeded, and a normal apply or restore drops it. Both go through the restart guard: with players connected, or a count that is unknown, the portal asks first. hostd reports a `race_controls` capability and whether sessions are set aside; the portal shows the controls only to a hostd that reports it, only while the server is Running a race weekend, and Back to practice only when there is something to go back to.
+- **The current session on the server card (issue #201, part 3).** hostd reads the session id from AssettoServer's `/INFO` (Practice 0, Qualify 1, Race 2, as AssettoServer 0.0.54 numbers them), sends it only while the server is Running, and appd drops it when the server stops, disconnects or goes quiet. The card reads "Session: Race" and, for a match with more than one session, the order of sessions. The order is hidden when it doesn't include the current session. Screen readers hear "then" instead of the arrows. An older hostd sends nothing and the card shows nothing extra.
+
+### Fixed
+
+- **hostd now logs refused config applies and AI copies (issue #207).** Every `apply`, `copy_ai`, `race_now` and `practice` command writes one INFO line `agent command` with the action and an outcome of applied, unchanged, refused or failed. A refused or failed line also gives the reason the user was shown. Lines name the track and layout when the command has one, and an apply says whether AI was asked for. Credentials, join details and the rest of the match are never logged.
 
 ## v0.5.5 (2026-12-15)
 
