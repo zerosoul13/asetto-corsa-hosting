@@ -305,9 +305,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		case <-ctx.Done():
 			return true, 0, ctx.Err()
 		case <-beat.C:
-			if werr = codec.Write(Frame{Type: TypeHeartbeat}); werr == nil && c.OnHeartbeat != nil {
-				c.OnHeartbeat(time.Now())
-			}
+			werr = c.heartbeat(codec)
 		case <-poll.C:
 			if now := c.currentStatus(); now != reported {
 				reported = now
@@ -376,6 +374,17 @@ func (c *Client) reportInventory(ctx context.Context, codec *Codec) {
 		case <-t.C:
 		}
 	}
+}
+
+// heartbeat sends one heartbeat and tells OnHeartbeat once it is written.
+func (c *Client) heartbeat(codec *Codec) error {
+	if err := codec.Write(Frame{Type: TypeHeartbeat}); err != nil {
+		return err
+	}
+	if c.OnHeartbeat != nil {
+		c.OnHeartbeat(time.Now())
+	}
+	return nil
 }
 
 func (c *Client) setLink(up bool) {
