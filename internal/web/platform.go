@@ -26,6 +26,8 @@ type Platform struct {
 	Reason string
 	// Since is when the channel last came up, zero when it never has.
 	Since time.Time
+	// Down is when the channel last went down, zero when it never has.
+	Down time.Time
 	// LastHeartbeat is when hostd last sent appd a heartbeat, zero when it
 	// never has.
 	LastHeartbeat time.Time

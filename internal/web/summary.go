@@ -36,6 +36,7 @@ type portalView struct {
 	Text          string // where the agent channel stands, one line
 	Tone          string // ok, busy, bad or idle
 	Since         time.Time
+	Down          time.Time
 	LastHeartbeat time.Time
 	PlainHTTP     bool // hostd reaches appd over plain http on the tailnet, which browsers cannot sign in on
 }
@@ -69,7 +70,7 @@ func newPortalView(p Platform) portalView {
 	v := portalView{
 		State: string(p.State), Code: p.Code, Reason: shortReason(p.Reason),
 		Text: newPlatformView(p).Text, Tone: platformTones[p.State],
-		Since: p.Since, LastHeartbeat: p.LastHeartbeat,
+		Since: p.Since, Down: p.Down, LastHeartbeat: p.LastHeartbeat,
 	}
 	if v.Tone == "" {
 		v.State, v.Tone = string(PlatformOff), "idle"
@@ -78,7 +79,7 @@ func newPortalView(p Platform) portalView {
 		v.Host = u.Host
 		v.PlainHTTP = u.Scheme == "http" && !loopbackHost(u.Host)
 		u.Path = strings.TrimRight(u.Path, "/") + "/portal/servers"
-		u.RawQuery, u.Fragment = "", ""
+		u.User, u.RawQuery, u.Fragment = nil, "", ""
 		v.Link = u.String()
 	}
 	return v

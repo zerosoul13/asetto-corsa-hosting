@@ -240,8 +240,10 @@ func TestPlatformStatusRecordsConnectionAndHeartbeatTimes(t *testing.T) {
 	if v.State != web.PlatformConnected || !v.Since.Equal(up) || !v.LastHeartbeat.Equal(beat) {
 		t.Fatalf("view = %+v, want connected since %v with a heartbeat at %v", v, up, beat)
 	}
+	down := up.Add(time.Minute)
+	p.now = func() time.Time { return down }
 	p.link(false)
-	if v := p.View(); v.State != web.PlatformDisconnected || !v.Since.Equal(up) || !v.LastHeartbeat.Equal(beat) {
+	if v := p.View(); v.State != web.PlatformDisconnected || !v.Since.Equal(up) || !v.Down.Equal(down) || !v.LastHeartbeat.Equal(beat) {
 		t.Fatalf("after the link drops: %+v, want the last times kept", v)
 	}
 }

@@ -287,10 +287,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		opts.ReachabilityOff = off
 	} else {
 		reach := newReachRunner(checker.Run, reachEvery)
-		reachCtx, endReach := context.WithCancel(ctx)
-		reachDone := make(chan struct{})
-		go func() { reach.Run(reachCtx); close(reachDone) }()
-		defer func() { endReach(); <-reachDone }()
+		defer startReach(ctx, reach, sup.Status)()
 		opts.Reachability = reach
 	}
 	cfg.join = newJoinSource(cfg.serverCfg, cfg.tailnetHost, sup, invites, opts.Reachability)

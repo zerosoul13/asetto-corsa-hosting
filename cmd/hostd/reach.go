@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
 
@@ -103,6 +104,41 @@ func (r *reachRunner) Run(ctx context.Context) {
 		case <-timer.C:
 		case <-r.kick:
 			forced = true
+		}
+	}
+}
+
+// runPoll is how often hostd looks for the server entering Running, to check
+// reachability again at once.
+const runPoll = time.Second
+
+// startReach runs the checks in the background, plus a fresh one each time
+// the server enters Running, and returns the function that stops both and
+// waits.
+func startReach(ctx context.Context, reach *reachRunner, status func() lifecycle.Snapshot) (stop func()) {
+	ctx, end := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { reach.Run(ctx) })
+	wg.Go(func() { recheckOnRun(ctx, status, reach.CheckNow, runPoll) })
+	return func() { end(); wg.Wait() }
+}
+
+// recheckOnRun calls check each time the server enters Running, a new run
+// told apart by its Since, so a report taken while the server was down does
+// not stand until the next interval. It returns when ctx ends.
+func recheckOnRun(ctx context.Context, status func() lifecycle.Snapshot, check func(context.Context) error, poll time.Duration) {
+	var checked time.Time // Since of the run last checked
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for {
+		if s := status(); s.State == lifecycle.Running && !s.Since.Equal(checked) {
+			checked = s.Since
+			_ = check(ctx) // a check cut short by ctx ends the loop below
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

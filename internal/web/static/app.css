@@ -569,9 +569,24 @@ h1 { margin-top: var(--space-1); overflow-wrap: anywhere; }
 }
 .advanced[open] > .advanced-summary::before { transform: rotate(45deg); }
 .advanced-summary:hover { background: var(--hover-wash); }
-.advanced-title { font-weight: var(--fw-semibold); }
+.advanced-title { display: inline; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
 .advanced-hint { color: var(--text-dim); font-size: var(--fs-sm); }
 .advanced-body { display: grid; gap: var(--space-4); padding: 0 var(--space-5) var(--space-5); }
 .advanced-lead { color: var(--text-dim); }
 .advanced-action { margin-top: var(--space-3); }
 .advanced .card { background: var(--surface-1); }
+
+/* Narrow screens: nothing may push past the viewport. Grid and flex children
+   shrink, long ids and addresses wrap, and key/value rows stack. */
+.cards > *, .col > *, .card-head > *, .portal > *, .instance-head > *, .actions > *, .invite-link > * { min-width: 0; }
+.num, .detail, .path, .portal-text, .fact dd, .kv dd, .invite-link a { overflow-wrap: anywhere; }
+.card-head .pill { max-width: 100%; white-space: normal; height: auto; min-height: 1.625rem; }
+.portal-link { flex-wrap: wrap; max-width: 100%; white-space: normal; text-align: center; }
+
+@media (max-width: 30rem) {
+  .kv > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .portal-title { font-size: var(--fs-lg); }
+  .pair-code .num { font-size: var(--fs-xl); }
+  .facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .fact-value { font-size: var(--fs-md); }
+}

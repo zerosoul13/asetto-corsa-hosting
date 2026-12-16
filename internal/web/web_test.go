@@ -1060,3 +1060,32 @@ func TestPagesLinkTheSharedStylesheets(t *testing.T) {
 		}
 	}
 }
+
+func TestReachabilityFromBeforeTheRunIsLabelled(t *testing.T) {
+	before := time.Now().Add(-time.Minute)
+	reach := &fakeReach{latest: reachability.Report{
+		State:     reachability.Unreachable,
+		Checks:    []reachability.Check{{Name: "TCP 9600", Detail: "connection refused"}},
+		CheckedAt: before,
+	}}
+	e := newEnvWith(t, web.Options{Reachability: reach})
+	if page := e.get("/").body; strings.Contains(page, "checked before the server started") {
+		t.Fatal("a stopped server has no run for the result to predate")
+	}
+	e.running()
+	page := e.get("/").body
+	if !strings.Contains(page, "checked before the server started") || !strings.Contains(page, `class="pill pill-sm tone-unknown"`) {
+		t.Fatal("a result from before the run must be labelled and not shown as this run's verdict")
+	}
+	var got struct{ Reachability struct{ BeforeRun bool } }
+	if err := json.Unmarshal([]byte(e.get("/api/status").body), &got); err != nil || !got.Reachability.BeforeRun {
+		t.Fatalf("status beforeRun = %v, %v", got.Reachability.BeforeRun, err)
+	}
+
+	reach.mu.Lock()
+	reach.latest.CheckedAt = time.Now()
+	reach.mu.Unlock()
+	if page := e.get("/").body; strings.Contains(page, "checked before the server started") {
+		t.Fatal("a result from this run must not carry the label")
+	}
+}

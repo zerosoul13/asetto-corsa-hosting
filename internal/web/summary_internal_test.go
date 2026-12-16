@@ -22,7 +22,7 @@ func TestPortalViewForEachPlatformState(t *testing.T) {
 		"off":              {in: Platform{State: PlatformOff}, state: "off", tone: "idle"},
 		"unknown is off":   {in: Platform{State: "bogus", URL: "https://appd.example"}, state: "off", tone: "idle"},
 		"connected":        {in: Platform{State: PlatformConnected, URL: "https://appd.example", LastHeartbeat: beat}, state: "connected", tone: "ok", link: "https://appd.example/portal/servers", host: "appd.example", keepsHeartbeat: true},
-		"trailing slash":   {in: Platform{State: PlatformConnected, URL: "https://appd.example/base/?q=1#f"}, state: "connected", tone: "ok", link: "https://appd.example/base/portal/servers", host: "appd.example"},
+		"trailing slash":   {in: Platform{State: PlatformConnected, URL: "https://user:secret@appd.example/base/?q=1#f"}, state: "connected", tone: "ok", link: "https://appd.example/base/portal/servers", host: "appd.example"},
 		"tailnet http":     {in: Platform{State: PlatformDisconnected, URL: "http://box.tail1.ts.net:8090"}, state: "disconnected", tone: "bad", link: "http://box.tail1.ts.net:8090/portal/servers", host: "box.tail1.ts.net:8090", plainHTTP: true},
 		"loopback http":    {in: Platform{State: PlatformConnected, URL: "http://127.0.0.1:8190"}, state: "connected", tone: "ok", link: "http://127.0.0.1:8190/portal/servers", host: "127.0.0.1:8190"},
 		"pairing":          {in: Platform{State: PlatformPairing, URL: "https://appd.example", Code: "ABCD-EFGH"}, state: "pairing", tone: "busy", link: "https://appd.example/portal/servers", host: "appd.example", code: "ABCD-EFGH"},

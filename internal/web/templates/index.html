@@ -61,7 +61,7 @@
   <section class="portal tone-{{.Tone}}" id="portal" data-portal-state="{{.State}}" aria-labelledby="portal-title">
     <div class="portal-body">
       <p class="eyebrow">Your portal</p>
-      <h2 class="portal-title" id="portal-title">Manage this server in your portal</h2>
+      <p class="portal-title" id="portal-title">Manage this server in your portal</p>
       {{if eq .State "pairing"}}
       <p class="portal-text">This PC is waiting to be paired. In the portal, open <strong>Servers</strong>, then <strong>Add server</strong>, and enter this code. It lasts 10 minutes and works once.</p>
       <p class="pair-code"><span class="sr-only">Pairing code: </span><span class="num">{{.Code}}</span></p>
@@ -158,7 +158,7 @@
   <div class="cards">
     <div class="col">
       <section class="card" aria-labelledby="match-title">
-        <h3 class="card-title" id="match-title">This match</h3>
+        <div class="card-head"><h3 class="card-title" id="match-title">This match</h3><span class="card-note">From server_cfg.ini on disk</span></div>
         {{with .Summary.Match}}
         {{if .Known}}
         <dl class="kv">
@@ -233,15 +233,15 @@
       <section class="card reach" id="reach" data-checked="{{if not .CheckedAt.IsZero}}{{.CheckedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" aria-labelledby="reach-title">
         <div class="card-head">
           <h3 class="card-title" id="reach-title">Reachability and firewall</h3>
-          <span class="pill pill-sm tone-{{.Tone}}">
-            <svg class="icon" aria-hidden="true"><use href="#i-{{.Tone}}"/></svg><span id="reachability-state">{{.State}}</span>
+          <span class="pill pill-sm tone-{{if .BeforeRun}}unknown{{else}}{{.Tone}}{{end}}">
+            <svg class="icon" aria-hidden="true"><use href="#i-{{if .BeforeRun}}unknown{{else}}{{.Tone}}{{end}}"/></svg><span id="reachability-state">{{.State}}</span>
           </span>
         </div>
         {{if .Off}}
         <p class="reach-lead">{{.Off}}</p>
         {{else}}
         <dl class="kv">
-          <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{end}}</dd></div>
+          <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{if .BeforeRun}} <span class="stale" id="reach-stale">checked before the server started</span>{{end}}{{end}}</dd></div>
         </dl>
         {{if .Checks}}
         <ul class="checks">
@@ -274,8 +274,8 @@
           {{with .Summary.Portal}}
           <div><dt>Portal</dt><dd class="num">{{with .Host}}{{.}}{{else}}<span class="unknown">None</span>{{end}}</dd></div>
           {{if .Host}}
-          <div><dt>Connected</dt><dd>{{if .Since.IsZero}}<span class="unknown">Not yet</span>{{else if eq .State "connected"}}<span class="num" data-ago="{{iso .Since}}">since {{clock .Since}} UTC</span>{{else}}<span class="dim">Last up at </span><time class="num" datetime="{{iso .Since}}">{{clock .Since}} UTC</time>{{end}}</dd></div>
-          <div><dt>Last heartbeat</dt><dd>{{if .LastHeartbeat.IsZero}}<span class="unknown">None sent yet</span>{{else}}<span class="num" id="heartbeat" data-ago="{{iso .LastHeartbeat}}" data-ago-form="ago">at {{clock .LastHeartbeat}} UTC</span>{{end}}</dd></div>
+          <div><dt>Connected</dt><dd>{{if eq .State "connected"}}{{if .Since.IsZero}}<span class="unknown">Unknown</span>{{else}}<span class="num" data-ago="{{iso .Since}}">since {{clock .Since}} UTC</span>{{end}}{{else if not .Down.IsZero}}<span class="dim">No, down since </span><time class="num" datetime="{{iso .Down}}">{{clock .Down}} UTC</time>{{else}}<span class="unknown">Not yet</span>{{end}}</dd></div>
+          <div><dt>Last heartbeat</dt><dd>{{if .LastHeartbeat.IsZero}}<span class="unknown" id="heartbeat" data-ago-form="ago">None sent yet</span>{{else}}<span class="num" id="heartbeat" data-ago="{{iso .LastHeartbeat}}" data-ago-form="ago">at {{clock .LastHeartbeat}} UTC</span>{{end}}</dd></div>
           {{end}}
           {{end}}
         </dl>
@@ -329,7 +329,7 @@
     <p class="content-message">Scan completed with {{.Content.Errors}} item errors.</p>
     {{end}}
     <div class="content-details">
-      <details>
+      <details id="cars-list">
         <summary>Cars ({{len .Content.Inventory.Cars}})</summary>
         {{if .Content.Inventory.Cars}}
         <div class="table-wrap" tabindex="0" role="region" aria-label="Cars table, scrollable">
@@ -346,7 +346,7 @@
         <p class="empty">No cars found.</p>
         {{end}}
       </details>
-      <details>
+      <details id="tracks-list">
         <summary>Tracks ({{len .Content.Inventory.Tracks}})</summary>
         {{if .Content.Inventory.Tracks}}
         <div class="table-wrap" tabindex="0" role="region" aria-label="Tracks table, scrollable">
@@ -411,7 +411,7 @@
   </section>
 
   <details class="advanced" id="advanced">
-    <summary class="advanced-summary"><span class="advanced-title">Advanced (offline fallback)</span><span class="advanced-hint">Match setup, AI line copy and live controls on this PC</span></summary>
+    <summary class="advanced-summary"><h2 class="advanced-title">Advanced (offline fallback)</h2><span class="advanced-hint">Match setup, AI line copy and live controls on this PC</span></summary>
     <div class="advanced-body">
       <p class="advanced-lead">The portal is the place to change the match. Use these only when the portal is unreachable.</p>
       <section class="card" aria-labelledby="setup-title">

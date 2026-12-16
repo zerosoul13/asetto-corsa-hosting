@@ -17,6 +17,7 @@ type platformStatus struct {
 	code   string
 	reason string
 	since  time.Time // when the channel last came up
+	down   time.Time // when it last went down
 	beat   time.Time // the last heartbeat sent
 	now    func() time.Time
 }
@@ -35,7 +36,7 @@ func (p *platformStatus) View() web.Platform {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return web.Platform{State: p.state, URL: p.url, Code: p.code, Reason: p.reason, Since: p.since, LastHeartbeat: p.beat}
+	return web.Platform{State: p.state, URL: p.url, Code: p.code, Reason: p.reason, Since: p.since, Down: p.down, LastHeartbeat: p.beat}
 }
 
 // pairing records the code the operator must enter in the portal.
@@ -52,6 +53,11 @@ func (p *platformStatus) link(up bool) {
 		return
 	}
 	p.set(web.PlatformDisconnected, "")
+	if p != nil {
+		p.mu.Lock()
+		p.down = p.now()
+		p.mu.Unlock()
+	}
 }
 
 // heartbeat records a heartbeat sent to appd at t.
