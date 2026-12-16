@@ -17,6 +17,10 @@
 - **Weathers in the live-controls capability.** hostd lists `[WEATHER_0]`, `[WEATHER_1]` and so on, up to the first missing id, the way AssettoServer loads them. `setweather` refuses any other id.
 - **Live controls come on with the server.** hostd evaluates them again as soon as the server enters Running, and retries every 5 seconds while they are off, so the portal no longer waits up to a minute after a start.
 
+### Fixed
+
+- **`appd backup` works on Windows (issue #170).** It failed with "sync …: Access is denied" because Windows needs write access to flush a file and cannot flush a directory. The file is now opened read-write before the flush on Windows, and the directory flush is skipped there. Linux behaviour is unchanged.
+
 ## v0.5.8 (2026-12-16)
 
 ### Highlights

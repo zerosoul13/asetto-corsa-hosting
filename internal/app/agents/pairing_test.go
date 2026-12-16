@@ -168,6 +168,9 @@ func TestPairingExpiresAfterTTLAndHostdIsTold(t *testing.T) {
 	if f := p.frame(t); f.Type != agent.PairTypeExpired {
 		t.Fatalf("frame = %+v, want expired", f)
 	}
+	// The expired frame comes from the real timer, but expiry checks use the
+	// injected clock; move it past the TTL the code was issued under.
+	r.now.Advance(150 * time.Millisecond)
 	if _, ok := r.svc.LookupPair(code); ok {
 		t.Fatal("an expired code still looks up")
 	}
