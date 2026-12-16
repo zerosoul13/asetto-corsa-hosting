@@ -810,6 +810,8 @@ func TestSendFailsClosedOnACredentialLookupError(t *testing.T) {
 	if status, _ := upgrade(t, srv.URL, cred); status != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d", status)
 	}
+	// 101 is written before serveSession registers the session; wait for it.
+	eventually(t, "connected", func() bool { return svc.Connected(id) })
 	f.failures.Store(1)
 	f.armed.Store(true)
 	if _, err := svc.Send(t.Context(), id, agent.ActionStart); err == nil || errors.Is(err, agents.ErrNotConnected) {
