@@ -52,6 +52,9 @@ type Config struct {
 	// older hostd leaves it out and answers them as unsupported, so appd offers
 	// them only when this is true.
 	RaceControls bool `json:"race_controls,omitempty"`
+	// SessionsAside says race_now set practice or qualifying aside, which the
+	// practice command puts back.
+	SessionsAside bool `json:"sessions_aside,omitempty"`
 }
 
 // ConfigOutcome is how the last config change ended on the host.

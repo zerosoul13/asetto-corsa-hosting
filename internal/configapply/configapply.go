@@ -42,6 +42,9 @@ type ApplyOptions struct {
 	// that started after the caller looked is still caught. The zero value
 	// allows a restart, which is what hostd's own screen wants: it asks first.
 	NoRestart bool
+	// RequireRunning refuses the apply with ErrNotRunning, writing nothing,
+	// when the server is not Running or Starting, checked under the same lock.
+	RequireRunning bool
 }
 
 // Supervisor is the part of lifecycle.Supervisor a restart needs.
@@ -150,6 +153,9 @@ type Snapshot struct {
 	Match                         servercfg.Match // with the AI that extra_cfg.yml and entry_list.ini describe
 	Version                       string
 	PasswordSet, AdminPasswordSet bool
+	// SessionsAside says RaceNow set practice or qualifying aside, so
+	// BackToPractice has something to put back.
+	SessionsAside bool
 }
 
 // Snapshot reads the config fresh. It is the one place that derives the match
@@ -163,6 +169,7 @@ func (a *Applier) Snapshot() (Snapshot, error) {
 	snap := Snapshot{Match: server.Config().Match, Version: version}
 	snap.Match.AI = a.currentAI(snap.Match.AI)
 	snap.PasswordSet, snap.AdminPasswordSet = server.ConfigDocument().PasswordSet()
+	snap.SessionsAside = a.SessionsAside()
 	return snap, nil
 }
 
@@ -224,7 +231,7 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 		a.release(Report{})
 		return problems, nil
 	}
-	return nil, a.commit(server, false, opts.NoRestart)
+	return nil, a.commit(change{server: server, noRestart: opts.NoRestart, requireRunning: opts.RequireRunning, afterSave: a.dropStash})
 }
 
 // stage puts m into server, with extra_cfg.yml, in memory. It returns the
@@ -302,7 +309,7 @@ func (a *Applier) Restore(_ context.Context) error {
 		a.release(Report{})
 		return err
 	}
-	return a.commit(server, true, false)
+	return a.commit(change{server: server, restore: true, afterSave: a.dropStash})
 }
 
 func (a *Applier) acquire() bool {
@@ -327,42 +334,63 @@ func (a *Applier) release(r Report) {
 	}
 }
 
-// commit saves server. A restart outlives the request that asked for it, so
+// change is one commit: the files to save and what runs around the save.
+type change struct {
+	server         *servercfg.Server // nil restarts with the files as they are
+	restore        bool              // the change puts back the previous config
+	noRestart      bool              // refuse instead of restarting a running server
+	requireRunning bool              // refuse unless the server is Running or Starting
+	// beforeSave and afterSave run under the lock, right before and right
+	// after the save, and only when it is reached. A beforeSave error stops
+	// the save; afterSave runs only once the save succeeded.
+	beforeSave func() error
+	afterSave  func()
+}
+
+// commit saves c.server. A restart outlives the request that asked for it, so
 // it runs under the Applier's context.
-func (a *Applier) commit(server *servercfg.Server, restore, noRestart bool) error {
+func (a *Applier) commit(c change) error {
 	state := a.sup.Status().State
 	if state != lifecycle.Running && state != lifecycle.Starting {
-		if err := a.save(server); err != nil {
-			a.release(Report{Phase: NotApplied, Restore: restore, Detail: err.Error()})
-			return err
-		}
-		a.opts.Log.Info("config saved", "restore", restore, "state", state.String())
-		a.release(Report{Phase: Saved, Restore: restore, State: state})
-		return nil
+		return a.commitStopped(c, state)
 	}
-	if noRestart {
+	if c.noRestart {
 		a.release(Report{})
 		return ErrWouldRestart
 	}
 	a.mu.Lock()
-	a.report = Report{Phase: Restarting, Restore: restore, At: time.Now()}
+	a.report = Report{Phase: Restarting, Restore: c.restore, At: time.Now()}
 	a.mu.Unlock()
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		a.release(a.restart(a.ctx, server, restore))
+		a.release(a.restart(a.ctx, c))
 	}()
 	return nil
 }
 
-// restart runs Stop, save, Start, giving up when ctx ends. A nil server
-// restarts with the files as they are.
-func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore bool) Report {
-	log := a.opts.Log.With("restore", restore)
+// commitStopped saves c while the server is not up, unless c needs it up.
+func (a *Applier) commitStopped(c change, state lifecycle.State) error {
+	if c.requireRunning {
+		a.release(Report{})
+		return ErrNotRunning
+	}
+	if err := a.persist(c); err != nil {
+		a.release(Report{Phase: NotApplied, Restore: c.restore, Detail: err.Error()})
+		return err
+	}
+	a.opts.Log.Info("config saved", "restore", c.restore, "state", state.String())
+	a.release(Report{Phase: Saved, Restore: c.restore, State: state})
+	return nil
+}
+
+// restart runs Stop, save, Start, giving up when ctx ends.
+func (a *Applier) restart(ctx context.Context, c change) Report {
+	log := a.opts.Log.With("restore", c.restore)
 	log.Info("config restart: stopping the server")
 	notApplied := func(detail string) Report {
 		log.Warn("config not applied", "detail", detail)
-		return Report{Phase: NotApplied, Restore: restore, Detail: detail}
+		return Report{Phase: NotApplied, Restore: c.restore, Detail: detail}
 	}
 	if _, err := a.sup.Stop(ctx); err != nil {
 		return notApplied("Could not stop the server: " + err.Error() + ". Nothing was changed.")
@@ -370,14 +398,39 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 	if state, ok := a.waitFor(ctx, a.opts.StopWait, lifecycle.Stopped, lifecycle.Failed); !ok {
 		return notApplied(fmt.Sprintf("The server did not stop within %v (it is %v). Nothing was changed.", a.opts.StopWait, state))
 	}
-	if err := a.save(server); err != nil {
+	if err := a.persist(c); err != nil {
 		return notApplied("Could not save the config: " + err.Error() + ". The server is stopped.")
 	}
 	if ctx.Err() != nil {
 		return notApplied("hostd is shutting down; the config is saved but the server was not started.")
 	}
 	log.Info("config saved; starting the server")
-	return a.start(ctx, log, restore)
+	return a.start(ctx, log, c.restore)
+}
+
+// persist runs c's save with its hooks.
+func (a *Applier) persist(c change) error {
+	if err := c.runBefore(); err != nil {
+		return err
+	}
+	if err := a.save(c.server); err != nil {
+		return err
+	}
+	c.runAfter()
+	return nil
+}
+
+func (c change) runBefore() error {
+	if c.beforeSave == nil {
+		return nil
+	}
+	return c.beforeSave()
+}
+
+func (c change) runAfter() {
+	if c.afterSave != nil {
+		c.afterSave()
+	}
 }
 
 // save writes server, or nothing when it is nil.

@@ -3,6 +3,7 @@ package configapply_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,5 +232,164 @@ func TestRestartNeedsARunningServer(t *testing.T) {
 	}
 	if e.applier.Busy() {
 		t.Fatal("a refused Restart left the applier busy")
+	}
+}
+
+// customFiles is a hand-edited config: a renamed practice with an extra key
+// and a comment, a closed qualifying, and a grid that is not cars in turn.
+func (e *env) customFiles() (cfg, entries []byte) {
+	e.t.Helper()
+	cfg = bytes.Replace(fixture(e.t, "server_cfg.ini"), []byte("[PRACTICE]\r\nNAME=Practice\r\nTIME=10\r\nIS_OPEN=1\r\n"),
+		[]byte("[PRACTICE]\r\nNAME=Warm up\r\n; the owner's note\r\nTIME=10\r\nWAIT_TIME=45\r\nIS_OPEN=1\r\n"), 1)
+	cfg = bytes.Replace(cfg, []byte("[QUALIFY]\r\nNAME=Qualify\r\nTIME=10\r\nIS_OPEN=1\r\n"), []byte("[QUALIFY]\r\nNAME=Quali\r\nTIME=10\r\nIS_OPEN=0\r\n"), 1)
+	cfg = bytes.Replace(cfg, []byte("CARS=bmw_m3_e30\r\n"), []byte("CARS=a;b\r\n"), 1)
+	cfg = bytes.Replace(cfg, []byte("MAX_CLIENTS=18\r\n"), []byte("MAX_CLIENTS=4\r\n"), 1)
+	for _, want := range []string{"NAME=Warm up", "WAIT_TIME=45", "NAME=Quali\r\nTIME=10\r\nIS_OPEN=0", "CARS=a;b", "MAX_CLIENTS=4"} {
+		if !bytes.Contains(cfg, []byte(want)) {
+			e.t.Fatalf("the custom config lacks %q", want)
+		}
+	}
+	for i, model := range []string{"a", "a", "b", "b"} {
+		entries = fmt.Appendf(entries, "[CAR_%d]\r\nMODEL=%s\r\nSKIN=skin_%d\r\nSPECTATOR_MODE=0\r\nDRIVERNAME=\r\nTEAM=\r\nGUID=\r\nBALLAST=0\r\nRESTRICTOR=0\r\n\r\n", i, model, i)
+	}
+	for name, data := range map[string][]byte{"server_cfg.ini": cfg, "entry_list.ini": entries} {
+		if err := os.WriteFile(filepath.Join(e.dir, name), data, 0o600); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return cfg, entries
+}
+
+// Race now and back to practice move only the session sections: every byte
+// of both files is as it was, and in between only those sections are gone.
+func TestRaceNowThenBackToPracticeKeepsEveryByte(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	cfg, entries := e.customFiles()
+	p := e.running()
+
+	if _, err := e.applier.RaceNow(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	p = e.relaunch(p)
+	doc := servercfg.Parse(cfg)
+	doc.TakeSections("PRACTICE", "QUALIFY")
+	if !bytes.Equal(e.read("server_cfg.ini"), doc.Bytes()) || !bytes.Equal(e.read("entry_list.ini"), entries) {
+		t.Fatalf("race only changed more than the sessions:\n%s", e.read("server_cfg.ini"))
+	}
+	if _, err := e.applier.RaceNow(t.Context(), false); err != nil { // race again: the .bak now holds the race-only files
+		t.Fatal(err)
+	}
+	p = e.relaunch(p)
+
+	if _, err := e.applier.BackToPractice(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	e.relaunch(p)
+	if got := e.read("server_cfg.ini"); !bytes.Equal(got, cfg) {
+		t.Fatalf("server_cfg.ini after back to practice:\n%s\nwant:\n%s", got, cfg)
+	}
+	if !bytes.Equal(e.read("entry_list.ini"), entries) {
+		t.Fatal("entry_list.ini changed")
+	}
+}
+
+// The stash goes only once the files it fed are saved: a stop that never
+// finishes, or a save that fails, keeps it.
+func TestBackToPracticeKeepsTheStashUntilTheSave(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		block func(e *env, p *lifecycletest.Process)
+	}{
+		{"stop times out", func(*env, *lifecycletest.Process) {}},
+		{"save fails", func(e *env, p *lifecycletest.Process) {
+			if err := os.Chmod(e.dir, 0o500); err != nil {
+				e.t.Fatal(err)
+			}
+			e.t.Cleanup(func() { _ = os.Chmod(e.dir, 0o700) })
+			<-p.Terminated()
+			p.Exit(lc.ExitInfo{Code: 0, At: time.Now()})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, configapply.Options{StopWait: 200 * time.Millisecond})
+			p := e.running()
+			if _, err := e.applier.RaceNow(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			p = e.relaunch(p)
+			raceOnly := e.read("server_cfg.ini")
+			if _, err := e.applier.BackToPractice(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			c.block(e, p)
+			e.waitPhase(configapply.NotApplied)
+			if !e.hasStash() || !bytes.Equal(e.read("server_cfg.ini"), raceOnly) {
+				t.Fatal("a back to practice that did not save lost the stash or changed the file")
+			}
+		})
+	}
+}
+
+// A normal apply or a restore makes the stash stale, so it goes: Back to
+// practice never brings back sessions the owner removed since.
+func TestApplyAndRestoreDropTheStash(t *testing.T) {
+	for name, change := range map[string]func(e *env){
+		"apply": func(e *env) { e.apply(e.match("monza")) },
+		"restore": func(e *env) {
+			if err := e.applier.Restore(e.t.Context()); err != nil {
+				e.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, configapply.Options{})
+			p := e.running()
+			if _, err := e.applier.RaceNow(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			p = e.relaunch(p)
+			change(e)
+			e.relaunch(p)
+			if e.hasStash() {
+				t.Fatal("the stash outlived a normal change")
+			}
+		})
+	}
+}
+
+// RequireRunning is checked under the lock: a stopped server is refused with
+// nothing written instead of a save that reports success.
+func TestApplyRequireRunning(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	problems, err := e.applier.ApplyWith(t.Context(), e.match("monza"), configapply.ApplyOptions{RequireRunning: true})
+	if !errors.Is(err, configapply.ErrNotRunning) || problems != nil {
+		t.Fatalf("problems %v, error %v; want ErrNotRunning", problems, err)
+	}
+	if e.track() != "magione" || e.applier.Busy() {
+		t.Fatal("a refused apply wrote or kept the lock")
+	}
+	p := e.running()
+	if _, err := e.applier.ApplyWith(t.Context(), e.match("monza"), configapply.ApplyOptions{RequireRunning: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.relaunch(p)
+	if e.track() != "monza" {
+		t.Fatal("a running server's apply did not land")
+	}
+}
+
+// The stash says whether there is something to go back to.
+func TestSessionsAside(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	p := e.running()
+	if snap, _ := e.applier.Snapshot(); snap.SessionsAside {
+		t.Fatal("sessions aside before RaceNow")
+	}
+	if _, err := e.applier.RaceNow(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	e.relaunch(p)
+	if snap, _ := e.applier.Snapshot(); !snap.SessionsAside {
+		t.Fatal("no sessions aside after RaceNow")
 	}
 }

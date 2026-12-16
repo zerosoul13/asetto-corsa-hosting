@@ -27,6 +27,9 @@ type raceControlsView struct {
 	// CanRace is set when the match has a race: "Start race" restarts
 	// straight into it, or into it again.
 	CanRace bool
+	// CanPractice is set when there is a practice or qualifying to go back
+	// to: in the match, or set aside by Start race.
+	CanPractice bool
 }
 
 // raceControls is the card's race controls, or nil when the person may not
@@ -36,7 +39,8 @@ func (p *Portal) raceControls(id string, canCommand bool) *raceControlsView {
 		return nil
 	}
 	if cfg, ok := p.reportedConfig(id); ok && offersRace(cfg.Config) {
-		return &raceControlsView{CanRace: cfg.Match.Race != nil}
+		m := cfg.Match
+		return &raceControlsView{CanRace: m.Race != nil, CanPractice: m.Practice != nil || m.Qualify != nil || cfg.SessionsAside}
 	}
 	return nil
 }

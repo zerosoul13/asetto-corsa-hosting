@@ -190,4 +190,13 @@ func TestConfigSourceReportsRaceSessions(t *testing.T) {
 	if cfg.Match.Mode != servercfg.ModeRaceWeekend || cfg.Match.Rules == nil {
 		t.Fatalf("match mode %q, rules %+v; want both reported", cfg.Match.Mode, cfg.Match.Rules)
 	}
+	if cfg.SessionsAside {
+		t.Fatal("sessions aside without a stash")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".hostd-race-sessions"), []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := newConfigSource(path, applier)(); !cfg.SessionsAside {
+		t.Fatal("a stash was not reported as sessions aside")
+	}
 }

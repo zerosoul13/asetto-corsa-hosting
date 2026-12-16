@@ -29,6 +29,10 @@ func TestCardShowsRaceControlsOnlyWhenTheyCanRun(t *testing.T) {
 	noRace.Match.Race = nil
 	older := raceConfig()
 	older.RaceControls = false
+	raceOnly := raceConfig()
+	raceOnly.Match.Practice = nil
+	aside := raceOnly
+	aside.SessionsAside = true
 	freeRoam := raceConfig()
 	freeRoam.Match.Mode, freeRoam.Match.Race = servercfg.ModeFreeRoam, nil
 	for _, c := range []struct {
@@ -41,6 +45,8 @@ func TestCardShowsRaceControlsOnlyWhenTheyCanRun(t *testing.T) {
 	}{
 		{"running race weekend", false, "Running", ptr(raceConfig()), true, true},
 		{"no race session", false, "Running", &noRace, false, true},
+		{"race only, nothing aside", false, "Running", &raceOnly, true, false},
+		{"race only, sessions aside", false, "Running", &aside, true, true},
 		{"older hostd", false, "Running", &older, false, false},
 		{"free roam", false, "Running", &freeRoam, false, false},
 		{"no config reported", false, "Running", nil, false, false},
