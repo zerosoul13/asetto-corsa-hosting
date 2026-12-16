@@ -27,7 +27,7 @@
   </form>
   {{else}}
   <h2 id="add-server-title" class="card-title">Enter the pairing code</h2>
-  <p>Start <code>hostd</code> on the server with <code>-agent &lt;url&gt;</code>, where the URL is this appd's address. It prints a code such as <code>ABCD-EFGH</code>, valid for 10 minutes.</p>
+  <p>Start the agent on your PC (<code>hostd</code>) with <code>-agent &lt;url&gt;</code>, where the URL is this appd's address. It prints a code such as <code>ABCD-EFGH</code>, valid for 10 minutes.</p>
   {{if .CodeErr}}<p id="code-error" class="notice notice-bad" role="alert">{{.CodeErr}}</p>{{end}}
   <form class="form" method="post" action="/portal/servers/add?tenant={{id .TenantID}}">
     <p>
