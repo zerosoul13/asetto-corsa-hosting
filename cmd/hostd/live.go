@@ -27,6 +27,11 @@ import (
 // reads the firewall, which costs a process start on Windows.
 const liveTTL = time.Minute
 
+// liveRetryTTL is how long hostd reuses an answer that live controls are off
+// while the game server runs: RCON opens a few seconds after the server
+// starts, and the portal should not wait a minute to offer the controls.
+const liveRetryTTL = 5 * time.Second
+
 // rconStore is the part of configapply.Applier that reads and writes RconPort.
 type rconStore interface {
 	RconPort() (int, error)
@@ -110,9 +115,11 @@ func newLiveControls(cfg config, applier *configapply.Applier, log *slog.Logger)
 
 // startLive wires the RCON controller into the screen options, hooks it into
 // every server launch and starts securing RCON in the background, which can
-// take a firewall read. It returns nil and a no-op stop when there is no
-// controller. stop waits for the background step, which ctx's cancellation
-// cuts short.
+// take a firewall read. It also evaluates live controls again each time the
+// server enters Running, so the portal offers them as soon as RCON answers.
+// It returns nil and a no-op stop when there is no controller. stop ends the
+// re-checks and waits for the background step, which ctx's cancellation cuts
+// short.
 func startLive(ctx context.Context, cfg config, applier *configapply.Applier, sup interface{ Status() lifecycle.Snapshot }, launch *rconAdapter, opts *web.Options, log *slog.Logger) (*liveControls, func()) {
 	live := newLiveControls(cfg, applier, log)
 	if live == nil {
@@ -124,9 +131,11 @@ func startLive(ctx context.Context, cfg config, applier *configapply.Applier, su
 	}
 	launch.live.Store(live)
 	opts.Live = func() agent.LiveControls { return live.Capability(ctx) }
-	secured := make(chan struct{})
-	go func() { live.Enable(ctx); close(secured) }()
-	return live, func() { <-secured }
+	recheck, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { live.Enable(ctx) })
+	wg.Go(func() { recheckOnRun(recheck, sup.Status, live.Refresh, runPoll) })
+	return live, func() { cancel(); wg.Wait() }
 }
 
 // rconAdapter secures RCON before every launch of the game server, because
@@ -394,7 +403,11 @@ func extraProblem(err error) string {
 // Capability is the live-controls state for the agent frame and the screen.
 func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 	l.mu.Lock()
-	if !l.at.IsZero() && l.now().Sub(l.at) < liveTTL {
+	ttl := liveTTL
+	if !l.cached.Available && l.enabled && l.running != nil && l.running() {
+		ttl = liveRetryTTL
+	}
+	if !l.at.IsZero() && l.now().Sub(l.at) < ttl {
 		c := l.cached
 		l.mu.Unlock()
 		return c
@@ -407,6 +420,15 @@ func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 		l.mu.Unlock()
 	}
 	return c
+}
+
+// Refresh drops the cached answer and evaluates live controls again. hostd
+// calls it each time the game server enters Running, so the portal learns
+// within a status poll that RCON came up with the new run.
+func (l *liveControls) Refresh(ctx context.Context) error {
+	l.reset()
+	l.Capability(ctx)
+	return ctx.Err()
 }
 
 func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
@@ -443,23 +465,33 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 	l.notice = ""
 	l.mu.Unlock()
 	weathers, _ := weathersOf(l.serverCfg)
-	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions), Weathers: weathers}
+	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions), Weathers: weathers, Commands: slices.Clone(agent.LiveCommands)}
 }
 
-// weathersOf lists the [WEATHER_n] sections of server_cfg.ini in id order,
-// each with its GRAPHICS value, which is the name AssettoServer and Content
-// Manager show.
+// weathersOf lists the weathers of server_cfg.ini the way AssettoServer
+// 0.0.54 loads them (IniDataExtensions.Deserialize): [WEATHER_0],
+// [WEATHER_1] and so on, names matched exactly, stopping at the first id with
+// no section. A section after a gap is never loaded, so it is not listed, and
+// setweather <id> picks the id-th entry of this list. Each comes with its
+// GRAPHICS value, the name AssettoServer and Content Manager show.
 func weathersOf(path string) ([]agent.LiveWeather, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the operator's own server_cfg.ini.
 	if err != nil {
 		return nil, err
 	}
+	sections := map[string]bool{}
+	for line := range strings.Lines(strings.TrimPrefix(string(data), "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if len(line) > 2 && line[0] == '[' && line[len(line)-1] == ']' {
+			sections[strings.TrimSpace(line[1:len(line)-1])] = true
+		}
+	}
 	doc := servercfg.Parse(data)
 	var out []agent.LiveWeather
 	for id := 0; id <= agent.MaxLiveWeatherID; id++ {
 		section := "WEATHER_" + strconv.Itoa(id)
-		if !doc.HasSection(section) {
-			continue
+		if !sections[section] {
+			break
 		}
 		name, _ := doc.Get(section, "GRAPHICS")
 		if name == "" {
