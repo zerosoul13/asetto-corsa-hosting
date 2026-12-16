@@ -59,12 +59,11 @@ func (e *serverErrors) writer(dst io.Writer, all bool) io.Writer {
 }
 
 type errorScanner struct {
-	mu      sync.Mutex
-	dst     io.Writer
-	errs    *serverErrors
-	all     bool
-	buf     []byte
-	discard bool // the current line grew past maxInviteLine; skip to its end
+	mu   sync.Mutex
+	dst  io.Writer
+	errs *serverErrors
+	all  bool
+	buf  []byte // the current line, at most maxInviteLine bytes; the rest is dropped
 }
 
 func (s *errorScanner) Write(p []byte) (int, error) {
@@ -74,14 +73,9 @@ func (s *errorScanner) Write(p []byte) (int, error) {
 	for _, b := range p[:n] {
 		switch {
 		case b == '\n':
-			if !s.discard {
-				s.line(string(s.buf))
-			}
-			s.buf, s.discard = s.buf[:0], false
-		case s.discard:
-		case len(s.buf) == maxInviteLine:
-			s.buf, s.discard = s.buf[:0], true
-		default:
+			s.line(string(s.buf))
+			s.buf = s.buf[:0]
+		case len(s.buf) < maxInviteLine:
 			s.buf = append(s.buf, b)
 		}
 	}
@@ -90,11 +84,24 @@ func (s *errorScanner) Write(p []byte) (int, error) {
 
 func (s *errorScanner) line(raw string) {
 	clean := ansiCSI.ReplaceAllString(ansiOSC.ReplaceAllString(raw, ""), "")
+	if isStackFrame(clean) {
+		return // keep the five slots for the messages, not their traces
+	}
 	clean = strings.TrimSpace(clean)
 	if clean == "" || (!s.all && !isErrorLine(clean)) {
 		return
 	}
 	s.errs.add(clean)
+}
+
+// isStackFrame reports whether a line is part of a .NET stack trace: an
+// indented "at …" frame or an "--- End of …" marker.
+func isStackFrame(line string) bool {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) == len(line) {
+		return false
+	}
+	return strings.HasPrefix(trimmed, "at ") || strings.HasPrefix(trimmed, "--- End of")
 }
 
 // isErrorLine reports whether an AssettoServer console line was logged at

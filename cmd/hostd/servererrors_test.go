@@ -59,10 +59,41 @@ func TestServerErrorsBoundLongLines(t *testing.T) {
 	errs := newServerErrors()
 	w := errs.writer(&bytes.Buffer{}, true)
 	_, _ = w.Write([]byte(strings.Repeat("x", maxErrorLine+10) + "\n"))
-	_, _ = w.Write([]byte(strings.Repeat("y", maxInviteLine+1) + "\nkept\n"))
+	_, _ = w.Write([]byte("start " + strings.Repeat("y", maxInviteLine+100) + "\nkept\n"))
 	got := errs.Recent()
-	if len(got) != 2 || got[0].Text != "kept" || []rune(got[1].Text)[maxErrorLine] != '…' || len([]rune(got[1].Text)) != maxErrorLine+1 {
-		t.Fatalf("got %d lines; first %q", len(got), got[0].Text)
+	if len(got) != 3 || got[0].Text != "kept" {
+		t.Fatalf("got %d lines: %+v", len(got), got)
+	}
+	for _, l := range got[1:] {
+		if r := []rune(l.Text); len(r) != maxErrorLine+1 || r[maxErrorLine] != '…' {
+			t.Errorf("long line kept as %d runes, want its first %d and an ellipsis", len(r), maxErrorLine)
+		}
+	}
+	if !strings.HasPrefix(got[1].Text, "start yyy") {
+		t.Errorf("a line over the buffer must keep its start, got %q", got[1].Text[:20])
+	}
+}
+
+func TestServerErrorsSkipStackFrames(t *testing.T) {
+	errs := newServerErrors()
+	w := errs.writer(&bytes.Buffer{}, true)
+	trace := "Unhandled exception. System.IO.IOException: Address already in use\n" +
+		"   at System.Net.Sockets.Socket.Bind(EndPoint localEP)\n" +
+		"\tat AssettoServer.Network.Tcp.ACTcpServer.ExecuteAsync(CancellationToken stoppingToken)\n" +
+		"--- End of stack trace from previous location ---\n" +
+		"   --- End of inner exception stack trace ---\n" +
+		"   at Microsoft.Extensions.Hosting.Internal.Host.StartAsync()\n" +
+		"at the start of a line is a message, not a frame\n"
+	_, _ = w.Write([]byte(trace))
+	got := errs.Recent()
+	want := []string{"at the start of a line is a message, not a frame", "--- End of stack trace from previous location ---", "Unhandled exception. System.IO.IOException: Address already in use"}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i].Text != want[i] {
+			t.Errorf("line %d = %q, want %q", i, got[i].Text, want[i])
+		}
 	}
 }
 
