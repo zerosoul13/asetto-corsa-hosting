@@ -25,10 +25,23 @@ const (
 	defaultTimeout  = 3 * time.Second
 )
 
-// Count is how many players are connected and how many slots the server has.
+// The sessions /INFO can name, as the agent protocol carries them.
+const (
+	Practice = "practice"
+	Qualify  = "qualify"
+	Race     = "race"
+)
+
+// sessionByID maps AssettoServer's fixed session type ids to their names.
+var sessionByID = map[int]string{0: Practice, 1: Qualify, 2: Race}
+
+// Count is how many players are connected and how many slots the server has,
+// with the session it is running: Practice, Qualify, Race, or "" when /INFO
+// does not say.
 type Count struct {
-	Online int
-	Max    int
+	Online  int
+	Max     int
+	Session string
 }
 
 // InfoURL is the /INFO address of a server whose HTTP_PORT is port. The
@@ -48,7 +61,9 @@ func NewClient(timeout time.Duration) *http.Client {
 }
 
 // Parse reads an /INFO body. It needs "clients" and "maxclients" and refuses
-// anything else, so a wrong answer is unknown rather than a wrong number.
+// anything else, so a wrong answer is unknown rather than a wrong number. The
+// "session" id is optional: a missing or unknown one leaves Session empty and
+// keeps the count.
 func Parse(r io.Reader) (Count, error) {
 	body, err := io.ReadAll(io.LimitReader(r, MaxBodyBytes+1))
 	if err != nil {
@@ -58,8 +73,9 @@ func Parse(r io.Reader) (Count, error) {
 		return Count{}, fmt.Errorf("players: /INFO response exceeds %d bytes", MaxBodyBytes)
 	}
 	var info struct {
-		Clients    *int `json:"clients"`
-		MaxClients *int `json:"maxclients"`
+		Clients    *int            `json:"clients"`
+		MaxClients *int            `json:"maxclients"`
+		Session    json.RawMessage `json:"session"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return Count{}, errors.New("players: /INFO is not valid JSON")
@@ -67,11 +83,20 @@ func Parse(r io.Reader) (Count, error) {
 	if info.Clients == nil || info.MaxClients == nil {
 		return Count{}, errors.New("players: /INFO has no clients or maxclients")
 	}
-	c := Count{Online: *info.Clients, Max: *info.MaxClients}
+	c := Count{Online: *info.Clients, Max: *info.MaxClients, Session: sessionName(info.Session)}
 	if !c.plausible() {
 		return Count{}, errors.New("players: /INFO counts are out of range")
 	}
 	return c, nil
+}
+
+// sessionName names a session type id, or "" when raw is not one.
+func sessionName(raw json.RawMessage) string {
+	var id *int // null leaves it nil: no session, not Practice
+	if json.Unmarshal(raw, &id) != nil || id == nil {
+		return ""
+	}
+	return sessionByID[*id]
 }
 
 func (c Count) plausible() bool {

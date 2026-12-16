@@ -94,6 +94,11 @@ type Client struct {
 	// Running. Nil means hostd reports no counts. They ride on the status frame,
 	// which is sent again whenever they change.
 	Players func() (online, slots int, ok bool)
+	// Session returns the session the server is running, one of the Session
+	// names, or "" while that is unknown. Nil means hostd reports none. It
+	// rides on the status frame only while Running, which is sent again
+	// whenever it changes.
+	Session func() string
 	// AICopy copies one layout's AI lines from the game install into the
 	// server's content folder, for a copy_ai command. Nil means hostd cannot.
 	AICopy func(ctx context.Context, track, layout string) error
@@ -310,12 +315,13 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 }
 
 // statusReport is what a status frame says: the lifecycle state and, only
-// while Running with a known count, the players.
+// while Running and known, the players and the session.
 type statusReport struct {
 	state      lifecycle.State
 	players    int
 	slots      int
 	hasPlayers bool
+	session    string
 }
 
 func (c *Client) currentStatus() statusReport {
@@ -325,11 +331,14 @@ func (c *Client) currentStatus() statusReport {
 			r.players, r.slots, r.hasPlayers = online, slots, true
 		}
 	}
+	if c.Session != nil && r.state == lifecycle.Running {
+		r.session = c.Session()
+	}
 	return r
 }
 
 func (r statusReport) frame() Frame {
-	f := Frame{Type: TypeStatus, State: r.state.String()}
+	f := Frame{Type: TypeStatus, State: r.state.String(), Session: r.session}
 	if r.hasPlayers {
 		f.Players, f.MaxPlayers = &r.players, &r.slots
 	}
