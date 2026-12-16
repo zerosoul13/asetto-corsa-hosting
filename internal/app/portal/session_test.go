@@ -21,7 +21,11 @@ func TestCardShowsTheCurrentSessionOnlyWhileRunningAndKnown(t *testing.T) {
 	raceOnly.Match.Practice = nil
 	freeRoam := raceConfig()
 	freeRoam.Match.Mode, freeRoam.Match.Race = servercfg.ModeFreeRoam, nil
-	const order = "Practice → Qualifying → Race"
+	practiceAndRace := weekendConfig()
+	practiceAndRace.Match.Qualify = nil
+	// The arrows are hidden from screen readers, which hear "then" instead.
+	const then = `<span aria-hidden="true"> → </span><span class="sr-only"> then </span>`
+	const order = "Order: Practice" + then + "Qualifying" + then + "Race"
 	for _, c := range []struct {
 		name      string
 		state     string
@@ -33,6 +37,7 @@ func TestCardShowsTheCurrentSessionOnlyWhileRunningAndKnown(t *testing.T) {
 		{"practice in a weekend", "Running", agent.SessionPractice, ptr(weekendConfig()), "Practice", true},
 		{"qualifying in a weekend", "Running", agent.SessionQualify, ptr(weekendConfig()), "Qualifying", true},
 		{"race in a weekend", "Running", agent.SessionRace, ptr(weekendConfig()), "Race", true},
+		{"current session not in the order", "Running", agent.SessionQualify, &practiceAndRace, "Qualifying", false},
 		{"race without a config", "Running", agent.SessionRace, nil, "Race", false},
 		{"race only", "Running", agent.SessionRace, &raceOnly, "Race", false},
 		{"free roam", "Running", agent.SessionPractice, &freeRoam, "Practice", false},
@@ -56,7 +61,7 @@ func TestCardShowsTheCurrentSessionOnlyWhileRunningAndKnown(t *testing.T) {
 				if hasLine != (c.wantNow != "") || c.wantNow != "" && !strings.Contains(body, "Session: <strong>"+c.wantNow+"</strong>") {
 					t.Fatalf("session line, want %q: %s", c.wantNow, body)
 				}
-				if got := strings.Contains(body, order); got != c.wantOrder {
+				if got := strings.Contains(body, "Order:"); got != c.wantOrder || got && !strings.Contains(body, order) {
 					t.Fatalf("session order shown = %t, want %t: %s", got, c.wantOrder, body)
 				}
 			}

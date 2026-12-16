@@ -63,10 +63,10 @@ type serverView struct {
 	PlayersText string
 	// Session is "Practice", "Qualifying" or "Race" while the server is
 	// Running and reported which one it runs; empty otherwise. SessionOrder is
-	// "Practice → Qualifying → Race" alongside it when the match has more than
-	// one session.
+	// the match's sessions in order, such as Practice, Qualifying, Race, when
+	// there is more than one and Session is among them.
 	Session      string
-	SessionOrder string
+	SessionOrder []string
 	// AIText is "AI: Hard, 5 cars" while the match has AI opponents.
 	AIText string
 	// Confirm is set when a Stop was refused until it is confirmed.
