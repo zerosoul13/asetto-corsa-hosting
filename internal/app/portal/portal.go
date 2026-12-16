@@ -225,6 +225,7 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset", p.protected(p.savePreset))
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset/delete", p.protected(p.deletePreset))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
+	mux.Handle("GET /portal/servers/{serverID}/live", p.protected(p.liveControlsFragment))
 	mux.Handle("POST /portal/servers/{serverID}/live/{command}", p.protected(p.liveCommand))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))

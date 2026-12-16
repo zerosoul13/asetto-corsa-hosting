@@ -90,8 +90,17 @@
   </details>{{end}}
 </div>{{end}}
 
-{{define "server-live"}}{{$id := .ID}}{{$t := id .TenantID}}{{with .Live}}<section class="live" aria-labelledby="live-title-{{$id}}">
+{{define "server-live"}}{{$id := .ID}}{{with .Live}}<section class="live" aria-labelledby="live-title-{{$id}}">
   <h3 id="live-title-{{$id}}" class="live-title">Live controls</h3>
+  {{template "live-controls" .Controls}}
+  {{with .Recent}}<h4 class="live-log-title" id="live-log-{{$id}}">Recent live changes</h4>
+  <ol class="live-log" aria-labelledby="live-log-{{$id}}">
+    {{range .}}<li><span class="live-what">{{.Action}}: {{.Args}}</span> <span class="live-result live-result-{{.Outcome}}">{{if eq .Outcome "answered"}}Not confirmed: {{end}}{{.Result}}</span> <span class="muted">by {{.Who}}, <time datetime="{{.WhenISO}}" title="{{.WhenISO}}">{{.When}}</time></span></li>
+    {{end}}
+  </ol>{{end}}
+</section>{{end}}{{end}}
+
+{{define "live-controls"}}{{$id := .ID}}{{$t := id .TenantID}}<div class="live-controls" id="live-controls-{{$id}}" hx-get="/portal/servers/{{$id}}/live?tenant={{$t}}&amp;have={{.Key}}" hx-trigger="every 5s" hx-swap="outerHTML">
   {{if .Offered}}<p class="hint" id="live-hint-{{$id}}">Changes apply now and last until the next restart. Saved defaults are on the Match page.</p>
   {{if .CanControl}}<div class="live-forms">
     {{if .CanTime}}<form class="live-form" method="post" action="/portal/servers/{{$id}}/live/time?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/time?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
@@ -117,9 +126,4 @@
   {{with .Weathers}}<p class="muted">Weathers on this server: {{range $i, $w := .}}{{if $i}}, {{end}}{{$w.Name}}{{end}}</p>{{end}}
   <p class="muted">Only owners and admins change these.</p>{{end}}
   {{else}}<p class="muted">{{.Off}}</p>{{end}}
-  {{with .Recent}}<h4 class="live-log-title" id="live-log-{{$id}}">Recent live changes</h4>
-  <ol class="live-log" aria-labelledby="live-log-{{$id}}">
-    {{range .}}<li><span class="live-what">{{.Action}}: {{.Args}}</span> <span class="live-result live-result-{{if .OK}}ok{{else}}bad{{end}}">{{.Result}}</span> <span class="muted">by {{.Who}}, <time datetime="{{.WhenISO}}" title="{{.WhenISO}}">{{.When}}</time></span></li>
-    {{end}}
-  </ol>{{end}}
-</section>{{end}}{{end}}
+</div>{{end}}

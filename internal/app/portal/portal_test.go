@@ -108,6 +108,13 @@ func newEnvServers(t *testing.T, member bool, opts ...portal.Option) *env {
 // newEnvFull builds every variant above.
 func newEnvFull(t *testing.T, member bool, base string, log *slog.Logger, opts []portal.Option, edits ...configure) *env {
 	t.Helper()
+	return newEnvWrapped(t, member, base, log, opts, nil, edits...)
+}
+
+// newEnvWrapped is newEnvFull with the portal's store wrapped by wrap, when
+// set, so a test can watch the portal's reads.
+func newEnvWrapped(t *testing.T, member bool, base string, log *slog.Logger, opts []portal.Option, wrap func(*store.Store) portal.Store, edits ...configure) *env {
+	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
 	idp.RedirectURI = publicURL + "/auth/callback"
@@ -137,6 +144,9 @@ func newEnvFull(t *testing.T, member bool, base string, log *slog.Logger, opts [
 		opts = append(opts, portal.WithHostingRequests())
 	}
 	var st portal.Store = db
+	if wrap != nil {
+		st = wrap(db)
+	}
 	if member {
 		st = asMember{db}
 	}

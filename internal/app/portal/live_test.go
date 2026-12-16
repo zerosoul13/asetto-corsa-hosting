@@ -1,15 +1,18 @@
 package portal_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/agents"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/portal"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
 )
 
@@ -17,7 +20,7 @@ import (
 // weathers configured in server_cfg.ini.
 func liveConfig() agent.Config {
 	c := raceConfig()
-	c.Live = &agent.LiveControls{Available: true, Actions: []string{"settime", "setweather", "say", "kick", "ban", "whois"},
+	c.Live = &agent.LiveControls{Available: true, Actions: []string{"settime", "setweather", "say", "kick", "ban", "whois"}, Commands: agent.LiveCommands,
 		Weathers: []agent.LiveWeather{{ID: 0, Name: "3_clear"}, {ID: 1, Name: "7_heavy_clouds"}, {ID: 2, Name: "4_mid_clear"}}}
 	return c
 }
@@ -43,7 +46,7 @@ func (e *serversEnv) liveActions() []store.LiveAction {
 
 func TestOwnerSetsTheTimeAndTheCardShowsTheReply(t *testing.T) {
 	e := liveServer(t, false)
-	e.channel.answer(agents.Result{OK: true, Outcome: agent.OutcomeSent, Reply: "Time has been set."}, nil)
+	e.channel.answer(agents.Result{OK: true, Outcome: agent.OutcomeConfirmed, Reply: "Time has been set."}, nil)
 	rec := e.post("/portal/servers/srv-1/live/time?tenant=1", url.Values{"time": {"13:45"}}, map[string]string{"HX-Request": "true"})
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `role="status">Time has been set.</p>`) {
@@ -57,10 +60,10 @@ func TestOwnerSetsTheTimeAndTheCardShowsTheReply(t *testing.T) {
 		t.Fatalf("audit = %+v", acts)
 	}
 	a := acts[0]
-	if a.Action != "settime" || a.Args != "13:45" || !a.OK || a.Result != "Time has been set." || a.ActorID == 0 || a.ActorName == "" || time.Since(a.CreatedAt) > time.Minute {
+	if a.Action != "settime" || a.Args != "13:45" || a.Outcome != store.LiveConfirmed || a.Result != "Time has been set." || a.ActorID == 0 || a.ActorName == "" || time.Since(a.CreatedAt) > time.Minute {
 		t.Fatalf("audit record = %+v", a)
 	}
-	if !strings.Contains(body, "Recent live changes") || !strings.Contains(body, "Time: 13:45") {
+	if !strings.Contains(body, "Recent live changes") || !strings.Contains(body, "Time: 13:45") || !strings.Contains(body, `live-result-confirmed">Time has been set.`) {
 		t.Fatalf("the card does not list the action: %s", body)
 	}
 }
@@ -84,9 +87,9 @@ func TestTheCardOffersTheConfiguredWeathersAndTheLimits(t *testing.T) {
 
 func TestOwnerSetsAWeatherAndAnUnknownOneIsRefusedBeforeSending(t *testing.T) {
 	e := liveServer(t, false)
-	e.channel.answer(agents.Result{OK: true, Outcome: agent.OutcomeSent, Reply: "Weather has been set."}, nil)
+	e.channel.answer(agents.Result{OK: true, Outcome: agent.OutcomeConfirmed, Reply: "Weather configuration has been set."}, nil)
 	rec := e.post("/portal/servers/srv-1/live/weather?tenant=1", url.Values{"weather": {"1"}}, nil)
-	if !strings.Contains(rec.Body.String(), "Weather has been set.") {
+	if !strings.Contains(rec.Body.String(), "Weather configuration has been set.") {
 		t.Fatalf("set weather = %d %s", rec.Code, rec.Body.String())
 	}
 	for _, bad := range []string{"5", "-1", "abc", ""} {
@@ -99,7 +102,7 @@ func TestOwnerSetsAWeatherAndAnUnknownOneIsRefusedBeforeSending(t *testing.T) {
 		t.Fatalf("sent = %v", calls)
 	}
 	acts := e.liveActions()
-	if len(acts) != 5 || acts[4].Args != "1 (7_heavy_clouds)" || !acts[4].OK || acts[0].OK || !strings.HasPrefix(acts[0].Result, "Not sent:") {
+	if len(acts) != 5 || acts[4].Args != "1 (7_heavy_clouds)" || acts[4].Outcome != store.LiveConfirmed || acts[0].Outcome != store.LiveRefused || !strings.HasPrefix(acts[0].Result, "Not sent:") {
 		t.Fatalf("audit = %+v", acts)
 	}
 }
@@ -141,16 +144,20 @@ func TestLiveTimeIsCheckedInAppd(t *testing.T) {
 
 func TestLiveNoticesSayWhatHappened(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		res  agents.Result
-		err  error
-		want string
+		name    string
+		res     agents.Result
+		err     error
+		want    string
+		outcome string
 	}{
-		{"hostd refused", agents.Result{Error: "cannot reach RCON; is the server running?"}, nil, "Refused: cannot reach RCON; is the server running?"},
-		{"not connected", agents.Result{}, agents.ErrNotConnected, "Not sent: the server is not connected."},
-		{"no answer", agents.Result{}, agents.ErrOutcomeUnknown, "Sent, but no answer came back."},
-		{"empty reply", agents.Result{OK: true}, nil, "Sent. The server gave no reply."},
-		{"bad action", agents.Result{}, agents.ErrBadAction, "would refuse this command"},
+		{"hostd refused", agents.Result{Error: "cannot reach RCON; is the server running?"}, nil, "Refused: cannot reach RCON; is the server running?", store.LiveRefused},
+		{"error reply", agents.Result{Outcome: agent.OutcomeRejected, Error: "Invalid time format. Usage: /settime 15:31", Reply: "Invalid time format. Usage: /settime 15:31"}, nil, "Refused: Invalid time format.", store.LiveRefused},
+		{"error reply hostd let through", agents.Result{OK: true, Reply: "Invalid time format. Usage: /settime 15:31"}, nil, "Refused: Invalid time format.", store.LiveRefused},
+		{"unconfirmed reply", agents.Result{OK: true, Outcome: agent.OutcomeSent, Reply: "Something else"}, nil, "The server answered: Something else", store.LiveAnswered},
+		{"not connected", agents.Result{}, agents.ErrNotConnected, "Not sent: the server is not connected.", store.LiveRefused},
+		{"no answer", agents.Result{}, agents.ErrOutcomeUnknown, "Sent, but no answer came back.", store.LiveRefused},
+		{"empty reply", agents.Result{OK: true}, nil, "Sent. The server gave no reply, so the change is not confirmed.", store.LiveAnswered},
+		{"bad action", agents.Result{}, agents.ErrBadAction, "would refuse this command", store.LiveRefused},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := liveServer(t, false)
@@ -159,8 +166,11 @@ func TestLiveNoticesSayWhatHappened(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), c.want) {
 				t.Fatalf("notice: %s", rec.Body.String())
 			}
-			if acts := e.liveActions(); len(acts) != 1 || acts[0].OK != (c.res.OK && c.err == nil) {
-				t.Fatalf("audit = %+v", acts)
+			if acts := e.liveActions(); len(acts) != 1 || acts[0].Outcome != c.outcome {
+				t.Fatalf("audit = %+v, want outcome %s", acts, c.outcome)
+			}
+			if c.outcome != store.LiveConfirmed && strings.Contains(rec.Body.String(), "live-result-confirmed") {
+				t.Fatal("an unconfirmed result is shown as confirmed")
 			}
 		})
 	}
@@ -221,6 +231,8 @@ func TestLiveControlsAreRefusedToMembersOthersAndStrangers(t *testing.T) {
 }
 
 func TestNoLiveControlsWithoutTheCapabilityOrWhileStopped(t *testing.T) {
+	preLive := liveConfig()
+	preLive.Live.Commands = nil // a hostd built before the live command
 	off := liveConfig()
 	off.Live = &agent.LiveControls{Reason: "Live controls off: ADMIN_PASSWORD is empty in server_cfg.ini; RCON signs in with it, so set one"}
 	older := liveConfig()
@@ -235,6 +247,7 @@ func TestNoLiveControlsWithoutTheCapabilityOrWhileStopped(t *testing.T) {
 		{"older hostd", "Running", &older, "Live controls are not offered by this server&#39;s hostd. Start hostd with -live-controls"},
 		{"off with a reason", "Running", &off, "Live controls off: ADMIN_PASSWORD is empty"},
 		{"no config", "Running", nil, "has not reported its setup yet"},
+		{"hostd without the live command", "Running", &preLive, "Live controls need a newer hostd"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newServersEnv(t, false)
@@ -244,7 +257,7 @@ func TestNoLiveControlsWithoutTheCapabilityOrWhileStopped(t *testing.T) {
 				e.channel.reportConfig("srv-1", *c.cfg)
 			}
 			_, page := e.get("/portal/servers", nil)
-			if strings.Contains(page, "/live/") {
+			if strings.Contains(page, "/live/") || strings.Contains(page, "<form class=\"live-form") {
 				t.Error("live controls are shown")
 			}
 			if !strings.Contains(page, c.want) {
@@ -262,7 +275,7 @@ func TestNoLiveControlsWithoutTheCapabilityOrWhileStopped(t *testing.T) {
 func TestMembersSeeTheValuesButNoControls(t *testing.T) {
 	e := liveServer(t, true)
 	if _, err := e.db.RecordLiveAction(t.Context(), store.LiveAction{AgentID: "srv-1", TenantID: 1, ActorName: "alice", Action: "setweather",
-		Args: "1 (7_heavy_clouds)", OK: true, Result: "Weather has been set.", CreatedAt: time.Now()}); err != nil {
+		Args: "1 (7_heavy_clouds)", Outcome: store.LiveConfirmed, Result: "Weather has been set.", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	_, page := e.get("/portal/servers", nil)
@@ -280,7 +293,7 @@ func TestTheCardListsTheLastTenLiveActions(t *testing.T) {
 	e := liveServer(t, false)
 	for i := range 12 {
 		if _, err := e.db.RecordLiveAction(t.Context(), store.LiveAction{AgentID: "srv-1", TenantID: 1, ActorName: "alice", Action: "say",
-			Args: "message-" + strconv.Itoa(i) + ".", OK: true, Result: "ok", CreatedAt: time.Now()}); err != nil {
+			Args: "message-" + strconv.Itoa(i) + ".", Outcome: store.LiveAnswered, Result: "ok", CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,4 +304,90 @@ func TestTheCardListsTheLastTenLiveActions(t *testing.T) {
 	if n := strings.Count(page, "Broadcast: message-"); n != 10 {
 		t.Fatalf("%d actions listed, want 10", n)
 	}
+}
+
+// The status poll every five seconds reads no live actions and renders no
+// live list.
+func TestTheStatusPollLeavesTheLiveListAlone(t *testing.T) {
+	var counted *countingStore
+	ch := newFakeServers()
+	e2 := &serversEnv{env: newEnvWrapped(t, false, "", nil, []portal.Option{portal.WithServers(ch)}, func(db *store.Store) portal.Store {
+		counted = &countingStore{Store: db}
+		return counted
+	}), channel: ch}
+	e2.addServer("srv-1", "vm-1", 1)
+	e2.channel.report("srv-1", "Running", time.Now())
+	e2.channel.reportConfig("srv-1", liveConfig())
+	before := counted.recentCalls()
+	code, body := e2.get("/portal/servers/status?tenant=1", nil)
+	if code != http.StatusOK || strings.Contains(body, "Recent live changes") || counted.recentCalls() != before {
+		t.Fatalf("status poll = %d, read live actions %d times: %s", code, counted.recentCalls()-before, body)
+	}
+	if _, page := e2.get("/portal/servers", nil); counted.recentCalls() != before+1 || !strings.Contains(page, `id="live-controls-srv-1"`) {
+		t.Fatalf("the page read live actions %d times", counted.recentCalls()-before)
+	}
+}
+
+// The live controls poll themselves: 204 while unchanged, the new block (with
+// no forms) once the server stops, and forms again when it runs.
+func TestLiveControlsFollowTheServerState(t *testing.T) {
+	e := liveServer(t, false)
+	_, page := e.get("/portal/servers", nil)
+	key := between(page, "/portal/servers/srv-1/live?tenant=1&amp;have=", `"`)
+	if key == "" {
+		t.Fatalf("no poll on the live controls: %s", page)
+	}
+	if rec := e.getRec("/portal/servers/srv-1/live?tenant=1&have="+key, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("unchanged poll = %d", rec.Code)
+	}
+	e.channel.report("srv-1", "Stopped", time.Now())
+	rec := e.getRec("/portal/servers/srv-1/live?tenant=1&have="+key, nil)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "<form") || !strings.Contains(body, liveNotRunningText) || strings.Contains(body, "have="+key+`"`) {
+		t.Fatalf("stopped poll = %d %s", rec.Code, body)
+	}
+	stoppedKey := between(body, "have=", `"`)
+	e.channel.report("srv-1", "Running", time.Now())
+	rec = e.getRec("/portal/servers/srv-1/live?tenant=1&have="+stoppedKey, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `action="/portal/servers/srv-1/live/time?tenant=1"`) {
+		t.Fatalf("running again = %d %s", rec.Code, rec.Body.String())
+	}
+	m := liveServer(t, true)
+	if rec := m.getRec("/portal/servers/srv-1/live?tenant=1", nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "<form") || !strings.Contains(rec.Body.String(), "Weathers on this server") {
+		t.Fatalf("member poll = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.getRec("/portal/servers/srv-1/live?tenant=999", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("other tenant poll = %d", rec.Code)
+	}
+}
+
+const liveNotRunningText = "Live controls work while the server is running."
+
+func between(s, from, to string) string {
+	_, rest, ok := strings.Cut(s, from)
+	if !ok {
+		return ""
+	}
+	v, _, _ := strings.Cut(rest, to)
+	return v
+}
+
+// countingStore counts reads of the recent live actions.
+type countingStore struct {
+	*store.Store
+	mu sync.Mutex
+	n  int
+}
+
+func (c *countingStore) RecentLiveActions(ctx context.Context, tenantID int64, agentID string, limit int) ([]store.LiveAction, error) {
+	c.mu.Lock()
+	c.n++
+	c.mu.Unlock()
+	return c.Store.RecentLiveActions(ctx, tenantID, agentID, limit)
+}
+
+func (c *countingStore) recentCalls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
 }

@@ -220,5 +220,7 @@ summary { cursor: pointer; color: var(--text-dim); }
 .live-say .field { flex-basis: 100%; }
 .live-log { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); }
 .live-what { overflow-wrap: anywhere; }
-.live-result-ok { color: var(--flag-green); }
-.live-result-bad { color: var(--flag-red); }
+.live-controls { display: grid; gap: var(--space-2); }
+/* Green only for the server's own success reply; an unconfirmed answer stays plain. */
+.live-result-confirmed { color: var(--flag-green); }
+.live-result-refused { color: var(--flag-red); }

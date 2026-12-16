@@ -58,7 +58,7 @@ func TestOversizedLiveControlsDropTheFrame(t *testing.T) {
 // liveConfig reports live controls with two weathers.
 func liveConfig() agent.Config {
 	c := sampleConfig("v1")
-	c.Live = &agent.LiveControls{Available: true, Actions: []string{"settime", "setweather", "say"},
+	c.Live = &agent.LiveControls{Available: true, Actions: []string{"settime", "setweather", "say"}, Commands: agent.LiveCommands,
 		Weathers: []agent.LiveWeather{{ID: 0, Name: "3_clear"}, {ID: 1, Name: "7_heavy_clouds"}}}
 	return c
 }
@@ -96,7 +96,7 @@ func TestLiveCommandIsSentTypedAndAnsweredWithTheReply(t *testing.T) {
 	if f.Action != agent.ActionLive || f.Live == nil || f.Live.Command != "settime" || f.Live.Time != "13:45" || f.Match != nil {
 		t.Fatalf("frame = %+v", f)
 	}
-	p.send(t, agent.Frame{Type: agent.TypeResult, ID: f.ID, OK: true, Outcome: agent.OutcomeSent, Reply: "Time has been set."})
+	p.send(t, agent.Frame{Type: agent.TypeResult, ID: f.ID, OK: true, Outcome: agent.OutcomeConfirmed, Reply: "Time has been set."})
 	if got := <-done; got.err != nil || !got.res.OK || got.res.Reply != "Time has been set." {
 		t.Fatalf("LiveCommand = %+v, %v", got.res, got.err)
 	}
@@ -108,7 +108,9 @@ func TestLiveCommandIsRefusedBeforeItIsSent(t *testing.T) {
 	off := sampleConfig("v1")
 	off.Live = &agent.LiveControls{Reason: "Live controls off: ADMIN_PASSWORD is empty"}
 	noSay := liveConfig()
-	noSay.Live.Actions = []string{"settime"}
+	noSay.Live.Commands = []string{"settime"}
+	preLive := liveConfig()
+	preLive.Live.Commands = nil // a hostd built before the live command
 	for _, c := range []struct {
 		name string
 		cfg  *agent.Config
@@ -118,6 +120,7 @@ func TestLiveCommandIsRefusedBeforeItIsSent(t *testing.T) {
 		{"not connected", nil, agent.LiveCommand{Command: agent.LiveSay, Text: "hi"}, agents.ErrNotConnected},
 		{"older hostd", &older, agent.LiveCommand{Command: agent.LiveSay, Text: "hi"}, agents.ErrLiveOff},
 		{"live controls off", &off, agent.LiveCommand{Command: agent.LiveSay, Text: "hi"}, agents.ErrLiveOff},
+		{"hostd without the live command", &preLive, agent.LiveCommand{Command: agent.LiveSetTime, Time: "13:45"}, agents.ErrLiveOff},
 		{"action not offered", &noSay, agent.LiveCommand{Command: agent.LiveSay, Text: "hi"}, agents.ErrLiveOff},
 		{"unconfigured weather", ptrConfig(liveConfig()), agent.LiveCommand{Command: agent.LiveSetWeather, Weather: &missing}, agents.ErrBadAction},
 		{"invalid weather", ptrConfig(liveConfig()), agent.LiveCommand{Command: agent.LiveSetWeather, Weather: &bad}, agents.ErrBadAction},
