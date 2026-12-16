@@ -50,16 +50,30 @@ func playersSource(p *players.Poller) func() (online, slots int, ok bool) {
 	}
 }
 
+// sessionSource adapts a poller to the session the agent client reports: ""
+// while the count is unknown or /INFO names no session. A nil poller reports
+// nothing.
+func sessionSource(p *players.Poller) func() string {
+	if p == nil {
+		return nil
+	}
+	return func() string {
+		c, _ := p.Latest() // an unknown count is the zero Count, with no session
+		return c.Session
+	}
+}
+
 // startPlayers runs the player-count poller in the background and returns what
-// the agent client reports from it, and the function that stops it and waits.
-// Without a server config there is nothing to read: no source, a no-op stop.
-func startPlayers(ctx context.Context, serverCfg string, sup interface{ Status() lifecycle.Snapshot }) (source func() (online, slots int, ok bool), stop func()) {
+// the agent client reports from it, the counts and the session, and the
+// function that stops it and waits. Without a server config there is nothing
+// to read: no sources, a no-op stop.
+func startPlayers(ctx context.Context, serverCfg string, sup interface{ Status() lifecycle.Snapshot }) (source func() (online, slots int, ok bool), session func() string, stop func()) {
 	poller := newPlayersPoller(serverCfg, sup)
 	if poller == nil {
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
 	ctx, end := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { poller.Run(ctx); close(done) }()
-	return playersSource(poller), func() { end(); <-done }
+	return playersSource(poller), sessionSource(poller), func() { end(); <-done }
 }

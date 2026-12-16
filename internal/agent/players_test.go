@@ -211,3 +211,94 @@ func TestPollerFeedsClientAcrossReconnectsAndRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionNamesMatchWhatThePollerReads(t *testing.T) {
+	for _, c := range []struct{ wire, poller string }{
+		{SessionPractice, players.Practice},
+		{SessionQualify, players.Qualify},
+		{SessionRace, players.Race},
+	} {
+		if c.wire != c.poller {
+			t.Errorf("wire name %q, poller name %q", c.wire, c.poller)
+		}
+	}
+}
+
+func TestStatusFrameRoundTripsTheSession(t *testing.T) {
+	for _, c := range []struct {
+		name, session string
+		wantKey       bool   // whether the wire carries a "session" key at all
+		wantWire      string // the exact key and value, when it does
+	}{
+		{"race", SessionRace, true, `"session":"race"`},
+		{"unknown is omitted", "", false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var wire bytes.Buffer
+			if err := NewCodec(nil, &wire).Write(Frame{Type: TypeStatus, State: "Running", Session: c.session}); err != nil {
+				t.Fatal(err)
+			}
+			line := wire.String()
+			if got := strings.Contains(line, `"session"`); got != c.wantKey {
+				t.Fatalf("session key on the wire = %t, want %t: %s", got, c.wantKey, line)
+			}
+			if c.wantKey && !strings.Contains(line, c.wantWire) {
+				t.Fatalf("wire = %s, want %s", line, c.wantWire)
+			}
+			got, err := NewCodec(strings.NewReader(line), nil).Read()
+			if err != nil || got.Session != c.session {
+				t.Fatalf("decoded %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestClientSendsTheSessionOnlyWhileRunningAndResendsWhenItChanges(t *testing.T) {
+	url, frames := statusServer(t)
+	var current atomic.Value
+	current.Store("")
+	c := &Client{
+		URL: url, Credential: "x", Controller: runningController{},
+		Session:   func() string { return current.Load().(string) },
+		Heartbeat: time.Hour, StatusPoll: 5 * time.Millisecond,
+		MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() { _ = c.Run(ctx) }()
+	next := func() Frame {
+		select {
+		case f := <-frames:
+			return f
+		case <-ctx.Done():
+			t.Fatal("no status frame arrived")
+			return Frame{}
+		}
+	}
+	if f := next(); f.Session != "" {
+		t.Fatalf("first status = %+v, want no session while unknown", f)
+	}
+	for _, s := range []string{SessionPractice, SessionRace, ""} {
+		current.Store(s)
+		if f := next(); f.Session != s {
+			t.Fatalf("status = %+v, want session %q", f, s)
+		}
+	}
+
+	stoppedURL, stopped := statusServer(t)
+	idle := &Client{
+		URL: stoppedURL, Credential: "x", Controller: nopController{},
+		Session:   func() string { return SessionRace },
+		Heartbeat: time.Hour, StatusPoll: 5 * time.Millisecond,
+		MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond,
+	}
+	go func() { _ = idle.Run(ctx) }()
+	select {
+	case f := <-stopped:
+		if f.Session != "" {
+			t.Fatalf("a stopped server sent a session: %+v", f)
+		}
+	case <-ctx.Done():
+		t.Fatal("no status frame arrived")
+	}
+}

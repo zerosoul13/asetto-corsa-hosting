@@ -24,8 +24,15 @@ func TestParse(t *testing.T) {
 		want       Count
 		ok         bool
 	}{
-		{"good", `{"clients":3,"maxclients":18,"name":"x","cars":["a"]}`, Count{3, 18}, true},
-		{"empty server", `{"clients":0,"maxclients":10}`, Count{0, 10}, true},
+		{"good", `{"clients":3,"maxclients":18,"name":"x","cars":["a"]}`, Count{Online: 3, Max: 18}, true},
+		{"empty server", `{"clients":0,"maxclients":10}`, Count{Online: 0, Max: 10}, true},
+		{"practice", `{"clients":1,"maxclients":10,"session":0}`, Count{Online: 1, Max: 10, Session: Practice}, true},
+		{"qualify", `{"clients":1,"maxclients":10,"session":1}`, Count{Online: 1, Max: 10, Session: Qualify}, true},
+		{"race", `{"clients":1,"maxclients":10,"session":2}`, Count{Online: 1, Max: 10, Session: Race}, true},
+		{"unknown session id", `{"clients":1,"maxclients":10,"session":3}`, Count{Online: 1, Max: 10}, true},
+		{"negative session id", `{"clients":1,"maxclients":10,"session":-1}`, Count{Online: 1, Max: 10}, true},
+		{"session of the wrong type", `{"clients":1,"maxclients":10,"session":"race"}`, Count{Online: 1, Max: 10}, true},
+		{"null session", `{"clients":1,"maxclients":10,"session":null}`, Count{Online: 1, Max: 10}, true},
 		{"garbage", `<html>nope`, Count{}, false},
 		{"missing", `{"clients":3}`, Count{}, false},
 		{"negative", `{"clients":-1,"maxclients":10}`, Count{}, false},
@@ -87,7 +94,7 @@ func TestPollerTracksServerAndGoesUnknown(t *testing.T) {
 	go func() { p.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 
-	waitFor(t, func() bool { c, ok := p.Latest(); return ok && c == Count{2, 10} })
+	waitFor(t, func() bool { c, ok := p.Latest(); return ok && c == Count{Online: 2, Max: 10} })
 	running.Store(false)
 	waitFor(t, func() bool { _, ok := p.Latest(); return !ok })
 }

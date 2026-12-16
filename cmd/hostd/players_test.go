@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,8 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/players"
 )
 
 type snapshotOnly struct{ state lifecycle.State }
@@ -39,5 +43,41 @@ func TestPlayersPollerUsesTheConfiguredHTTPPortOnlyWhileRunning(t *testing.T) {
 	}
 	if newPlayersPoller("", snapshotOnly{lifecycle.Running}) != nil || playersSource(nil) != nil {
 		t.Fatal("no server config should mean no counts")
+	}
+}
+
+func TestSessionSourceReportsTheSessionTheServerIsRunning(t *testing.T) {
+	if sessionSource(nil) != nil {
+		t.Fatal("no poller should mean no session source")
+	}
+	for _, c := range []struct {
+		name, body string
+		running    bool
+		want       string
+	}{
+		{"practice", `{"clients":0,"maxclients":10,"session":0}`, true, agent.SessionPractice},
+		{"race", `{"clients":2,"maxclients":10,"session":2}`, true, agent.SessionRace},
+		{"older server without session", `{"clients":2,"maxclients":10}`, true, ""},
+		{"not running", `{"clients":2,"maxclients":10,"session":2}`, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(c.body)) }))
+			defer srv.Close()
+			p := &players.Poller{URL: func() (string, bool) { return srv.URL, c.running }, Interval: time.Hour, Timeout: time.Second}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { p.Run(ctx); close(done) }()
+			defer func() { cancel(); <-done }()
+			deadline := time.Now().Add(5 * time.Second)
+			for _, known := p.Latest(); c.running && !known; _, known = p.Latest() {
+				if time.Now().After(deadline) {
+					t.Fatal("the poller never read /INFO")
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			if got := sessionSource(p)(); got != c.want {
+				t.Fatalf("session = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

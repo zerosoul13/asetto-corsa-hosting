@@ -78,6 +78,7 @@ type config struct {
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
 	join                func() (agent.Join, bool)                             // join info for the agent channel; nil reports none
 	players             func() (online, slots int, ok bool)                   // player count for the agent channel; nil reports none
+	session             func() string                                         // current session for the agent channel; nil reports none
 	config              func() (agent.Config, bool)                           // server config for the agent channel; nil reports none
 	aiCopy              func(ctx context.Context, track, layout string) error // copies a layout's AI lines for the agent channel; nil refuses
 	platform            *platformStatus                                       // the agent channel as the screen shows it; nil when off
@@ -293,7 +294,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	}
 	cfg.join = newJoinSource(cfg.serverCfg, cfg.tailnetHost, sup, invites, opts.Reachability)
 	var stopPlayers func()
-	cfg.players, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
+	cfg.players, cfg.session, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
 	live, stopLive := startLive(ctx, cfg, applier, sup, rconLaunch, &opts, log)
 	defer stopLive()

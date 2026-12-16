@@ -61,6 +61,12 @@ type serverView struct {
 	// PlayersText is "3 / 18 players" while the server is Running and reported
 	// a count; empty otherwise.
 	PlayersText string
+	// Session is "Practice", "Qualifying" or "Race" while the server is
+	// Running and reported which one it runs; empty otherwise. SessionOrder is
+	// the match's sessions in order, such as Practice, Qualifying, Race, when
+	// there is more than one and Session is among them.
+	Session      string
+	SessionOrder []string
 	// AIText is "AI: Hard, 5 cars" while the match has AI opponents.
 	AIText string
 	// Confirm is set when a Stop was refused until it is confirmed.
@@ -137,6 +143,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 	}
 	if view.State == "Running" {
 		s.PlayersText = p.playersText(a.ID)
+		p.sessionCard(&s)
 		s.Race = p.raceControls(a.ID, canCommand)
 	}
 	return s

@@ -67,6 +67,13 @@ const (
 	ActionPractice = "practice"
 )
 
+// The sessions a status frame can name in Session.
+const (
+	SessionPractice = "practice"
+	SessionQualify  = "qualify"
+	SessionRace     = "race"
+)
+
 // Frame is the one message shape; Type decides which fields matter.
 type Frame struct {
 	Type     string           `json:"type"`
@@ -91,6 +98,10 @@ type Frame struct {
 	// Running and its player count is known; both are absent otherwise.
 	Players    *int `json:"players,omitempty"`     // status: connected players
 	MaxPlayers *int `json:"max_players,omitempty"` // status: player slots
+	// Session rides on a status frame while the server is Running and its
+	// current session is known: SessionPractice, SessionQualify or
+	// SessionRace. Absent otherwise, and from a hostd that does not read it.
+	Session string `json:"session,omitempty"`
 
 	Config      *Config `json:"config,omitempty"`       // config: the server's current match config
 	BaseVersion string  `json:"base_version,omitempty"` // command apply: the config version the sender read
@@ -131,8 +142,9 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 
 		Join json.RawMessage `json:"join"`
 
-		Players    *int `json:"players"`
-		MaxPlayers *int `json:"max_players"`
+		Players    *int   `json:"players"`
+		MaxPlayers *int   `json:"max_players"`
+		Session    string `json:"session"`
 
 		Config       json.RawMessage `json:"config"`
 		BaseVersion  string          `json:"base_version"`
@@ -148,7 +160,7 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Type: wire.Type, ID: wire.ID, Action: wire.Action, State: wire.State,
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
-		Players: wire.Players, MaxPlayers: wire.MaxPlayers, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
+		Players: wire.Players, MaxPlayers: wire.MaxPlayers, Session: wire.Session, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
 		Track: wire.Track, Layout: wire.Layout,
 	}
 
