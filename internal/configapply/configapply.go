@@ -332,7 +332,7 @@ func (a *Applier) release(r Report) {
 func (a *Applier) commit(server *servercfg.Server, restore, noRestart bool) error {
 	state := a.sup.Status().State
 	if state != lifecycle.Running && state != lifecycle.Starting {
-		if err := server.Save(a.opts.Dir); err != nil {
+		if err := a.save(server); err != nil {
 			a.release(Report{Phase: NotApplied, Restore: restore, Detail: err.Error()})
 			return err
 		}
@@ -355,7 +355,8 @@ func (a *Applier) commit(server *servercfg.Server, restore, noRestart bool) erro
 	return nil
 }
 
-// restart runs Stop, save, Start, giving up when ctx ends.
+// restart runs Stop, save, Start, giving up when ctx ends. A nil server
+// restarts with the files as they are.
 func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore bool) Report {
 	log := a.opts.Log.With("restore", restore)
 	log.Info("config restart: stopping the server")
@@ -369,7 +370,7 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 	if state, ok := a.waitFor(ctx, a.opts.StopWait, lifecycle.Stopped, lifecycle.Failed); !ok {
 		return notApplied(fmt.Sprintf("The server did not stop within %v (it is %v). Nothing was changed.", a.opts.StopWait, state))
 	}
-	if err := server.Save(a.opts.Dir); err != nil {
+	if err := a.save(server); err != nil {
 		return notApplied("Could not save the config: " + err.Error() + ". The server is stopped.")
 	}
 	if ctx.Err() != nil {
@@ -377,6 +378,14 @@ func (a *Applier) restart(ctx context.Context, server *servercfg.Server, restore
 	}
 	log.Info("config saved; starting the server")
 	return a.start(ctx, log, restore)
+}
+
+// save writes server, or nothing when it is nil.
+func (a *Applier) save(server *servercfg.Server) error {
+	if server == nil {
+		return nil
+	}
+	return server.Save(a.opts.Dir)
 }
 
 // start runs Start and waits for the server to reach Running.
