@@ -55,6 +55,9 @@ var (
 	// ErrRevoked means the VM's credential was revoked or removed; appd
 	// refused the command and closed the VM's channel.
 	ErrRevoked = errors.New("agents: vm credential is revoked")
+	// ErrLiveOff means the VM's hostd does not offer live controls, or not
+	// the command asked for: it reported none, or said why they are off.
+	ErrLiveOff = errors.New("agents: live controls are not offered")
 )
 
 // Store is the credential storage the service needs; *store.Store satisfies it.
@@ -109,6 +112,9 @@ type Result struct {
 	Outcome  string
 	Error    string
 	Problems []string
+	// Reply is the game server's answer to a live command, such as "Time has
+	// been set.". It may be empty: say answers nothing.
+	Reply string
 }
 
 // Service accepts agent connections.
@@ -252,7 +258,7 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	if action != agent.ActionStart && action != agent.ActionStop {
 		return Result{}, ErrBadAction
 	}
-	return s.command(ctx, id, action, nil, "", nil, "", "")
+	return s.command(ctx, id, agent.Frame{Action: action})
 }
 
 // RaceControl asks the VM's hostd to restart its running server into another
@@ -264,7 +270,7 @@ func (s *Service) RaceControl(ctx context.Context, id, action string) (Result, e
 		return Result{}, ErrBadAction
 	}
 	allow := true
-	return s.command(ctx, id, action, nil, "", &allow, "", "")
+	return s.command(ctx, id, agent.Frame{Action: action, AllowRestart: &allow})
 }
 
 // CopyAI asks the VM's hostd to copy the AI line of one layout from the game
@@ -274,7 +280,7 @@ func (s *Service) CopyAI(ctx context.Context, id, track, layout string) (Result,
 	if !agent.PlainName(track) || (layout != "" && !agent.PlainName(layout)) {
 		return Result{}, fmt.Errorf("%w: invalid track or layout", ErrBadAction)
 	}
-	return s.command(ctx, id, agent.ActionCopyAI, nil, "", nil, track, layout)
+	return s.command(ctx, id, agent.Frame{Action: agent.ActionCopyAI, Track: track, Layout: layout})
 }
 
 // Apply sends a match to the VM's hostd to validate and apply through its
@@ -296,10 +302,35 @@ func (s *Service) ApplyIfVersion(ctx context.Context, id string, match servercfg
 	if err := agent.ValidateMatch(match); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrBadMatch, err)
 	}
-	return s.command(ctx, id, agent.ActionApply, &match, base, &allowRestart, "", "")
+	return s.command(ctx, id, agent.Frame{Action: agent.ActionApply, Match: &match, BaseVersion: base, AllowRestart: &allowRestart})
 }
 
-func (s *Service) command(ctx context.Context, id, action string, match *servercfg.Match, base string, allow *bool, track, layout string) (Result, error) {
+// LiveCommand runs one live admin command on the VM's running game server:
+// settime, setweather or say, with typed arguments. It is checked here, before
+// it is sent, and again by hostd. It is sent only when the config hostd last
+// reported offers live controls with that command; a setweather id must be one
+// of the weathers it listed. The result's Reply is the server's answer.
+func (s *Service) LiveCommand(ctx context.Context, id string, c agent.LiveCommand) (Result, error) {
+	if _, err := c.RCON(); err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrBadAction, err)
+	}
+	live, ok := s.Live(id)
+	if !ok {
+		return Result{}, ErrNotConnected
+	}
+	if !live.Offers(c.Command) {
+		return Result{}, ErrLiveOff
+	}
+	if c.Command == agent.LiveSetWeather {
+		if _, ok := live.Weather(*c.Weather); !ok {
+			return Result{}, fmt.Errorf("%w: weather %d is not configured on the server", ErrBadAction, *c.Weather)
+		}
+	}
+	return s.command(ctx, id, agent.Frame{Action: agent.ActionLive, Live: &c})
+}
+
+// command sends f, a command frame without its type and id, to the VM.
+func (s *Service) command(ctx context.Context, id string, f agent.Frame) (Result, error) {
 	s.mu.Lock()
 	sess := s.sessions[id]
 	s.mu.Unlock()
@@ -323,7 +354,7 @@ func (s *Service) command(ctx context.Context, id, action string, match *serverc
 	case err != nil:
 		return Result{}, fmt.Errorf("agents: check credential before command: %w", err)
 	}
-	return sess.send(ctx, action, match, base, allow, track, layout)
+	return sess.send(ctx, f)
 }
 
 func (s *Service) connect(w http.ResponseWriter, r *http.Request) {

@@ -74,6 +74,10 @@ type serverView struct {
 	// Race holds the race controls while the server is Running a race weekend
 	// and its hostd offers them; nil otherwise.
 	Race *raceControlsView
+	// Live is the live controls part: the forms for owners and admins while
+	// the server runs and hostd offers them, else why not, and the recent
+	// live changes.
+	Live *liveView
 }
 
 // confirmView is the confirmation step shown in place of an unconfirmed Stop.
@@ -104,13 +108,13 @@ func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
 	}
 	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin), CanAdd: canAddServer(c), Added: r.URL.Query().Get("added") == "1", Applied: r.URL.Query().Get("applied") == "1", Unchanged: r.URL.Query().Get("unchanged") == "1"}
 	for _, a := range rows {
-		v.List = append(v.List, p.serverView(a, v.CanCommand, ""))
+		v.List = append(v.List, p.serverView(r.Context(), a, v.CanCommand, ""))
 	}
 	return v, nil
 }
 
 // serverView reads one stored agent's live state from the channel.
-func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serverView {
+func (p *Portal) serverView(ctx context.Context, a store.Agent, canCommand bool, notice string) serverView {
 	view := agents.View{State: agents.Unknown}
 	connected := false
 	var join *agents.JoinInfo
@@ -146,6 +150,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 		p.sessionCard(&s)
 		s.Race = p.raceControls(a.ID, canCommand)
 	}
+	s.Live = p.liveView(ctx, a, view.State, canCommand)
 	return s
 }
 
@@ -362,7 +367,7 @@ func (p *Portal) answerCommand(w http.ResponseWriter, r *http.Request, c request
 func (p *Portal) answerCommandView(w http.ResponseWriter, r *http.Request, c request, a store.Agent, edit func(*serverView)) {
 	if isHTMX(r) {
 		var buf bytes.Buffer
-		view := p.serverView(a, true, "")
+		view := p.serverView(r.Context(), a, true, "")
 		edit(&view)
 		if err := serversFragment.ExecuteTemplate(&buf, "server-card", view); err != nil {
 			p.fail(w, "render server card", err)
