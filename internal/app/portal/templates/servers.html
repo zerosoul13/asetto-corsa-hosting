@@ -33,6 +33,15 @@
   {{template "server-status" .}}
   {{if not .CanCommand}}<p class="content-summary"><a href="/portal/servers/{{.ID}}/config?tenant={{id .TenantID}}">Match setup</a></p>{{end}}
   {{if .AIText}}<p class="ai-summary">{{.AIText}}</p>{{end}}
+  {{with .Race}}<div class="actions race-controls" role="group" aria-label="Race controls for {{$.Name}}">
+    {{if .CanRace}}<form class="inline" method="post" action="/portal/servers/{{$.ID}}/race-now?tenant={{id $.TenantID}}" hx-post="/portal/servers/{{$.ID}}/race-now?tenant={{id $.TenantID}}" hx-target="#server-{{$.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button class="btn btn-ghost" type="submit" aria-label="Start the race on {{$.Name}} now">Start race</button>
+    </form>{{end}}
+    {{if .CanPractice}}<form class="inline" method="post" action="/portal/servers/{{$.ID}}/practice?tenant={{id $.TenantID}}" hx-post="/portal/servers/{{$.ID}}/practice?tenant={{id $.TenantID}}" hx-target="#server-{{$.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button class="btn btn-ghost" type="submit" aria-label="Take {{$.Name}} back to practice">Back to practice</button>
+    </form>{{end}}
+    <p class="hint">The server restarts into the session; AssettoServer never ends a race by itself. Start race again restarts the race.</p>
+  </div>{{end}}
   <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
   {{with .Confirm}}<div class="confirm" id="confirm-{{$.ID}}" role="alert">
     <p class="notice">{{.Warning}}</p>

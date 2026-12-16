@@ -102,6 +102,10 @@ type ServerChannel interface {
 	// CopyAI asks the server's hostd to copy one layout's AI line from the
 	// game install into the server folder.
 	CopyAI(ctx context.Context, id, track, layout string) (agents.Result, error)
+	// RaceControl asks the server's hostd to restart its running server into
+	// the race (agent.ActionRaceNow) or back to practice (agent.ActionPractice).
+	// It restarts the server: ask RestartCheck first.
+	RaceControl(ctx context.Context, id, action string) (agents.Result, error)
 }
 
 //go:embed templates static

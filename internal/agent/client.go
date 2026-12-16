@@ -43,6 +43,13 @@ type VersionedApplier interface {
 	ApplyWith(ctx context.Context, m servercfg.Match, opts configapply.ApplyOptions) ([]string, error)
 }
 
+// RaceController is a ConfigApplier that moves the running server between
+// sessions by restarting it: straight into the race, or back to practice.
+type RaceController interface {
+	RaceNow(ctx context.Context, noRestart bool) ([]string, error)
+	BackToPractice(ctx context.Context, noRestart bool) ([]string, error)
+}
+
 const (
 	defaultHeartbeat  = 15 * time.Second
 	defaultStatusPoll = time.Second
@@ -419,7 +426,7 @@ func (c *Client) sendJoin(codec *Codec, last joinSent) (joinSent, bool) {
 func (c *Client) runCommands(ctx context.Context, codec *Codec, cfgr *configReporter, commands <-chan Frame) {
 	for f := range commands {
 		res := c.execute(ctx, f)
-		if f.Action == ActionApply || f.Action == ActionCopyAI {
+		if changesConfig(f.Action) {
 			// The new config goes ahead of the result, so by the time appd
 			// tells the caller the apply was accepted it already knows the
 			// restart began.
@@ -427,6 +434,15 @@ func (c *Client) runCommands(ctx context.Context, codec *Codec, cfgr *configRepo
 		}
 		_ = codec.Write(res)
 	}
+}
+
+// changesConfig reports whether action may change the config hostd reports.
+func changesConfig(action string) bool {
+	switch action {
+	case ActionApply, ActionCopyAI, ActionRaceNow, ActionPractice:
+		return true
+	}
+	return false
 }
 
 // configReporter writes config frames, each only when it differs from the last
@@ -581,6 +597,8 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		return c.executeApply(ctx, f, res)
 	case ActionCopyAI:
 		return c.executeCopyAI(ctx, f, res)
+	case ActionRaceNow, ActionPractice:
+		return c.executeRace(ctx, f, res)
 	default:
 		res.Error = "unsupported action"
 		return res
@@ -637,6 +655,33 @@ func (c *Client) executeApply(ctx context.Context, f Frame, res Frame) Frame {
 	})
 	return applyResult(res, problems, err)
 }
+
+// executeRace runs a race_now or practice command. Both restart the running
+// server, so they are refused when the frame forbids a restart.
+func (c *Client) executeRace(ctx context.Context, f Frame, res Frame) Frame {
+	rc, ok := c.Applier.(RaceController)
+	if !ok {
+		res.Error = "race controls are unavailable on this host"
+		return res
+	}
+	run := rc.RaceNow
+	if f.Action == ActionPractice {
+		run = rc.BackToPractice
+	}
+	problems, err := run(ctx, f.AllowRestart != nil && !*f.AllowRestart)
+	if errors.Is(err, configapply.ErrNotRunning) {
+		res.Error = "the server is not running"
+		return res
+	}
+	if res = applyResult(res, problems, err); res.OK {
+		res.Outcome = OutcomeRestarting
+	}
+	return res
+}
+
+// OutcomeRestarting is the result outcome of a race control hostd accepted:
+// the server is restarting into the session asked for.
+const OutcomeRestarting = "Restarting"
 
 // applyResult fills res with how an apply ended.
 func applyResult(res Frame, problems []string, err error) Frame {

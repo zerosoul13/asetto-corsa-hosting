@@ -96,6 +96,13 @@ func (f *fakeServers) Send(_ context.Context, id, action string) (agents.Result,
 	return f.result, f.err
 }
 
+func (f *fakeServers) RaceControl(_ context.Context, id, action string) (agents.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, id+"/"+action)
+	return f.result, f.err
+}
+
 func (f *fakeServers) Inventory(id string) (agents.Inventory, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
