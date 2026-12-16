@@ -215,6 +215,36 @@ func TestRunRestoreFailsForAMissingBackup(t *testing.T) {
 	}
 }
 
+func TestSyncPathSucceedsOnFileAndDirectory(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "appd.db")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		path string
+		dir  bool
+	}{
+		{"regular file", file, false},
+		{"directory", dir, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := syncPath(tt.path, tt.dir); err != nil {
+				t.Fatalf("syncPath(%q, %v) = %v, want nil", tt.path, tt.dir, err)
+			}
+		})
+	}
+}
+
+func TestSyncPathMissingPathErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	if err := syncPath(missing, false); err == nil {
+		t.Fatalf("syncPath(%q) = nil, want an error", missing)
+	}
+}
+
 func TestParseRestoreConfigValidation(t *testing.T) {
 	dir := t.TempDir()
 	tests := []struct {
