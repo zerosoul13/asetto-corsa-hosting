@@ -66,6 +66,22 @@ type storedMatch struct {
 	Qualify     *storedTimed `json:"qualify"`
 	Race        *storedRace  `json:"race"`
 	AI          *storedAI    `json:"ai,omitempty"`
+	Mode        string       `json:"mode,omitempty"`
+	Rules       *storedRules `json:"raceRules,omitempty"`
+}
+
+// storedRules is servercfg.RaceRules; a version saved before them has none.
+// The conversions fail to compile when RaceRules gains a field.
+type storedRules struct {
+	RaceOpen            int  `json:"raceOpen"`
+	OverTimeSeconds     int  `json:"overTimeSeconds"`
+	ResultScreenSeconds int  `json:"resultScreenSeconds"`
+	ReversedGrid        int  `json:"reversedGrid"`
+	ExtraLap            bool `json:"extraLap"`
+	QualifyWaitPercent  int  `json:"qualifyWaitPercent"`
+	StartRule           int  `json:"startRule"`
+	PitWindowStart      int  `json:"pitWindowStart"`
+	PitWindowEnd        int  `json:"pitWindowEnd"`
 }
 
 type storedAI struct {
@@ -88,8 +104,24 @@ type storedRace struct {
 	Open        bool   `json:"open"`
 }
 
+func toStoredRules(r *servercfg.RaceRules) *storedRules {
+	if r == nil {
+		return nil
+	}
+	out := storedRules(*r)
+	return &out
+}
+
+func (r *storedRules) rules() *servercfg.RaceRules {
+	if r == nil {
+		return nil
+	}
+	out := servercfg.RaceRules(*r)
+	return &out
+}
+
 func toStored(m servercfg.Match) storedMatch {
-	out := storedMatch{Name: m.Name, Track: m.Track, TrackLayout: m.TrackLayout, Cars: m.Cars, MaxClients: m.MaxClients}
+	out := storedMatch{Name: m.Name, Track: m.Track, TrackLayout: m.TrackLayout, Cars: m.Cars, MaxClients: m.MaxClients, Mode: m.Mode, Rules: toStoredRules(m.Rules)}
 	if p := m.Practice; p != nil {
 		out.Practice = &storedTimed{Name: p.Name, Minutes: p.Minutes, Open: p.Open}
 	}
@@ -106,7 +138,7 @@ func toStored(m servercfg.Match) storedMatch {
 }
 
 func (m storedMatch) match() servercfg.Match {
-	out := servercfg.Match{Name: m.Name, Track: m.Track, TrackLayout: m.TrackLayout, Cars: m.Cars, MaxClients: m.MaxClients}
+	out := servercfg.Match{Name: m.Name, Track: m.Track, TrackLayout: m.TrackLayout, Cars: m.Cars, MaxClients: m.MaxClients, Mode: m.Mode, Rules: m.Rules.rules()}
 	if p := m.Practice; p != nil {
 		out.Practice = &servercfg.TimedSession{Name: p.Name, Minutes: p.Minutes, Open: p.Open}
 	}

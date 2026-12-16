@@ -26,6 +26,7 @@
   <h2 id="config-confirm-title" class="card-title">Confirm the restart</h2>
   <p class="notice notice-bad" role="alert">{{.Warning}} The server restarts with the new match config and everyone must rejoin.</p>
   {{if .ConfirmAI}}<p>{{.ConfirmAI}}</p>{{end}}
+  {{if .Form.RulesPresent}}<p>Session mode: {{.ModeName}}</p>{{end}}
   <form class="form" method="post" action="/portal/servers/{{.ServerID}}/config?tenant={{id .TenantID}}">
     {{template "config-carry" .}}
     <input type="hidden" name="confirm" value="1">
@@ -86,6 +87,17 @@
 
   <section class="card" aria-labelledby="config-sessions-title">
     <h2 id="config-sessions-title" class="card-title">Sessions</h2>
+    {{if .RaceCap}}
+    <input type="hidden" name="race_form" value="1">
+    <fieldset>
+      <legend id="config-mode-title">Session mode</legend>
+      {{template "problems" index .Fields "mode"}}
+      <p><label><input type="radio" name="session_mode" value="race_weekend"{{if eq .Form.Mode "race_weekend"}} checked{{end}}> Race weekend</label>
+        <span class="hint">Practice, qualify and race in order, then again. Friends take any free slot. Needs a race.</span></p>
+      <p><label><input type="radio" name="session_mode" value="free_roam"{{if eq .Form.Mode "free_roam"}} checked{{end}}> Free roam</label>
+        <span class="hint">One practice that never ends. Qualify and race below are not used.</span></p>
+    </fieldset>
+    {{end}}
     <p class="hint">A length of 0 skips that session.</p>
     {{template "problems" index .Fields "sessions"}}
     {{template "problems" index .Fields "practice"}}
@@ -104,6 +116,38 @@
     <p class="field"><label for="cfg-wait">Wait before the race starts (seconds)</label>
       <input id="cfg-wait" type="number" name="race_wait" value="{{.Form.RaceWait}}" min="0" max="300" required></p>
   </section>
+
+  {{if .RaceCap}}
+  <section class="card" aria-labelledby="config-rules-title">
+    <h2 id="config-rules-title" class="card-title">Race rules</h2>
+    <p class="hint">How the race starts and ends. They apply in a race weekend.</p>
+    {{template "problems" index .Fields "rules"}}
+    <p class="field"><label for="cfg-race-open">Joining the race</label>
+      <select id="cfg-race-open" name="rule_is_open">
+        {{range .Form.RaceOpenOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select></p>
+    <p class="field"><label for="cfg-start-rule">Jump start penalty</label>
+      <select id="cfg-start-rule" name="rule_start_rule">
+        {{range .Form.StartRuleOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select></p>
+    <p class="field"><label for="cfg-reversed-grid">Reversed grid for a second race: 0 off, -1 all positions, or the top positions to reverse</label>
+      <input id="cfg-reversed-grid" type="number" name="rule_reversed_grid_race_positions" value="{{index .Form.Rules "REVERSED_GRID_RACE_POSITIONS"}}" min="-1" max="64" required></p>
+    <p class="field"><label for="cfg-over-time">Time after the winner finishes (seconds)</label>
+      <input id="cfg-over-time" type="number" name="rule_race_over_time" value="{{index .Form.Rules "RACE_OVER_TIME"}}" min="0" max="3600" required></p>
+    <p class="field"><label for="cfg-result-time">Results screen (seconds)</label>
+      <input id="cfg-result-time" type="number" name="rule_result_screen_time" value="{{index .Form.Rules "RESULT_SCREEN_TIME"}}" min="0" max="3600" required></p>
+    <p><label><input type="checkbox" name="rule_race_extra_lap"{{if .Form.ExtraLap}} checked{{end}}> One extra lap after a timed race</label></p>
+    <p class="field"><label for="cfg-qualify-wait">Qualify wait: the time left to finish a lap after qualify ends, as a % of the best lap</label>
+      <input id="cfg-qualify-wait" type="number" name="rule_qualify_max_wait_perc" value="{{index .Form.Rules "QUALIFY_MAX_WAIT_PERC"}}" min="0" max="1000" required></p>
+    <p class="hint">Pit window: laps, or minutes in a timed race. Leave both at 0 for none.</p>
+    <p class="field"><label for="cfg-pit-start">Pit window opens</label>
+      <input id="cfg-pit-start" type="number" name="rule_race_pit_window_start" value="{{index .Form.Rules "RACE_PIT_WINDOW_START"}}" min="0" max="240" required></p>
+    <p class="field"><label for="cfg-pit-end">Pit window closes</label>
+      <input id="cfg-pit-end" type="number" name="rule_race_pit_window_end" value="{{index .Form.Rules "RACE_PIT_WINDOW_END"}}" min="0" max="240" required></p>
+  </section>
+  {{end}}
 
   <section class="card" aria-labelledby="config-ai-title">
     <h2 id="config-ai-title" class="card-title">AI opponents</h2>
@@ -166,6 +210,10 @@
     <div><dt>Qualify</dt><dd>{{.Form.QualifyMinutes}} min</dd></div>
     <div><dt>Race</dt><dd>{{.Form.RaceLength}} {{.Form.RaceMode}}, {{.Form.RaceWait}} s wait</dd></div>
     <div><dt>AI opponents</dt><dd>{{.AIText}}</dd></div>
+    {{if .RaceCap}}
+    <div><dt>Session mode</dt><dd>{{.ModeText}}</dd></div>
+    <div><dt>Race rules</dt><dd>{{range $i, $r := .RulesText}}{{if $i}}<br>{{end}}{{$r}}{{end}}</dd></div>
+    {{end}}
   </dl>
 </section>
 {{end}}
@@ -189,7 +237,11 @@
     {{if .Form.AIOn}}<input type="hidden" name="ai_on" value="on">{{end}}
     <input type="hidden" name="ai_slots" value="{{.Form.AISlots}}">
     <input type="hidden" name="ai_difficulty" value="{{.Form.AIDifficulty}}">
-    {{if .Form.AIOvertaking}}<input type="hidden" name="ai_overtaking" value="on">{{end}}{{end}}
+    {{if .Form.AIOvertaking}}<input type="hidden" name="ai_overtaking" value="on">{{end}}
+    {{if .Form.RulesPresent}}<input type="hidden" name="race_form" value="1">
+    <input type="hidden" name="session_mode" value="{{.Form.Mode}}">
+    {{range .Form.RuleFields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+    {{end}}{{if .Form.ExtraLap}}<input type="hidden" name="rule_race_extra_lap" value="on">{{end}}{{end}}{{end}}
 
 {{define "config-presets"}}{{if .Presets}}
 <section class="card" aria-labelledby="config-presets-title">

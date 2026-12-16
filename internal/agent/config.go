@@ -44,6 +44,10 @@ type Config struct {
 	// Live says whether hostd can run admin commands on the server. Absent
 	// from an older hostd, and from one not asked to offer live controls.
 	Live *LiveControls `json:"live_controls,omitempty"`
+	// RaceSessions says hostd reads and applies the match's session mode and
+	// race rules. An older hostd leaves it out and refuses an apply match that
+	// carries them, so appd sends them only when this is true.
+	RaceSessions bool `json:"race_sessions,omitempty"`
 }
 
 // ConfigOutcome is how the last config change ended on the host.

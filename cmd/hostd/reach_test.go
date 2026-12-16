@@ -191,3 +191,17 @@ func TestReachRunnerManualCheckBypassesFirewallCache(t *testing.T) {
 		t.Fatalf("a manual re-check read the rules %d times in total, want at least 2", got)
 	}
 }
+
+// A request made before Run starts is served by the startup check, not by a
+// second check after it.
+func TestReachRunnerStartupCheckServesAnEarlierRequest(t *testing.T) {
+	f := &fakeCheck{}
+	r := newReachRunner(f.run, time.Hour)
+	r.kick <- struct{}{}
+	startRunner(t, r)
+	eventually(t, "the startup check", func() bool { return r.Latest().Address == "run 1" })
+	time.Sleep(20 * time.Millisecond)
+	if n := f.runs.Load(); n != 1 {
+		t.Fatalf("%d runs, want 1: the startup check serves the earlier request", n)
+	}
+}

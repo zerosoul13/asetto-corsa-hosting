@@ -178,3 +178,16 @@ func TestConfigSourceReportsTheAIThatIsOnDisk(t *testing.T) {
 		t.Fatalf("reported players = %d, want %d", cfg.Match.MaxClients, match.MaxClients)
 	}
 }
+
+// This hostd reads and applies the session mode and race rules, and says so.
+func TestConfigSourceReportsRaceSessions(t *testing.T) {
+	dir, path := configDirWith(t, "", "")
+	applier := configapply.New(t.Context(), hostdSupervisor(t), configapply.Options{Dir: dir})
+	cfg, ok := newConfigSource(path, applier)()
+	if !ok || !cfg.RaceSessions {
+		t.Fatalf("config = %+v, %t; want RaceSessions", cfg, ok)
+	}
+	if cfg.Match.Mode != servercfg.ModeRaceWeekend || cfg.Match.Rules == nil {
+		t.Fatalf("match mode %q, rules %+v; want both reported", cfg.Match.Mode, cfg.Match.Rules)
+	}
+}

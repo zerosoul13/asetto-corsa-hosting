@@ -15,20 +15,13 @@ import (
 // keys; a slot whose model changes gets skin(model) as its SKIN.
 func (s *Server) SetMatch(m Match, skin func(model string) string) {
 	doc := s.configFile
-	set := func(section, key, value string) {
-		current, ok := doc.Get(section, key)
-		if ok && current == value || !ok && (value == "" || value == "0") {
-			return
-		}
-		doc.Set(section, key, value)
-	}
-	set("SERVER", "NAME", m.Name)
-	set("SERVER", "TRACK", m.Track)
-	set("SERVER", "CONFIG_TRACK", m.TrackLayout)
-	set("SERVER", "CARS", strings.Join(m.Cars, ";"))
+	doc.setChanged("SERVER", "NAME", m.Name)
+	doc.setChanged("SERVER", "TRACK", m.Track)
+	doc.setChanged("SERVER", "CONFIG_TRACK", m.TrackLayout)
+	doc.setChanged("SERVER", "CARS", strings.Join(m.Cars, ";"))
 	// MAX_CLIENTS counts every slot of the entry list: the players' and the AI's.
 	aiSlots := m.AI.count()
-	set("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients+aiSlots+s.foreignAISlots()))
+	doc.setChanged("SERVER", "MAX_CLIENTS", strconv.Itoa(m.MaxClients+aiSlots+s.foreignAISlots()))
 
 	for _, session := range []struct {
 		section, name string
@@ -41,25 +34,40 @@ func (s *Server) SetMatch(m Match, skin func(model string) string) {
 		if !doc.hasSection(session.section) {
 			doc.Set(session.section, "NAME", session.name)
 		}
-		set(session.section, "TIME", strconv.Itoa(session.timed.Minutes))
-		set(session.section, "IS_OPEN", boolValue(session.timed.Open))
+		doc.setChanged(session.section, "TIME", strconv.Itoa(session.timed.Minutes))
+		doc.setChanged(session.section, "IS_OPEN", boolValue(session.timed.Open))
 	}
-
-	if m.Race == nil {
-		doc.removeSection("RACE")
-	} else {
-		if !doc.hasSection("RACE") {
-			doc.Set("RACE", "NAME", "Race")
-			// Race IS_OPEN has a third value (2: join until 20 s before the
-			// start), so the form does not edit it; a new race is open.
-			doc.Set("RACE", "IS_OPEN", "1")
-		}
-		set("RACE", "LAPS", strconv.Itoa(m.Race.Laps))
-		set("RACE", "TIME", strconv.Itoa(m.Race.Minutes))
-		set("RACE", "WAIT_TIME", strconv.Itoa(m.Race.WaitSeconds))
-	}
+	doc.setRace(m.Race)
+	doc.setMode(m)
+	doc.setRules(m.Rules)
 
 	s.setEntries(m.Cars, m.MaxClients, aiSlots, skin)
+}
+
+// setChanged sets a key only when its value changes, and leaves a missing key
+// missing when it would be written as 0 or empty.
+func (d *Document) setChanged(section, key, value string) {
+	current, ok := d.Get(section, key)
+	if ok && current == value || !ok && (value == "" || value == "0") {
+		return
+	}
+	d.Set(section, key, value)
+}
+
+// setRace writes the race session, or removes it when race is nil.
+func (d *Document) setRace(race *RaceSession) {
+	if race == nil {
+		d.removeSection("RACE")
+		return
+	}
+	if !d.hasSection("RACE") {
+		d.Set("RACE", "NAME", "Race")
+		// A new race is open; RaceRules.RaceOpen, when sent, says otherwise.
+		d.Set("RACE", "IS_OPEN", "1")
+	}
+	d.setChanged("RACE", "LAPS", strconv.Itoa(race.Laps))
+	d.setChanged("RACE", "TIME", strconv.Itoa(race.Minutes))
+	d.setChanged("RACE", "WAIT_TIME", strconv.Itoa(race.WaitSeconds))
 }
 
 func (s *Server) setEntries(cars []string, count, aiSlots int, skin func(string) string) {

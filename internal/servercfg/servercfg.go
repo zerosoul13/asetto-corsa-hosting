@@ -53,6 +53,11 @@ type Match struct {
 	Race        *RaceSession  `json:"race"`
 	// AI is the AI opponents; nil means none. Slots count on top of MaxClients.
 	AI *AISetup `json:"ai,omitempty"`
+	// Mode is ModeRaceWeekend or ModeFreeRoam. Empty, as from an older
+	// sender, leaves the keys a mode sets as they are.
+	Mode string `json:"mode,omitempty"`
+	// Rules is how the race starts and ends; nil keeps them as they are.
+	Rules *RaceRules `json:"raceRules,omitempty"`
 }
 
 type TimedSession struct {
@@ -486,70 +491,92 @@ func rollBack(dir string, files []saveFile) string {
 }
 
 func configFromDocument(doc *Document) (Config, error) {
-	value := func(key string) string {
-		result, _ := doc.Get("SERVER", key)
-		return result
-	}
-	readInt := func(section, key string) (int, error) {
-		raw, ok := doc.Get(section, key)
-		if !ok || raw == "" {
-			return 0, nil
-		}
-		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			return 0, fmt.Errorf("%s.%s: %w", section, key, err)
-		}
-		return parsed, nil
-	}
 	config := Config{Match: Match{
-		Name:        value("NAME"),
-		Track:       value("TRACK"),
-		TrackLayout: value("CONFIG_TRACK"),
+		Name:        sectionValue(doc, "SERVER", "NAME"),
+		Track:       sectionValue(doc, "SERVER", "TRACK"),
+		TrackLayout: sectionValue(doc, "SERVER", "CONFIG_TRACK"),
+		Cars:        splitCars(sectionValue(doc, "SERVER", "CARS")),
 	}}
-	cars := value("CARS")
-	if cars != "" {
-		for _, car := range strings.Split(cars, ";") {
-			if trimmed := strings.TrimSpace(car); trimmed != "" {
-				config.Cars = append(config.Cars, trimmed)
-			}
-		}
-	}
-	var err error
-	if config.MaxClients, err = readInt("SERVER", "MAX_CLIENTS"); err != nil {
-		return Config{}, err
-	}
-	if config.Ports.TCP, err = readInt("SERVER", "TCP_PORT"); err != nil {
-		return Config{}, err
-	}
-	if config.Ports.UDP, err = readInt("SERVER", "UDP_PORT"); err != nil {
-		return Config{}, err
-	}
-	if config.Ports.HTTP, err = readInt("SERVER", "HTTP_PORT"); err != nil {
-		return Config{}, err
-	}
-	if config.Practice, err = timedSession(doc, "PRACTICE", readInt); err != nil {
-		return Config{}, err
-	}
-	if config.Qualify, err = timedSession(doc, "QUALIFY", readInt); err != nil {
-		return Config{}, err
-	}
-	if doc.hasSection("RACE") {
-		race := &RaceSession{Name: sectionValue(doc, "RACE", "NAME"), Open: parseBool(sectionValue(doc, "RACE", "IS_OPEN"))}
-		if race.Laps, err = readInt("RACE", "LAPS"); err != nil {
+	for _, field := range []struct {
+		key string
+		dst *int
+	}{
+		{"MAX_CLIENTS", &config.MaxClients}, {"TCP_PORT", &config.Ports.TCP},
+		{"UDP_PORT", &config.Ports.UDP}, {"HTTP_PORT", &config.Ports.HTTP},
+	} {
+		value, err := readInt(doc, "SERVER", field.key)
+		if err != nil {
 			return Config{}, err
 		}
-		if race.Minutes, err = readInt("RACE", "TIME"); err != nil {
-			return Config{}, err
-		}
-		if race.WaitSeconds, err = readInt("RACE", "WAIT_TIME"); err != nil {
-			return Config{}, err
-		}
-		config.Race = race
+		*field.dst = value
 	}
+	if err := readSessions(doc, &config.Match); err != nil {
+		return Config{}, err
+	}
+	config.Mode = modeOf(config.Match)
+	rules, err := readRules(doc)
+	if err != nil {
+		return Config{}, err
+	}
+	config.Rules = rules
 	return config, nil
 }
 
-func timedSession(doc *Document, name string, readInt func(string, string) (int, error)) (*TimedSession, error) {
+// readInt reads a whole number; a missing or empty key is 0.
+func readInt(doc *Document, section, key string) (int, error) {
+	raw, ok := doc.Get(section, key)
+	if !ok || raw == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s.%s: %w", section, key, err)
+	}
+	return parsed, nil
+}
+
+func splitCars(cars string) []string {
+	var out []string
+	for car := range strings.SplitSeq(cars, ";") {
+		if trimmed := strings.TrimSpace(car); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// readSessions reads practice, qualify and race into m.
+func readSessions(doc *Document, m *Match) error {
+	var err error
+	if m.Practice, err = timedSession(doc, "PRACTICE"); err != nil {
+		return err
+	}
+	if m.Qualify, err = timedSession(doc, "QUALIFY"); err != nil {
+		return err
+	}
+	m.Race, err = raceSession(doc)
+	return err
+}
+
+func raceSession(doc *Document) (*RaceSession, error) {
+	if !doc.hasSection("RACE") {
+		return nil, nil
+	}
+	race := &RaceSession{Name: sectionValue(doc, "RACE", "NAME"), Open: parseBool(sectionValue(doc, "RACE", "IS_OPEN"))}
+	for _, field := range []struct {
+		key string
+		dst *int
+	}{{"LAPS", &race.Laps}, {"TIME", &race.Minutes}, {"WAIT_TIME", &race.WaitSeconds}} {
+		value, err := readInt(doc, "RACE", field.key)
+		if err != nil {
+			return nil, err
+		}
+		*field.dst = value
+	}
+	return race, nil
+}
+
+func timedSession(doc *Document, name string) (*TimedSession, error) {
 	if !doc.hasSection(name) {
 		return nil, nil
 	}
@@ -557,7 +584,7 @@ func timedSession(doc *Document, name string, readInt func(string, string) (int,
 		Name: sectionValue(doc, name, "NAME"),
 		Open: parseBool(sectionValue(doc, name, "IS_OPEN")),
 	}
-	minutes, err := readInt(name, "TIME")
+	minutes, err := readInt(doc, name, "TIME")
 	if err != nil {
 		return nil, err
 	}
