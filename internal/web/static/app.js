@@ -40,8 +40,9 @@
   function tick() {
     for (const el of document.querySelectorAll("[data-ago]")) {
       const since = new Date(el.dataset.ago);
-      el.textContent = `for ${duration(Date.now() - since)}`;
-      el.title = `Since ${since.toLocaleString()}`;
+      const span = duration(Date.now() - since);
+      el.textContent = el.dataset.agoForm === "ago" ? `${span} ago` : `for ${span}`;
+      el.title = `${el.dataset.agoForm === "ago" ? "At" : "Since"} ${since.toLocaleString()}`;
     }
   }
 
@@ -102,6 +103,7 @@
     const changed = card.dataset.state !== view.state || card.dataset.since !== view.since ||
       card.dataset.apply !== (view.apply?.key || "") ||
       card.dataset.platform !== (view.platform?.text || "") ||
+      card.dataset.live !== `${view.players}|${view.session}` ||
       reach.dataset.checked !== (view.reachability.checkedAt || "") ||
       (currentInvite?.textContent || "") !== (view.invite || "") ||
       (currentTailnetInvite?.textContent || "") !== (view.tailnetInvite || "");
@@ -110,6 +112,8 @@
     } else {
       const observed = document.getElementById("observed");
       observed.dateTime = view.observedAt;
+      const beat = document.getElementById("heartbeat");
+      if (beat && view.platform?.lastHeartbeat) beat.dataset.ago = view.platform.lastHeartbeat;
       localize(observed.parentElement);
     }
     schedule(view.pollSeconds);

@@ -27,6 +27,8 @@
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
@@ -55,11 +57,42 @@
   {{end}}
   <div id="notice" class="notice{{with .Notice}} notice-{{.Tone}}{{end}}"{{if not .Notice}} hidden{{end}}>{{with .Notice}}{{.Text}}{{end}}</div>
 
-  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" data-apply="{{with .View.Apply}}{{.Key}}{{end}}" data-platform="{{.View.Platform.Text}}" aria-labelledby="instance-title">
+  {{with .Summary.Portal}}
+  <section class="portal tone-{{.Tone}}" id="portal" data-portal-state="{{.State}}" aria-labelledby="portal-title">
+    <div class="portal-body">
+      <p class="eyebrow">Your portal</p>
+      <h2 class="portal-title" id="portal-title">Manage this server in your portal</h2>
+      {{if eq .State "pairing"}}
+      <p class="portal-text">This PC is waiting to be paired. In the portal, open <strong>Servers</strong>, then <strong>Add server</strong>, and enter this code. It lasts 10 minutes and works once.</p>
+      <p class="pair-code"><span class="sr-only">Pairing code: </span><span class="num">{{.Code}}</span></p>
+      {{else if eq .State "off"}}
+      <p class="portal-text">This PC is not paired with a portal yet. The portal is where your group sets up matches, invites friends and starts races. This page only shows what the agent on this PC sees.</p>
+      <ol class="pair-steps">
+        <li>Run <span class="num">appd</span>, your portal, and sign in.</li>
+        <li>Restart hostd with <span class="num">-agent https://your-portal-address</span>.</li>
+        <li>This page then shows a pairing code. In the portal, open <strong>Servers</strong>, then <strong>Add server</strong>, and enter it.</li>
+      </ol>
+      {{else if eq .State "failed"}}
+      <p class="portal-text">Pairing failed: {{.Reason}}. Restart hostd to get a new code.</p>
+      {{else}}
+      <p class="portal-text">Match setup, AI opponents, invites and race controls live in the portal. This page shows what the agent on this PC sees.</p>
+      {{end}}
+      {{if .PlainHTTP}}<p class="fine">hostd reaches the portal over plain HTTP on your tailnet. If your browser cannot sign in there, open the portal's HTTPS address instead.</p>{{end}}
+    </div>
+    {{if .Link}}
+    <a class="btn btn-primary portal-link" href="{{.Link}}" target="_blank" rel="noopener noreferrer">
+      <span class="btn-label">Open portal</span><span class="portal-host num">{{.Host}}</span><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg><span class="sr-only">(opens in a new tab)</span>
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+
+  <section class="card instance tone-{{.View.Tone}}" id="instance" data-state="{{.View.State}}" data-poll="{{.View.PollSeconds}}" data-since="{{.View.Since.Format "2006-01-02T15:04:05.999999999Z07:00"}}" data-apply="{{with .View.Apply}}{{.Key}}{{end}}" data-platform="{{.View.Platform.Text}}" data-live="{{.View.Players}}|{{.View.Session}}" aria-labelledby="instance-title">
     <div class="instance-head">
-      <div>
-        <p class="eyebrow">Game server</p>
-        <h1 id="instance-title" tabindex="-1">{{.Name}}</h1>
+      <div class="instance-name">
+        <p class="eyebrow">Game server on this PC</p>
+        <h1 id="instance-title" tabindex="-1">{{if .Summary.Match.Name}}{{.Summary.Match.Name}}{{else}}{{.Name}}{{end}}</h1>
+        {{if .Summary.Match.Known}}<p class="instance-sub">{{with .Summary.Match.Track}}{{if .Name}}{{.Name}}{{else}}<span class="num">{{.ID}}</span>{{end}}{{end}}{{with .Summary.Match.Layout}}{{if .ID}} · {{if .Name}}{{.Name}}{{else}}<span class="num">{{.ID}}</span>{{end}}{{end}}{{end}}</p>{{end}}
       </div>
       <div class="pill" id="state-pill">
         <span class="pill-icon" aria-hidden="true"><svg class="icon"><use href="#i-{{.View.Tone}}"/></svg></span>
@@ -70,20 +103,20 @@
 
     <dl class="facts">
       <div class="fact">
+        <dt>{{if eq .View.State "Running"}}Uptime{{else}}In this state{{end}}</dt>
+        <dd class="fact-value"><span class="num" data-ago="{{iso .View.Since}}">since {{clock .View.Since}} UTC</span></dd>
+      </div>
+      <div class="fact">
+        <dt>Players</dt>
+        <dd class="fact-value"><span class="num{{if eq .View.Players "Unknown"}} unknown{{end}}" id="players">{{.View.Players}}</span></dd>
+      </div>
+      <div class="fact">
+        <dt>Session</dt>
+        <dd class="fact-value"><span class="{{if eq .View.Session "Unknown"}}unknown{{end}}" id="session">{{.View.Session}}</span></dd>
+      </div>
+      <div class="fact">
         <dt>Cause</dt>
-        <dd>{{.View.CauseLabel}}</dd>
-      </div>
-      <div class="fact">
-        <dt>In this state</dt>
-        <dd><span class="num" data-ago="{{iso .View.Since}}">since {{clock .View.Since}} UTC</span></dd>
-      </div>
-      <div class="fact">
-        <dt>Last observed</dt>
-        <dd><time class="num" id="observed" datetime="{{iso .View.ObservedAt}}">{{clock .View.ObservedAt}} UTC</time></dd>
-      </div>
-      <div class="fact" id="platform" data-platform-state="{{.View.Platform.State}}">
-        <dt>Platform</dt>
-        <dd>{{.View.Platform.Text}}</dd>
+        <dd class="fact-value fact-text">{{.View.CauseLabel}}</dd>
       </div>
     </dl>
 
@@ -103,18 +136,6 @@
     </div>
     {{end}}
 
-    {{with .View.Apply}}
-    <div class="notice notice-{{.Tone}} apply-status" id="apply-status" role="status">
-      <p>{{.Text}}</p>
-      {{if .Restore}}
-      <form method="post" action="/config/restore" class="apply-restore">
-        <input type="hidden" name="csrf" value="{{$.Token}}">
-        <button class="btn btn-danger" type="submit"><span class="btn-label">Restore previous config</span></button>
-      </form>
-      {{end}}
-    </div>
-    {{end}}
-
     <div class="actions" role="group" aria-label="Server actions">
       <form method="post" action="/actions/start">
         <input type="hidden" name="csrf" value="{{.Token}}">
@@ -128,57 +149,166 @@
           <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span>
         </button>
       </form>
-      {{if .SetupSet}}<a class="btn btn-ghost" href="/config">Match setup</a>{{end}}
       <p class="actions-hint">{{if .View.Applying}}A match config change is restarting the server. Start and Stop are paused until it finishes.{{else if eq .View.State "Starting"}}Waiting for the server to report ready. Stop cancels it.{{else if eq .View.State "Stopping"}}Waiting for the process to exit.{{else if eq .View.State "Running"}}Stop asks the process to exit, then kills it after a grace period.{{else if eq .View.State "Failed"}}Start is blocked until you Retry or Stop.{{else}}The server is stopped.{{end}}</p>
     </div>
+    <p class="instance-foot">Last observed <time class="num" id="observed" datetime="{{iso .View.ObservedAt}}">{{clock .View.ObservedAt}} UTC</time></p>
   </section>
 
-  <div class="grid">
-    <section class="card" aria-labelledby="process-title">
-      <h2 class="card-title" id="process-title">Process</h2>
-      <dl class="kv">
-        <div><dt>Attempt</dt><dd class="num">{{if .View.Gen}}#{{.View.Gen}}{{else}}None yet{{end}}</dd></div>
-        <div><dt>State since</dt><dd><time class="num" datetime="{{iso .View.Since}}">{{clock .View.Since}} UTC</time></dd></div>
-        <div><dt>Last exit</dt><dd class="num">{{with .View.LastExit}}code {{.Code}}{{with .Error}} · {{.}}{{end}}{{else}}None{{end}}</dd></div>
-        <div><dt>Executable</dt><dd class="num path" title="{{.Executable}}">{{.Executable}}</dd></div>
-      </dl>
-    </section>
-
-    {{with .View.Reachability}}
-    <section class="card reach" id="reach" data-checked="{{if not .CheckedAt.IsZero}}{{.CheckedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" aria-labelledby="reach-title">
-      <div class="card-head">
-        <h2 class="card-title" id="reach-title">Reachability</h2>
-        <span class="pill pill-sm tone-{{.Tone}}">
-          <svg class="icon" aria-hidden="true"><use href="#i-{{.Tone}}"/></svg><span id="reachability-state">{{.State}}</span>
-        </span>
-      </div>
-      {{if .Off}}
-      <p class="reach-lead">{{.Off}}</p>
-      {{else}}
-      <dl class="kv">
-        <div><dt>Join address</dt><dd class="num">{{with .Address}}{{.}}{{else}}Not known yet{{end}}</dd></div>
-        <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{end}}</dd></div>
-      </dl>
-      {{if .Checks}}
-      <ul class="checks">
-        {{range .Checks}}
-        <li class="check" data-result="{{.Result}}"><span class="check-result">{{.Result}}</span><span class="check-name">{{.Name}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}</li>
+  <h2 class="section-title" id="status-title">Status</h2>
+  <div class="cards">
+    <div class="col">
+      <section class="card" aria-labelledby="match-title">
+        <h3 class="card-title" id="match-title">This match</h3>
+        {{with .Summary.Match}}
+        {{if .Known}}
+        <dl class="kv">
+          <div><dt>Track</dt><dd>{{if .Track.Name}}{{.Track.Name}} <span class="num dim">{{.Track.ID}}</span>{{else}}<span class="num">{{orUnknown .Track.ID}}</span>{{end}}</dd></div>
+          {{if .Layout.ID}}<div><dt>Layout</dt><dd>{{if .Layout.Name}}{{.Layout.Name}} <span class="num dim">{{.Layout.ID}}</span>{{else}}<span class="num">{{.Layout.ID}}</span>{{end}}</dd></div>{{end}}
+          <div><dt>{{if eq (len .Cars) 1}}Car{{else}}Cars{{end}}</dt><dd>{{if .Cars}}<ul class="list">{{range .Cars}}<li>{{if .Name}}{{.Name}} <span class="num dim">{{.ID}}</span>{{else}}<span class="num">{{.ID}}</span>{{end}}</li>{{end}}</ul>{{else}}<span class="unknown">Unknown</span>{{end}}</dd></div>
+          <div><dt>Player slots</dt><dd class="num">{{.Slots}}</dd></div>
+          <div><dt>Sessions</dt><dd>{{if .Sessions}}<ul class="list">{{range .Sessions}}<li>{{.}}</li>{{end}}</ul>{{else}}<span class="unknown">None configured</span>{{end}}</dd></div>
+          <div><dt>AI opponents</dt><dd><span class="chip tone-{{if .AIOn}}ok{{else}}idle{{end}}">{{if .AIOn}}On{{else}}Off{{end}}</span>{{if .AIOn}} <span class="dim">{{.AI}}</span>{{end}}</dd></div>
+        </dl>
+        {{else}}
+        <p class="unknown-lead">Unknown</p>
+        <p class="fine">{{.Why}}</p>
         {{end}}
-      </ul>
+        {{end}}
+      </section>
+
+      <section class="card join" aria-labelledby="join-title">
+        <h3 class="card-title" id="join-title">Join</h3>
+        <dl class="kv">
+          <div><dt>Address</dt><dd class="num">{{with .View.Reachability.Address}}{{.}}{{else}}<span class="unknown">Unknown</span>{{end}}</dd></div>
+        </dl>
+        {{if and (eq .View.State "Running") .View.Invite}}
+        <div class="invite">
+          <h4 class="invite-title">Invite link</h4>
+          <div class="invite-row">
+            <span class="invite-label">Over the internet</span>
+            <div class="invite-link">
+              <a id="internet-invite" href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
+              <button class="btn btn-secondary btn-sm" type="button" data-copy-target="internet-invite"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copy link</button>
+              <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+            </div>
+          </div>
+          {{if .View.TailnetInvite}}
+          <div class="invite-row">
+            <span class="invite-label">Over Tailscale</span>
+            <div class="invite-link">
+              <a id="tailnet-invite" href="{{.View.TailnetInvite}}" target="_blank" rel="noopener noreferrer" data-tailnet-invite-link>{{.View.TailnetInvite}}</a>
+              <button class="btn btn-secondary btn-sm" type="button" data-copy-target="tailnet-invite"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copy link</button>
+              <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
+            </div>
+          </div>
+          {{end}}
+          <p class="fine">The internet link works only if your router forwards the game ports. The Tailscale link works for friends on your tailnet.</p>
+        </div>
+        {{else}}
+        <p class="fine">The join link appears here once the server is running and has printed it.</p>
+        {{end}}
+      </section>
+
+      <section class="card" aria-labelledby="config-change-title">
+        <h3 class="card-title" id="config-change-title">Last config change</h3>
+        {{with .View.Apply}}
+        <div class="notice notice-{{.Tone}} apply-status" id="apply-status" role="status">
+          <p>{{.Text}}{{if not .At.IsZero}} <span class="dim">At <time class="num" datetime="{{iso .At}}">{{clock .At}} UTC</time>.</span>{{end}}</p>
+          {{if .Restore}}
+          <form method="post" action="/config/restore" class="apply-restore">
+            <input type="hidden" name="csrf" value="{{$.Token}}">
+            <button class="btn btn-danger" type="submit"><span class="btn-label">Restore previous config</span></button>
+          </form>
+          {{end}}
+        </div>
+        {{else}}
+        <p class="empty">{{if .SetupSet}}No change since hostd started.{{else}}<span class="unknown">Unknown</span>. hostd was started without a server config.{{end}}</p>
+        {{end}}
+        <p class="fine">Changes from the portal and from this page both show here. The hostd log keeps every one.</p>
+      </section>
+
+    </div>
+    <div class="col">
+      {{with .View.Reachability}}
+      <section class="card reach" id="reach" data-checked="{{if not .CheckedAt.IsZero}}{{.CheckedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" aria-labelledby="reach-title">
+        <div class="card-head">
+          <h3 class="card-title" id="reach-title">Reachability and firewall</h3>
+          <span class="pill pill-sm tone-{{.Tone}}">
+            <svg class="icon" aria-hidden="true"><use href="#i-{{.Tone}}"/></svg><span id="reachability-state">{{.State}}</span>
+          </span>
+        </div>
+        {{if .Off}}
+        <p class="reach-lead">{{.Off}}</p>
+        {{else}}
+        <dl class="kv">
+          <div><dt>Checked</dt><dd>{{if .CheckedAt.IsZero}}No check has finished yet{{else}}<time class="num" datetime="{{iso .CheckedAt}}">{{clock .CheckedAt}} UTC</time>{{end}}</dd></div>
+        </dl>
+        {{if .Checks}}
+        <ul class="checks">
+          {{range .Checks}}
+          <li class="check" data-result="{{.Result}}"><span class="check-result">{{.Result}}</span><span class="check-name">{{.Name}}</span>{{with .Detail}}<span class="detail">{{.}}</span>{{end}}</li>
+          {{end}}
+        </ul>
+        {{end}}
+        {{if eq .State "Reachable"}}
+        <p class="fine">This proves the server answers on its Tailscale address from this host. It does not prove your friends' devices are allowed through Windows Firewall or Tailscale ACLs, and UDP is not checked.</p>
+        {{end}}
+        <form method="post" action="/reachability/check" class="reach-action">
+          <input type="hidden" name="csrf" value="{{$.Token}}">
+          <button class="btn btn-secondary" type="submit" data-pending="Checking…">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="btn-label">Check now</span>
+          </button>
+        </form>
+        {{end}}
+        <p class="fine">A running process does not mean players can connect. Only a network check sets this.</p>
+      </section>
       {{end}}
-      {{if eq .State "Reachable"}}
-      <p class="fine">This proves the server answers on its Tailscale address from this host. It does not prove your friends' devices are allowed through Windows Firewall or Tailscale ACLs, and UDP is not checked.</p>
-      {{end}}
-      <form method="post" action="/reachability/check" class="reach-action">
-        <input type="hidden" name="csrf" value="{{$.Token}}">
-        <button class="btn btn-secondary" type="submit" data-pending="Checking…">
-          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="btn-label">Check now</span>
-        </button>
-      </form>
-      {{end}}
-      <p class="fine">A running process does not mean players can connect. Only a network check sets this.</p>
-    </section>
-    {{end}}
+
+      <section class="card" aria-labelledby="agent-title">
+        <div class="card-head">
+          <h3 class="card-title" id="agent-title">Agent channel</h3>
+          <span class="pill pill-sm tone-{{.Summary.Portal.Tone}}">{{if eq .Summary.Portal.State "connected"}}Connected{{else if eq .Summary.Portal.State "pairing"}}Pairing{{else if eq .Summary.Portal.State "disconnected"}}Disconnected{{else if eq .Summary.Portal.State "failed"}}Pairing failed{{else}}Off{{end}}</span>
+        </div>
+        <dl class="kv">
+          <div id="platform" data-platform-state="{{.View.Platform.State}}"><dt>Platform</dt><dd>{{.View.Platform.Text}}</dd></div>
+          {{with .Summary.Portal}}
+          <div><dt>Portal</dt><dd class="num">{{with .Host}}{{.}}{{else}}<span class="unknown">None</span>{{end}}</dd></div>
+          {{if .Host}}
+          <div><dt>Connected</dt><dd>{{if .Since.IsZero}}<span class="unknown">Not yet</span>{{else if eq .State "connected"}}<span class="num" data-ago="{{iso .Since}}">since {{clock .Since}} UTC</span>{{else}}<span class="dim">Last up at </span><time class="num" datetime="{{iso .Since}}">{{clock .Since}} UTC</time>{{end}}</dd></div>
+          <div><dt>Last heartbeat</dt><dd>{{if .LastHeartbeat.IsZero}}<span class="unknown">None sent yet</span>{{else}}<span class="num" id="heartbeat" data-ago="{{iso .LastHeartbeat}}" data-ago-form="ago">at {{clock .LastHeartbeat}} UTC</span>{{end}}</dd></div>
+          {{end}}
+          {{end}}
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="errors-title">
+        <h3 class="card-title" id="errors-title">Recent server errors</h3>
+        {{if or .View.LastError .Summary.Errors (and .View.LastExit .View.LastExit.Error)}}
+        <ul class="errors">
+          {{with .View.LastError}}<li><span class="error-src">Launch</span><span class="detail">{{.}}</span></li>{{end}}
+          {{with .View.LastExit}}{{if .Error}}<li><span class="error-src">Exit{{if not .At.IsZero}} · <time class="num" datetime="{{iso .At}}">{{clock .At}}</time>{{end}}</span><span class="detail">{{.Error}}</span></li>{{end}}{{end}}
+          {{range .Summary.Errors}}<li><span class="error-src">Log · <time class="num" datetime="{{iso .At}}">{{clock .At}}</time></span><span class="detail">{{.Text}}</span></li>{{end}}
+        </ul>
+        {{else if .Summary.ErrorsOn}}
+        <p class="empty">No errors since hostd started.</p>
+        {{else}}
+        <p class="unknown-lead">Unknown</p>
+        {{end}}
+        <p class="fine">Error lines from the server's output, newest first. They clear when hostd restarts.</p>
+      </section>
+
+      <section class="card" aria-labelledby="software-title">
+        <h3 class="card-title" id="software-title">Software</h3>
+        <dl class="kv">
+          <div><dt>hostd</dt><dd class="num{{if eq .Summary.Hostd "Unknown"}} unknown{{end}}">{{.Summary.Hostd}}</dd></div>
+          <div><dt>AssettoServer</dt><dd class="num{{if eq .Summary.Server "Unknown"}} unknown{{end}}">{{.Summary.Server}}</dd></div>
+          <div><dt>RubberbandPlugin</dt><dd class="num{{if eq .Summary.Plugin "Unknown"}} unknown{{end}}">{{.Summary.Plugin}}</dd></div>
+          <div><dt>Attempt</dt><dd class="num">{{if .View.Gen}}#{{.View.Gen}}{{else}}None yet{{end}}</dd></div>
+          <div><dt>Last exit</dt><dd class="num">{{with .View.LastExit}}code {{.Code}}{{else}}None{{end}}</dd></div>
+          <div><dt>Executable</dt><dd class="num path" title="{{.Executable}}">{{.Executable}}</dd></div>
+        </dl>
+      </section>
+    </div>
   </div>
 
   <section class="card content-card" aria-labelledby="content-title">
@@ -254,68 +384,6 @@
     {{end}}
   </section>
 
-  {{with .AI}}
-  <section class="card ai-card" aria-labelledby="ai-title">
-    <h2 class="card-title" id="ai-title">AI racing</h2>
-    {{if .Available}}
-    <p class="content-message">AI racing is available{{with .ServerVersion}} (AssettoServer <span class="num">{{.}}</span>{{with $.AI.Plugin}}, RubberbandPlugin <span class="num">{{.}}</span>{{end}}){{end}}.</p>
-    {{else}}
-    <p class="content-message content-error">AI racing is not available: {{.Reason}}</p>
-    {{end}}
-    {{if .Message}}
-    <p class="content-message">{{.Message}}{{if and (eq .State "ready") .Lines}} <span class="num">{{.Lines}}</span> overtaking {{if eq .Lines 1}}line{{else}}lines{{end}}.{{end}}</p>
-    {{end}}
-    {{if and (eq .State "copyable") .Other}}<p class="content-message content-error">Careful: the server's AI line is for an unknown layout, so this layout cannot use it. AssettoServer 0.0.54 reads one AI line per track.</p>{{end}}
-    {{if eq .State "copyable"}}
-    <form method="post" action="/ai/copy" class="ai-copy">
-      <input type="hidden" name="csrf" value="{{$.Token}}">
-      <input type="hidden" name="track" value="{{.Track}}">
-      <input type="hidden" name="layout" value="{{.Layout}}">
-      <button class="btn btn-secondary" type="submit" data-pending="Copying…">
-        <span class="btn-label">Copy AI line from your game install</span>
-      </button>
-    </form>
-    <p class="fine">Copies this layout's <span class="num">ai</span> folder into the server's <span class="num">content</span> folder. It never replaces a line the server already has.</p>
-    {{end}}
-  </section>
-  {{end}}
-
-  {{with .Live}}
-  <section class="card live-card" aria-labelledby="live-title">
-    <h2 class="card-title" id="live-title">Live controls</h2>
-    {{if .Available}}
-    <p class="content-message">Live controls are on. hostd can send these admin commands to the server over loopback:{{range .Actions}} <span class="num">{{.}}</span>{{end}}.</p>
-    {{else}}
-    <p class="content-message content-error">{{.Reason}}</p>
-    {{end}}
-  </section>
-  {{end}}
-
-  {{if and (eq .View.State "Running") .View.Invite}}
-  <section class="card invite" aria-labelledby="invite-title">
-    <h2 class="card-title" id="invite-title">Invite link</h2>
-    <div class="invite-row">
-      <span class="invite-label">Over the internet</span>
-      <div class="invite-link">
-        <a id="internet-invite" href="{{.View.Invite}}" target="_blank" rel="noopener noreferrer" data-invite-link>{{.View.Invite}}</a>
-        <button class="btn btn-secondary" type="button" data-copy-target="internet-invite">Copy link</button>
-        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
-      </div>
-    </div>
-    {{if .View.TailnetInvite}}
-    <div class="invite-row">
-      <span class="invite-label">Over Tailscale</span>
-      <div class="invite-link">
-        <a id="tailnet-invite" href="{{.View.TailnetInvite}}" target="_blank" rel="noopener noreferrer" data-tailnet-invite-link>{{.View.TailnetInvite}}</a>
-        <button class="btn btn-secondary" type="button" data-copy-target="tailnet-invite">Copy link</button>
-        <span class="invite-copy-status" data-copy-status aria-live="polite"></span>
-      </div>
-    </div>
-    {{end}}
-    <p class="fine">The internet link works only if your router forwards the game ports. The Tailscale link works for friends on your tailnet.</p>
-  </section>
-  {{end}}
-
   <section class="card" aria-labelledby="history-title">
     <div class="card-head">
       <h2 class="card-title" id="history-title">Recent transitions</h2>
@@ -341,6 +409,60 @@
     <p class="empty">No transitions yet. Start the server to record one.</p>
     {{end}}
   </section>
+
+  <details class="advanced" id="advanced">
+    <summary class="advanced-summary"><span class="advanced-title">Advanced (offline fallback)</span><span class="advanced-hint">Match setup, AI line copy and live controls on this PC</span></summary>
+    <div class="advanced-body">
+      <p class="advanced-lead">The portal is the place to change the match. Use these only when the portal is unreachable.</p>
+      <section class="card" aria-labelledby="setup-title">
+        <h3 class="card-title" id="setup-title">Match setup on this PC</h3>
+        {{if .SetupSet}}
+        <p class="content-message">Edit track, cars and sessions in server_cfg.ini from this PC. Applying restarts the server if it is running.</p>
+        <p class="advanced-action"><a class="btn btn-secondary" href="/config">Open local match setup</a></p>
+        {{else}}
+        <p class="content-message">Off. Start hostd with <span class="num">-server-cfg</span> or <span class="num">-server-dir</span> to edit the match here.</p>
+        {{end}}
+      </section>
+
+      {{with .AI}}
+      <section class="card ai-card" aria-labelledby="ai-title">
+        <h3 class="card-title" id="ai-title">AI racing</h3>
+        {{if .Available}}
+        <p class="content-message">AI racing is available{{with .ServerVersion}} (AssettoServer <span class="num">{{.}}</span>{{with $.AI.Plugin}}, RubberbandPlugin <span class="num">{{.}}</span>{{end}}){{end}}.</p>
+        {{else}}
+        <p class="content-message content-error">AI racing is not available: {{.Reason}}</p>
+        {{end}}
+        {{if .Message}}
+        <p class="content-message">{{.Message}}{{if and (eq .State "ready") .Lines}} <span class="num">{{.Lines}}</span> overtaking {{if eq .Lines 1}}line{{else}}lines{{end}}.{{end}}</p>
+        {{end}}
+        {{if and (eq .State "copyable") .Other}}<p class="content-message content-error">Careful: the server's AI line is for an unknown layout, so this layout cannot use it. AssettoServer 0.0.54 reads one AI line per track.</p>{{end}}
+        {{if eq .State "copyable"}}
+        <form method="post" action="/ai/copy" class="ai-copy">
+          <input type="hidden" name="csrf" value="{{$.Token}}">
+          <input type="hidden" name="track" value="{{.Track}}">
+          <input type="hidden" name="layout" value="{{.Layout}}">
+          <button class="btn btn-secondary" type="submit" data-pending="Copying…">
+            <span class="btn-label">Copy AI line from your game install</span>
+          </button>
+        </form>
+        <p class="fine">Copies this layout's <span class="num">ai</span> folder into the server's <span class="num">content</span> folder. It never replaces a line the server already has.</p>
+        {{end}}
+      </section>
+      {{end}}
+
+      {{with .Live}}
+      <section class="card live-card" aria-labelledby="live-title">
+        <h3 class="card-title" id="live-title">Live controls</h3>
+        {{if .Available}}
+        <p class="content-message">Live controls are on. hostd can send these admin commands to the server over loopback:{{range .Actions}} <span class="num">{{.}}</span>{{end}}.</p>
+        {{else}}
+        <p class="content-message content-error">{{.Reason}}</p>
+        {{end}}
+      </section>
+      {{end}}
+    </div>
+  </details>
 </main>
+
 </body>
 </html>

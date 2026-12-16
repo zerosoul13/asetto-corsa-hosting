@@ -86,6 +86,7 @@ func (d DownloadsView) Missing() []string {
 type Options struct {
 	Name            string // shown as the screen title
 	Executable      string
+	Version         string // hostd's own version; "" reads as Unknown
 	Log             *slog.Logger
 	Reachability    Reachability
 	ReachabilityOff string
@@ -104,6 +105,19 @@ type Options struct {
 	// Live reports the live-controls state for its card: on with the actions
 	// hostd can send, or off with the reason. nil, or an empty answer, hides the card.
 	Live func() agent.LiveControls
+	// Players returns the connected players and the server's slots, and false
+	// while they are unknown. Session returns the session the server is
+	// running, "" while unknown. ServerErrors returns the latest error lines
+	// from the server's output, newest first. Each nil reads as Unknown.
+	Players      func() (online, slots int, ok bool)
+	Session      func() string
+	ServerErrors func() []LogLine
+}
+
+// LogLine is one line the game server wrote, with when hostd read it.
+type LogLine struct {
+	At   time.Time
+	Text string
 }
 
 //go:embed templates static
@@ -114,6 +128,7 @@ var page = template.Must(template.New("index.html").Funcs(template.FuncMap{
 	"iso":        func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"seconds":    func(d time.Duration) int64 { return int64(d / time.Second) },
 	"originTone": originTone,
+	"orUnknown":  orUnknown,
 }).ParseFS(assets, "templates/index.html"))
 
 const csp = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -230,6 +245,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		Downloads     *DownloadsView
 		AI            *aiCard
 		Live          *agent.LiveControls
+		Summary       summary
 	}{
 		View:          h.view(h.sup.Status()),
 		Name:          h.opts.Name,
@@ -251,6 +267,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.ContentCounts = contentCounts(data.Content.Inventory)
+	data.Summary = h.summary(data.Content.Inventory)
 	if h.opts.Downloads != nil {
 		d := h.opts.Downloads()
 		data.Downloads = &d
@@ -288,6 +305,7 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 	}
 	v := newView(s, r, time.Now())
 	v.Platform = h.platform()
+	v.Players, v.Session = h.live()
 	if h.opts.Setup != nil {
 		v.Apply = newApplyView(h.opts.Setup.Report())
 		if h.opts.Setup.Busy() {
@@ -308,10 +326,7 @@ func (h *handler) view(s lifecycle.Snapshot) view {
 }
 
 func (h *handler) platform() platformView {
-	if h.opts.Platform == nil {
-		return newPlatformView(Platform{State: PlatformOff})
-	}
-	return newPlatformView(h.opts.Platform())
+	return newPlatformView(h.platformState())
 }
 
 func (h *handler) action(w http.ResponseWriter, r *http.Request) {

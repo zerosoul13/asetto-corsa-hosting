@@ -222,7 +222,28 @@ func TestPlatformStatusIsOffWithoutAgent(t *testing.T) {
 	}
 	var p *platformStatus
 	p.link(true) // must not panic
+	p.heartbeat(time.Now())
 	p.pairing("X")
+}
+
+func TestPlatformStatusRecordsConnectionAndHeartbeatTimes(t *testing.T) {
+	p := newPlatformStatus("https://appd.example")
+	up := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	p.now = func() time.Time { return up }
+	if v := p.View(); !v.Since.IsZero() || !v.LastHeartbeat.IsZero() {
+		t.Fatalf("before any link: %+v, want no times", v)
+	}
+	p.link(true)
+	beat := up.Add(15 * time.Second)
+	p.heartbeat(beat)
+	v := p.View()
+	if v.State != web.PlatformConnected || !v.Since.Equal(up) || !v.LastHeartbeat.Equal(beat) {
+		t.Fatalf("view = %+v, want connected since %v with a heartbeat at %v", v, up, beat)
+	}
+	p.link(false)
+	if v := p.View(); v.State != web.PlatformDisconnected || !v.Since.Equal(up) || !v.LastHeartbeat.Equal(beat) {
+		t.Fatalf("after the link drops: %+v, want the last times kept", v)
+	}
 }
 
 func TestJoinSourceOmitsAReachResultFromBeforeTheServerStarted(t *testing.T) {

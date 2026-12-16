@@ -1,6 +1,9 @@
 package web
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // PlatformState is where hostd's connection to the platform (appd) stands.
 type PlatformState string
@@ -21,17 +24,23 @@ type Platform struct {
 	Code  string
 	// Reason is why pairing failed, set only in PlatformFailed.
 	Reason string
+	// Since is when the channel last came up, zero when it never has.
+	Since time.Time
+	// LastHeartbeat is when hostd last sent appd a heartbeat, zero when it
+	// never has.
+	LastHeartbeat time.Time
 }
 
 // platformView is the screen's one line about the platform. Text is escaped by
 // the template and rendered as text by the page script.
 type platformView struct {
-	State string `json:"state"`
-	Text  string `json:"text"`
+	State         string    `json:"state"`
+	Text          string    `json:"text"`
+	LastHeartbeat time.Time `json:"lastHeartbeat,omitzero"`
 }
 
 func newPlatformView(p Platform) platformView {
-	v := platformView{State: string(p.State)}
+	v := platformView{State: string(p.State), LastHeartbeat: p.LastHeartbeat}
 	switch p.State {
 	case PlatformPairing:
 		v.Text = "Waiting for pairing. Enter code " + p.Code + " in the portal."

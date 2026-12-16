@@ -41,6 +41,8 @@ type view struct {
 	Platform      platformView `json:"platform"`
 	History       []change     `json:"history"`
 	PollSeconds   int          `json:"pollSeconds"`
+	Players       string       `json:"players"`  // "3 of 18" or Unknown
+	Session       string       `json:"session"`  // "Race" or Unknown
 	Applying      bool         `json:"applying"` // a config change is restarting the server
 	Apply         *applyView   `json:"apply"`    // the last config change, if any
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"sync"
+	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
 )
@@ -15,13 +16,16 @@ type platformStatus struct {
 	url    string
 	code   string
 	reason string
+	since  time.Time // when the channel last came up
+	beat   time.Time // the last heartbeat sent
+	now    func() time.Time
 }
 
 func newPlatformStatus(agentURL string) *platformStatus {
 	if agentURL == "" {
 		return nil
 	}
-	return &platformStatus{state: web.PlatformDisconnected, url: agentURL}
+	return &platformStatus{state: web.PlatformDisconnected, url: agentURL, now: time.Now}
 }
 
 // View is the status the screen shows.
@@ -31,7 +35,7 @@ func (p *platformStatus) View() web.Platform {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return web.Platform{State: p.state, URL: p.url, Code: p.code, Reason: p.reason}
+	return web.Platform{State: p.state, URL: p.url, Code: p.code, Reason: p.reason, Since: p.since, LastHeartbeat: p.beat}
 }
 
 // pairing records the code the operator must enter in the portal.
@@ -41,11 +45,23 @@ func (p *platformStatus) pairing(code string) {
 
 // link records the channel coming up or going down.
 func (p *platformStatus) link(up bool) {
-	if up {
-		p.set(web.PlatformConnected, "")
+	if up && p != nil {
+		p.mu.Lock()
+		p.state, p.code, p.reason, p.since = web.PlatformConnected, "", "", p.now()
+		p.mu.Unlock()
 		return
 	}
 	p.set(web.PlatformDisconnected, "")
+}
+
+// heartbeat records a heartbeat sent to appd at t.
+func (p *platformStatus) heartbeat(t time.Time) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.beat = t
+	p.mu.Unlock()
 }
 
 // failed records that pairing gave up, so the screen stops showing a code that

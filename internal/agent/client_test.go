@@ -410,3 +410,31 @@ func TestClientWithoutInventorySendsNone(t *testing.T) {
 	default:
 	}
 }
+
+func TestClientReportsEachHeartbeat(t *testing.T) {
+	url, _ := inventoryServer(t, false)
+	beats := make(chan time.Time, 8)
+	c := &Client{
+		URL: url, Credential: "x", Controller: nopController{},
+		Heartbeat: 5 * time.Millisecond, StatusPoll: time.Hour,
+		OnHeartbeat: func(at time.Time) {
+			select {
+			case beats <- at:
+			default:
+			}
+		},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	before := time.Now()
+	go func() { _ = c.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case at := <-beats:
+		if at.Before(before) {
+			t.Errorf("heartbeat time %v is before the client started at %v", at, before)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnHeartbeat was never called")
+	}
+}
