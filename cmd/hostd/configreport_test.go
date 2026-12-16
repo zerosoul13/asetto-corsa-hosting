@@ -184,8 +184,8 @@ func TestConfigSourceReportsRaceSessions(t *testing.T) {
 	dir, path := configDirWith(t, "", "")
 	applier := configapply.New(t.Context(), hostdSupervisor(t), configapply.Options{Dir: dir})
 	cfg, ok := newConfigSource(path, applier)()
-	if !ok || !cfg.RaceSessions {
-		t.Fatalf("config = %+v, %t; want RaceSessions", cfg, ok)
+	if !ok || !cfg.RaceSessions || !cfg.RaceControls {
+		t.Fatalf("config = %+v, %t; want RaceSessions and RaceControls", cfg, ok)
 	}
 	if cfg.Match.Mode != servercfg.ModeRaceWeekend || cfg.Match.Rules == nil {
 		t.Fatalf("match mode %q, rules %+v; want both reported", cfg.Match.Mode, cfg.Match.Rules)

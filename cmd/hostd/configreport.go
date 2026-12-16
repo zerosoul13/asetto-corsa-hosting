@@ -20,7 +20,7 @@ func newConfigSource(serverCfg string, applier *configapply.Applier) func() (age
 		if err != nil {
 			return agent.Config{}, false
 		}
-		cfg := agent.Config{Match: snap.Match, Version: snap.Version, PasswordSet: snap.PasswordSet, AdminPasswordSet: snap.AdminPasswordSet, RaceSessions: true}
+		cfg := agent.Config{Match: snap.Match, Version: snap.Version, PasswordSet: snap.PasswordSet, AdminPasswordSet: snap.AdminPasswordSet, RaceSessions: true, RaceControls: true}
 		if r := applier.Report(); r.Phase != configapply.Idle {
 			cfg.Last = &agent.ConfigOutcome{Phase: r.Phase.String(), Restore: r.Restore, Detail: r.Detail, At: r.At}
 		}

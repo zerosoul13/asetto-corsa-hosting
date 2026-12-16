@@ -59,6 +59,12 @@ const (
 	// ActionCopyAI copies one layout's AI lines from the game install into
 	// the server's content folder; Track and Layout name it.
 	ActionCopyAI = "copy_ai"
+	// ActionRaceNow restarts the running server straight into its race, or
+	// into the race again when it already runs the race alone.
+	ActionRaceNow = "race_now"
+	// ActionPractice restarts the running server at its first session, with
+	// the practice and qualifying that race_now set aside put back.
+	ActionPractice = "practice"
 )
 
 // Frame is the one message shape; Type decides which fields matter.

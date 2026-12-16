@@ -48,6 +48,10 @@ type Config struct {
 	// race rules. An older hostd leaves it out and refuses an apply match that
 	// carries them, so appd sends them only when this is true.
 	RaceSessions bool `json:"race_sessions,omitempty"`
+	// RaceControls says hostd runs the race_now and practice commands. An
+	// older hostd leaves it out and answers them as unsupported, so appd offers
+	// them only when this is true.
+	RaceControls bool `json:"race_controls,omitempty"`
 }
 
 // ConfigOutcome is how the last config change ended on the host.
