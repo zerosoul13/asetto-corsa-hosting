@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -594,11 +595,11 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 	case ActionStop:
 		out, err = c.Controller.Stop(ctx)
 	case ActionApply:
-		return c.executeApply(ctx, f, res)
+		return c.logCommand(f, c.executeApply(ctx, f, res))
 	case ActionCopyAI:
-		return c.executeCopyAI(ctx, f, res)
+		return c.logCommand(f, c.executeCopyAI(ctx, f, res))
 	case ActionRaceNow, ActionPractice:
-		return c.executeRace(ctx, f, res)
+		return c.logCommand(f, c.executeRace(ctx, f, res))
 	default:
 		res.Error = "unsupported action"
 		return res
@@ -611,6 +612,43 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 	default:
 		res.OK, res.Outcome = true, out.Kind.String()
 	}
+	return res
+}
+
+// logCommand writes one INFO line for a config command and returns res
+// unchanged. It names only the action, the outcome, the reason the user is
+// shown, the track and layout and whether AI was asked for: never the
+// credential, the join info or any other part of the match.
+func (c *Client) logCommand(f Frame, res Frame) Frame {
+	if c.Log == nil {
+		return res
+	}
+	outcome, reason := "applied", ""
+	switch {
+	case res.OK && res.Outcome == OutcomeNoChange:
+		outcome = "unchanged"
+	case res.OK:
+	case len(res.Problems) > 0 || res.Error == ConfigBusyProblem:
+		outcome, reason = "refused", strings.Join(res.Problems, "; ")
+		if reason == "" {
+			reason = res.Error
+		}
+	default:
+		outcome, reason = "failed", res.Error
+	}
+	attrs := []any{"action", f.Action, "outcome", outcome}
+	if reason != "" {
+		attrs = append(attrs, "reason", clipTo(reason, MaxAIReasonBytes))
+	}
+	track, layout := f.Track, f.Layout
+	if f.Match != nil {
+		track, layout = f.Match.Track, f.Match.TrackLayout
+		attrs = append(attrs, "ai", f.Match.AI != nil)
+	}
+	if track != "" {
+		attrs = append(attrs, "track", track, "layout", layout)
+	}
+	c.Log.Info("agent command", attrs...)
 	return res
 }
 
