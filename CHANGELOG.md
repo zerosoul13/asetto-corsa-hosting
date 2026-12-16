@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## v0.5.7 (2026-12-16)
+
+### Highlights
+
+- **One place to manage your server (issue #213, PR #215).** hostd's own page (http://127.0.0.1:8180 on a Windows install) is now a status page for this PC. A banner sends you to the portal, where the match, AI, invites and race controls live. Every value comes from real state, and a value hostd doesn't know reads "Unknown".
+
+### Upgrade notes
+
+1. No database migration. Back up appd's database anyway. On Windows, stop appd and copy `appd.db*` (issue #170).
+2. Upgrade appd before hostd, as usual. Nothing changes on the agent channel.
+
+### Changed
+
+- **hostd's page is a status page (issue #213).**
+  - **Banner:** "Manage this server in your portal", linking to the paired appd. While pairing it shows the code and the steps; when unpaired, the steps to pair.
+  - **Cards:**
+    - **Server:** state, uptime, players and current session.
+    - **This match:** read from `server_cfg.ini` on disk, with car names from the content scan.
+    - **Join:** the address and invite links.
+    - **Reachability and firewall:** checked again each time the server starts. An older result is labelled "checked before the server started".
+    - **Agent channel:** connected since, last heartbeat, and down since.
+    - **Last config change.**
+    - **Recent server errors:** the last 5 error lines from the server's output, kept in memory only. .NET stack frames are skipped so the message stays, and long lines are cut to 300 characters.
+    - **Software:** the hostd, AssettoServer and RubberbandPlugin versions.
+  - **Advanced:** the local match setup, the AI line copy and the live controls moved under "Advanced (offline fallback)".
+  - **Updates in place:** player and session changes update in place, and open disclosures and focus survive a reload.
+  - **Narrow screens:** the page works at 360 px.
+  - **`/api/status`:** it also returns players, session, the last heartbeat and whether the reachability result predates the current run.
+- **README Get started describes one path:** local accounts and the portal. It explains why appd and hostd are separate. Signing in with an identity provider (OIDC, Autentico) moved to an Advanced section.
+- **Portal wording** calls hostd "the agent on your PC".
+
 ## v0.5.6 (2026-12-16)
 
 ### Highlights
