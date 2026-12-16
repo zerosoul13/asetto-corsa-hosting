@@ -91,6 +91,7 @@ In the portal, an owner opens **Servers**, then **Add server**, types the code, 
 
 - On a tailnet, `--agent-url` can be `http://<machine>.<tailnet>.ts.net:8090` when `appd` listens on its tailnet address (`-listen <tailnet-ip>:8090`; the default is loopback only). Plain `http://` is accepted only for loopback and tailnet hosts, and covers servers only: browsers still need HTTPS.
 - Without the installer, run `hostd -agent <url>` yourself; it saves the credential in `$STATE_DIRECTORY` (`/var/lib/hostd` under the shipped unit).
+- To let friends join over Tailscale, see [Let friends join over Tailscale](docs/tailscale-friends.md).
 
 ### Advanced: sign in with an identity provider
 
