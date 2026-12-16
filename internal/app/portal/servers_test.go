@@ -34,6 +34,8 @@ type fakeServers struct {
 	invs   map[string]agents.Inventory
 	joins  map[string]agents.JoinInfo
 	counts map[string]agents.Players
+	// current is the session each server reports it runs; absent is unknown.
+	current map[string]string
 	// guards is what the restart guard knows: absent means the count is unknown.
 	guards  map[string]int
 	cfgs    map[string]agents.ConfigInfo
@@ -71,7 +73,7 @@ type copyCall struct {
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, guards: map[string]int{}, cfgs: map[string]agents.ConfigInfo{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, current: map[string]string{}, guards: map[string]int{}, cfgs: map[string]agents.ConfigInfo{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -122,6 +124,20 @@ func (f *fakeServers) Players(id string) (agents.Players, bool) {
 	defer f.mu.Unlock()
 	p, ok := f.counts[id]
 	return p, ok
+}
+
+func (f *fakeServers) CurrentSession(id string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.current[id]
+	return s, ok
+}
+
+// reportSession makes a server report the session it runs.
+func (f *fakeServers) reportSession(id, session string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.current[id] = session
 }
 
 // RestartCheck mirrors agents.Service.RestartCheck over the guards a test sets.

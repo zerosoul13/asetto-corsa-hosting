@@ -39,6 +39,7 @@ type session struct {
 	join    *JoinInfo    // the latest join frame; dropped when the server leaves Running
 	players *Players     // the latest player count; dropped when the server leaves Running or stops reporting it
 	lastPos *seenPlayers // the last count above zero, kept for PlayersGrace after the count goes unknown
+	current string       // the session the server runs, "" when unknown or not Running
 	config  *ConfigInfo  // the latest config frame; dropped with the connection
 	pending map[string]chan agent.Frame
 
@@ -106,6 +107,7 @@ func (s *session) handle(f agent.Frame) bool {
 		s.junk = 0
 		s.touch(f.State)
 		s.acceptPlayers(f)
+		s.acceptSession(f)
 	case agent.TypeResult:
 		s.junk = 0
 		s.deliver(f)
