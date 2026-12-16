@@ -32,6 +32,10 @@ type LiveControls struct {
 	// when Available. setweather takes only one of their ids. An older hostd
 	// sends none, and then the portal offers no weather change.
 	Weathers []LiveWeather `json:"weathers,omitempty"`
+	// Commands are the live commands this hostd runs from the agent channel
+	// (ActionLive), when Available. A hostd built before the live command
+	// existed lists Actions but no Commands, and appd offers it no forms.
+	Commands []string `json:"commands,omitempty"`
 }
 
 // LiveWeather is one weather the server is configured with: the n of its
@@ -41,9 +45,10 @@ type LiveWeather struct {
 	Name string `json:"name"`
 }
 
-// Offers reports whether l is available and lists action.
-func (l LiveControls) Offers(action string) bool {
-	return l.Available && slices.Contains(l.Actions, action)
+// Offers reports whether l is available and hostd runs command, one of
+// LiveSetTime, LiveSetWeather or LiveSay, from the agent channel.
+func (l LiveControls) Offers(command string) bool {
+	return l.Available && slices.Contains(l.Commands, command)
 }
 
 // Weather returns the configured weather with id, false when there is none.
@@ -59,6 +64,9 @@ func (l LiveControls) Weather(id int) (LiveWeather, bool) {
 // Validate reports whether l meets every bound.
 func (l LiveControls) Validate() error {
 	if len(l.Reason) > MaxLiveReasonBytes || len(l.Actions) > MaxLiveActions || tooLongFor(MaxLiveActionBytes, l.Actions...) {
+		return errLiveBound
+	}
+	if len(l.Commands) > MaxLiveActions || tooLongFor(MaxLiveActionBytes, l.Commands...) {
 		return errLiveBound
 	}
 	if len(l.Weathers) > MaxLiveWeathers {
@@ -92,6 +100,9 @@ func (l LiveControls) Bounded() LiveControls {
 	out := LiveControls{Available: l.Available, Reason: clipTo(l.Reason, MaxLiveReasonBytes)}
 	for _, a := range l.Actions[:min(len(l.Actions), MaxLiveActions)] {
 		out.Actions = append(out.Actions, clipTo(a, MaxLiveActionBytes))
+	}
+	for _, c := range l.Commands[:min(len(l.Commands), MaxLiveActions)] {
+		out.Commands = append(out.Commands, clipTo(c, MaxLiveActionBytes))
 	}
 	for _, w := range l.Weathers {
 		w.Name = clipTo(w.Name, MaxLiveWeatherNameBytes)

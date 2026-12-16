@@ -103,7 +103,7 @@ func TestLiveCommandAndReplyRoundTripStrictly(t *testing.T) {
 }
 
 func TestLiveControlsCarryBoundedWeathers(t *testing.T) {
-	l := LiveControls{Available: true, Actions: []string{LiveSetWeather}, Weathers: []LiveWeather{{0, "3_clear"}, {1, "7_heavy_clouds"}}}
+	l := LiveControls{Available: true, Actions: []string{LiveSetWeather, LiveSay}, Commands: []string{LiveSetWeather}, Weathers: []LiveWeather{{0, "3_clear"}, {1, "7_heavy_clouds"}}}
 	if err := l.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +113,15 @@ func TestLiveControlsCarryBoundedWeathers(t *testing.T) {
 	if _, ok := l.Weather(5); ok {
 		t.Fatal("Weather(5) found")
 	}
-	if !l.Offers(LiveSetWeather) || l.Offers(LiveSay) || (LiveControls{Actions: []string{LiveSay}}).Offers(LiveSay) {
+	if !l.Offers(LiveSetWeather) || l.Offers(LiveSay) || (LiveControls{Commands: []string{LiveSay}}).Offers(LiveSay) ||
+		(LiveControls{Available: true, Actions: []string{LiveSay}}).Offers(LiveSay) {
 		t.Fatal("Offers is wrong")
 	}
 	many := make([]LiveWeather, MaxLiveWeathers+1)
 	for name, bad := range map[string]LiveControls{
 		"too many":  {Weathers: many},
+		"commands":  {Commands: make([]string, MaxLiveActions+1)},
+		"long cmd":  {Commands: []string{strings.Repeat("c", MaxLiveActionBytes+1)}},
 		"long name": {Weathers: []LiveWeather{{0, strings.Repeat("n", MaxLiveWeatherNameBytes+1)}}},
 		"bad id":    {Weathers: []LiveWeather{{MaxLiveWeatherID + 1, "x"}}},
 		"negative":  {Weathers: []LiveWeather{{-1, "x"}}},
@@ -178,7 +181,7 @@ func runLive(t *testing.T, hook func(context.Context, LiveCommand) (string, erro
 func TestLiveCommandsReachTheHookWithTheReply(t *testing.T) {
 	h := &liveHook{reply: "Time has been set."}
 	res, logs := runLive(t, h.run, Frame{Live: &LiveCommand{Command: LiveSetTime, Time: "13:45"}})
-	if !res.OK || res.Outcome != OutcomeSent || res.Reply != "Time has been set." {
+	if !res.OK || res.Outcome != OutcomeConfirmed || res.Reply != "Time has been set." {
 		t.Fatalf("result = %+v", res)
 	}
 	if len(h.calls) != 1 || h.calls[0].Time != "13:45" {
@@ -224,5 +227,40 @@ func TestLiveCommandsRefusedByTheClient(t *testing.T) {
 				t.Fatalf("an invalid command reached the hook: %+v", h.calls)
 			}
 		})
+	}
+}
+
+func TestLiveVerdictConfirmsOnlyTheServersSuccessText(t *testing.T) {
+	for _, c := range []struct{ command, reply, want string }{
+		{LiveSetTime, "Time has been set.", LiveConfirmed},
+		{LiveSetTime, " Time has been set.\n", LiveConfirmed},
+		{LiveSetWeather, "Weather configuration has been set.", LiveConfirmed},
+		{LiveSetTime, "Weather configuration has been set.", LiveAnswered},
+		{LiveSetTime, "Invalid time format. Usage: /settime 15:31", LiveRejected},
+		{LiveSetWeather, "There is no weather configuration with this id.", LiveRejected},
+		{LiveSay, "Unknown command", LiveRejected},
+		{LiveSay, "", LiveAnswered},
+		{LiveSetTime, "", LiveAnswered},
+		{LiveSetWeather, "Something new", LiveAnswered},
+	} {
+		if got := LiveVerdict(c.command, c.reply); got != c.want {
+			t.Errorf("LiveVerdict(%q, %q) = %q, want %q", c.command, c.reply, got, c.want)
+		}
+	}
+}
+
+func TestLiveRepliesSetTheResult(t *testing.T) {
+	for _, c := range []struct {
+		reply, outcome, err string
+		ok                  bool
+	}{
+		{"There is no weather configuration with this id.", OutcomeRejected, "There is no weather configuration with this id.", false},
+		{"Something else", OutcomeSent, "", true},
+	} {
+		h := &liveHook{reply: c.reply}
+		res, _ := runLive(t, h.run, Frame{Live: &LiveCommand{Command: LiveSetWeather, Weather: intp(1)}})
+		if res.OK != c.ok || res.Outcome != c.outcome || res.Error != c.err || res.Reply != c.reply {
+			t.Errorf("reply %q: result = %+v", c.reply, res)
+		}
 	}
 }

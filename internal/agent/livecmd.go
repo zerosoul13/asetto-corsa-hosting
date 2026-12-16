@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/rcon"
 )
@@ -20,6 +21,49 @@ const (
 	LiveSetWeather = "setweather"
 	LiveSay        = "say"
 )
+
+// LiveCommands are the live commands hostd runs from the agent channel, as a
+// hostd that runs them lists them in LiveControls.Commands.
+var LiveCommands = []string{LiveSetTime, LiveSetWeather, LiveSay}
+
+// What a live command's reply says of it.
+const (
+	// LiveConfirmed: the reply is AssettoServer's own success text.
+	LiveConfirmed = "confirmed"
+	// LiveAnswered: the server answered with text that neither confirms nor
+	// refuses the command, or with nothing, as say does.
+	LiveAnswered = "answered"
+	// LiveRejected: the reply is AssettoServer's usage or error text.
+	LiveRejected = "rejected"
+)
+
+// liveSuccess is AssettoServer 0.0.54's success reply to each command
+// (AdminModule.cs). say replies nothing: it is never confirmed.
+var liveSuccess = map[string]string{
+	LiveSetTime:    "Time has been set.",
+	LiveSetWeather: "Weather configuration has been set.",
+}
+
+// liveErrorPrefixes start AssettoServer 0.0.54's usage and error replies,
+// such as "Invalid time format. Usage: /settime 15:31" and "There is no
+// weather configuration with this id.", and the command framework's own.
+var liveErrorPrefixes = []string{"Invalid ", "There is no ", "Unknown command", "Usage:", "Error", "Failed", "Could not"}
+
+// LiveVerdict says what reply means for command: LiveConfirmed only for the
+// server's exact success text, LiveRejected for its known error texts, and
+// LiveAnswered for anything else. Only a confirmed command counts as done.
+func LiveVerdict(command, reply string) string {
+	reply = strings.TrimSpace(reply)
+	if want, ok := liveSuccess[command]; ok && reply == want {
+		return LiveConfirmed
+	}
+	for _, p := range liveErrorPrefixes {
+		if strings.HasPrefix(reply, p) {
+			return LiveRejected
+		}
+	}
+	return LiveAnswered
+}
 
 // MaxLiveReplyBytes bounds the reply text a live command's result carries.
 const MaxLiveReplyBytes = 512

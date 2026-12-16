@@ -777,8 +777,15 @@ func (c *Client) executeRace(ctx context.Context, f Frame, res Frame) Frame {
 }
 
 // OutcomeSent is the result outcome of a live command the game server
-// answered; its Reply says what the server made of it.
-const OutcomeSent = "Sent"
+// answered without confirming it; its Reply says what the server made of it.
+// OutcomeConfirmed is the outcome when the reply is the server's success
+// text. A reply that is the server's error text is not OK, with Outcome
+// OutcomeRejected and the reply as Error.
+const (
+	OutcomeSent      = "Sent"
+	OutcomeConfirmed = "Confirmed"
+	OutcomeRejected  = "Rejected"
+)
 
 // executeLive runs a live command and fills res with the server's reply.
 func (c *Client) executeLive(ctx context.Context, f Frame, res Frame) Frame {
@@ -799,7 +806,15 @@ func (c *Client) executeLive(ctx context.Context, f Frame, res Frame) Frame {
 		res.Error = clipTo(err.Error(), MaxLiveReplyBytes)
 		return res
 	}
-	res.OK, res.Outcome, res.Reply = true, OutcomeSent, clipTo(reply, MaxLiveReplyBytes)
+	res.Reply = clipTo(strings.TrimSpace(reply), MaxLiveReplyBytes)
+	switch LiveVerdict(f.Live.Command, res.Reply) {
+	case LiveConfirmed:
+		res.OK, res.Outcome = true, OutcomeConfirmed
+	case LiveRejected:
+		res.Outcome, res.Error = OutcomeRejected, res.Reply
+	default:
+		res.OK, res.Outcome = true, OutcomeSent
+	}
 	return res
 }
 
