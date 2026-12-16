@@ -251,6 +251,18 @@ func (s *Service) Send(ctx context.Context, id, action string) (Result, error) {
 	return s.command(ctx, id, action, nil, "", nil, "", "")
 }
 
+// RaceControl asks the VM's hostd to restart its running server into another
+// session: agent.ActionRaceNow (straight into the race, or the race again) or
+// agent.ActionPractice (back to the first session). Both restart, so the caller
+// must have passed RestartCheck; the frame says the restart is allowed.
+func (s *Service) RaceControl(ctx context.Context, id, action string) (Result, error) {
+	if action != agent.ActionRaceNow && action != agent.ActionPractice {
+		return Result{}, ErrBadAction
+	}
+	allow := true
+	return s.command(ctx, id, action, nil, "", &allow, "", "")
+}
+
 // CopyAI asks the VM's hostd to copy the AI line of one layout from the game
 // install into the server's content folder. Track and Layout name it; an empty
 // layout means a single-layout track.

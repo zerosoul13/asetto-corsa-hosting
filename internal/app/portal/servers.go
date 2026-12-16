@@ -65,6 +65,9 @@ type serverView struct {
 	AIText string
 	// Confirm is set when a Stop was refused until it is confirmed.
 	Confirm *confirmView
+	// Race holds the race controls while the server is Running a race weekend
+	// and its hostd offers them; nil otherwise.
+	Race *raceControlsView
 }
 
 // confirmView is the confirmation step shown in place of an unconfirmed Stop.
@@ -134,6 +137,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 	}
 	if view.State == "Running" {
 		s.PlayersText = p.playersText(a.ID)
+		s.Race = p.raceControls(a.ID, canCommand)
 	}
 	return s
 }
@@ -307,6 +311,10 @@ func (p *Portal) commandServer(w http.ResponseWriter, r *http.Request, c request
 	if !ok {
 		return
 	}
+	if isRaceAction(action) {
+		p.raceCommand(w, r, c, a, action)
+		return
+	}
 	if action == agent.ActionStop {
 		if confirm := p.stopConfirmation(r, a.ID); confirm != nil {
 			p.answerCommandView(w, r, c, a, func(v *serverView) { v.Confirm = confirm })
@@ -373,6 +381,10 @@ func commandAction(raw string) (string, bool) {
 		return agent.ActionStart, true
 	case "stop":
 		return agent.ActionStop, true
+	case raceNowSegment:
+		return agent.ActionRaceNow, true
+	case practiceSegment:
+		return agent.ActionPractice, true
 	}
 	return "", false
 }
