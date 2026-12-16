@@ -92,6 +92,15 @@
       </fieldset>
 
       <fieldset>
+        <legend>Session mode</legend>
+        <input type="hidden" name="race_form" value="1">
+        <label class="choice"><input type="radio" name="session_mode" value="race_weekend"{{if eq .Form.Mode "race_weekend"}} checked{{end}}>
+          <span>Race weekend</span><span class="fine">The sessions below, in order. Needs at least one.</span></label>
+        <label class="choice"><input type="radio" name="session_mode" value="free_roam"{{if eq .Form.Mode "free_roam"}} checked{{end}}>
+          <span>Free roam</span><span class="fine">One practice that never ends, open to join. Qualify and race are not used.</span></label>
+      </fieldset>
+
+      <fieldset>
         <legend>Sessions</legend>
         <p class="fine">A length of 0 skips that session.</p>
         <div class="session">
@@ -108,6 +117,27 @@
           <label class="choice"><input type="radio" name="race_mode" value="minutes"{{if eq .Form.RaceMode "minutes"}} checked{{end}}> minutes</label>
           <label class="field">Wait before the race starts (seconds) <input type="number" name="race_wait" value="{{.Form.RaceWait}}" min="0" max="300" required></label>
         </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Race rules</legend>
+        <p class="fine">How the race starts. They apply in a race weekend.</p>
+        <label class="field">Joining the race
+          <select name="rule_is_open">
+            {{range .Form.RaceOpenOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+            {{end}}
+          </select></label>
+        <label class="field">Jump start penalty
+          <select name="rule_start_rule">
+            {{range .Form.StartRuleOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+            {{end}}
+          </select></label>
+        <label class="choice"><input type="checkbox" name="rule_race_extra_lap"{{if .Form.ExtraLap}} checked{{end}}> One extra lap after a timed race</label>
+        <p class="fine">Pit window: laps, or minutes in a timed race. Leave both at 0 for none.</p>
+        <label class="field">Pit window opens
+          <input type="number" name="rule_race_pit_window_start" value="{{index .Form.Rules "RACE_PIT_WINDOW_START"}}" min="0" max="240" required></label>
+        <label class="field">Pit window closes
+          <input type="number" name="rule_race_pit_window_end" value="{{index .Form.Rules "RACE_PIT_WINDOW_END"}}" min="0" max="240" required></label>
       </fieldset>
 
       <div class="actions">

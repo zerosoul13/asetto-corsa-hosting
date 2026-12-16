@@ -40,6 +40,8 @@ const (
 	FieldRace     = "race"
 	FieldSessions = "sessions"
 	FieldAI       = "ai"
+	FieldMode     = "mode"
+	FieldRules    = "rules"
 	FieldNone     = "" // not about one field
 )
 
@@ -96,6 +98,14 @@ type Form struct {
 	// the server has now, so omitting the fieldset never turns AI off.
 	AIPresent bool
 	AIKeep    *servercfg.AISetup
+	// The session mode and race rules. Rules holds each numeric rule's text
+	// by its server_cfg.ini key. RulesPresent says the form carries their
+	// fieldset (the hidden race_form marker); without it, as on a portal page
+	// for an older hostd, the match carries neither and hostd keeps both.
+	Mode         string
+	Rules        map[string]string
+	ExtraLap     bool
+	RulesPresent bool
 }
 
 // TrackKey is the form value of one layout: the track folder, then "/" and the
@@ -116,6 +126,7 @@ func FromMatch(m servercfg.Match) Form {
 		AISlots: strconv.Itoa(DefaultAISlots), AIDifficulty: DefaultAIDifficulty,
 	}
 	f.AIPresent = true // a match states its AI, on or off
+	f.fromRules(m)
 	if ai := m.AI; ai != nil {
 		f.AIOn, f.AISlots, f.AIDifficulty, f.AIOvertaking = true, strconv.Itoa(ai.Slots), ai.Difficulty, ai.Overtaking
 	}
@@ -146,6 +157,11 @@ func FromValues(v url.Values) Form {
 		RaceMode: v.Get("race_mode"), RaceLength: v.Get("race_length"), RaceWait: v.Get("race_wait"),
 		AIOn: v.Get("ai_on") != "", AISlots: v.Get("ai_slots"), AIDifficulty: v.Get("ai_difficulty"),
 		AIOvertaking: v.Get("ai_overtaking") != "", AIPresent: v.Get("ai_form") != "",
+		Mode: v.Get("session_mode"), ExtraLap: v.Get(ExtraLapName) != "", RulesPresent: v.Get("race_form") != "",
+		Rules: map[string]string{},
+	}
+	for _, b := range servercfg.RuleBounds {
+		f.Rules[b.Key] = v.Get(RuleName(b.Key))
 	}
 	for _, car := range v["car"] {
 		f.Cars[car] = true
@@ -169,6 +185,7 @@ func (f Form) Parse(cat Catalog) (servercfg.Match, []Problem) {
 	f.parseCars(&m, cat, &found)
 	f.parsePlayers(&m, layout, &found)
 	f.parseSessions(&m, &found)
+	f.parseRules(&m, &found)
 	f.parseAI(&m, layout, &found)
 	return m, found
 }
@@ -252,10 +269,16 @@ func (f Form) parseSessions(m *servercfg.Match, found *problems) {
 		return &servercfg.TimedSession{Minutes: minutes, Open: open}
 	}
 	m.Practice = timed(FieldPractice, "Practice", f.PracticeMinutes, f.PracticeOpen)
-	m.Qualify = timed(FieldQualify, "Qualify", f.QualifyMinutes, f.QualifyOpen)
-	m.Race = f.parseRace(found)
+	if !f.freeRoam() { // free roam drops qualify and race, so it does not check them
+		m.Qualify = timed(FieldQualify, "Qualify", f.QualifyMinutes, f.QualifyOpen)
+		m.Race = f.parseRace(found)
+	}
+	if f.RulesPresent {
+		f.parseMode(m, found)
+		return
+	}
 	if m.Practice == nil && m.Qualify == nil && m.Race == nil && len(*found) == 0 {
-		found.add(FieldSessions, "Choose at least one session: give practice, qualify or the race a length above 0.")
+		found.add(FieldSessions, "%s", servercfg.RaceWeekendProblem)
 	}
 }
 

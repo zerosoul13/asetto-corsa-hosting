@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Race weekend or free roam, and race rules (issue #201, part 1).** The Match page, in the portal and on hostd's own screen, picks a session mode: Race weekend runs the sessions you set (at least one), and Free roam is one open practice with `INFINITE=1`, with `[QUALIFY]` and `[RACE]` removed. It also sets the race rules that AssettoServer 0.0.54 acts on: `[RACE] IS_OPEN` (closed or open), `RACE_EXTRA_LAP`, `START_RULE` and the optional pit window. Each is bounded and written only when the value it reads as changes. Keys that do nothing on 0.0.54 (`LOOP_MODE`, `PICKUP_MODE_ENABLED`, `LOCKED_ENTRY_LIST`, `RACE_OVER_TIME`, `RESULT_SCREEN_TIME`, `REVERSED_GRID_RACE_POSITIONS`, `QUALIFY_MAX_WAIT_PERC`) are never written. A rule value AssettoServer reads as a flag (`IS_OPEN=true`) or cannot parse no longer stops the config from loading. Mode and rules round-trip through history and presets, and members see them in words. hostd reports a `race_sessions` capability; the portal shows and sends the new fields only to a hostd that reports it, and a match without them leaves those keys alone, so older appd and hostd keep working.
+
 ## v0.5.5 (2026-12-15)
 
 ### Highlights

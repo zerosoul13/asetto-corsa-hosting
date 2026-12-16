@@ -230,6 +230,9 @@ func (a *Applier) ApplyWith(_ context.Context, m servercfg.Match, opts ApplyOpti
 // stage puts m into server, with extra_cfg.yml, in memory. It returns the
 // problems that refuse m.
 func (a *Applier) stage(server *servercfg.Server, m servercfg.Match) ([]string, error) {
+	if refusal := matchProblems(m); len(refusal) > 0 {
+		return refusal, nil
+	}
 	was, refusal := a.adoptAI(server, m)
 	if refusal != nil {
 		return refusal, nil
@@ -243,6 +246,13 @@ func (a *Applier) stage(server *servercfg.Server, m servercfg.Match) ([]string, 
 		server.SetExtra(extra)
 	}
 	return nil, nil
+}
+
+// matchProblems lists why m is refused before anything is staged: its
+// sessions do not fit its mode, or a race rule is out of bounds. hostd checks
+// them itself, whoever sent m.
+func matchProblems(m servercfg.Match) []string {
+	return append(m.ModeProblems(), m.Rules.Problems()...)
 }
 
 // adoptAI tells server whether its AI=fixed slots are ours and returns the match

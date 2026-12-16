@@ -83,6 +83,11 @@ type configView struct {
 	AICap agent.AICapability
 	// Notice is a one-line result of a preset action, shown above the page.
 	Notice string
+	// RaceCap says hostd applies the session mode and race rules; see race.go.
+	RaceCap bool
+	// ModeText and RulesText are the server's mode and rules in words, for members.
+	ModeText  string
+	RulesText []string
 }
 
 // catalog is what the form may choose from: only what the server reported.
@@ -113,10 +118,12 @@ var problemFields = []struct{ field, anchor string }{
 	{matchform.FieldTrack, "config-track-title"},
 	{matchform.FieldCars, "config-cars-title"},
 	{matchform.FieldPlayers, "config-players-title"},
+	{matchform.FieldMode, "config-mode-title"},
 	{matchform.FieldSessions, "config-sessions-title"},
 	{matchform.FieldPractice, "cfg-practice"},
 	{matchform.FieldQualify, "cfg-qualify"},
 	{matchform.FieldRace, "cfg-race"},
+	{matchform.FieldRules, "config-rules-title"},
 	{matchform.FieldAI, "config-ai-title"},
 }
 
@@ -176,6 +183,7 @@ func (p *Portal) readConfigView(c request, a store.Agent) configView {
 func (v *configView) fill(cfg agents.ConfigInfo, inv agents.Inventory) {
 	v.Version, v.PasswordSet, v.AdminPasswordSet = cfg.Version, cfg.PasswordSet, cfg.AdminPasswordSet
 	v.Form = matchform.FromMatch(cfg.Match)
+	v.fillRace(cfg.Config)
 	v.Last, v.LastTone = lastOutcome(cfg.Last)
 	for _, car := range inv.Cars {
 		v.Cars = append(v.Cars, carOption{ID: car.ID, Name: cmp.Or(car.Name, car.ID), Origin: originLabel(car.Origin)})
@@ -322,6 +330,7 @@ func (p *Portal) applyServerConfig(w http.ResponseWriter, r *http.Request, c req
 // the restart question, sends the match with its base version and records the
 // version that was applied.
 func (p *Portal) applyForm(w http.ResponseWriter, r *http.Request, c request, a store.Agent, v configView, base string) {
+	v.Form.RulesPresent = v.Form.RulesPresent && v.RaceCap // an older hostd refuses them
 	match, found := v.Form.Parse(v.catalog())
 	if len(found) > 0 {
 		v.addProblems(found)

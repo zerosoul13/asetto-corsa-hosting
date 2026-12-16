@@ -223,7 +223,7 @@ func ValidateMatch(match servercfg.Match) error {
 	if len(match.Cars) > MaxApplyCars {
 		return fmt.Errorf("agent: apply match has more than %d cars", MaxApplyCars)
 	}
-	stringsToCheck := []string{match.Name, match.Track, match.TrackLayout}
+	stringsToCheck := []string{match.Name, match.Track, match.TrackLayout, match.Mode}
 	stringsToCheck = append(stringsToCheck, match.Cars...)
 	if match.Practice != nil {
 		stringsToCheck = append(stringsToCheck, match.Practice.Name)

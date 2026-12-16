@@ -47,6 +47,31 @@ func configDir(t *testing.T) (string, *configapply.Applier) {
 // The same input through hostd's local form and through the portal must write
 // the same server_cfg.ini and entry_list.ini.
 func TestPortalAndLocalFormWriteTheSameFiles(t *testing.T) {
+	form := configForm("ks_vallelunga/club_circuit")
+	form.Add("car", "ks_mazda_miata")
+	form.Set("name", "Equivalence Cup")
+	form.Set("qualify_minutes", "7")
+	form.Set("race_mode", "minutes")
+	form.Set("race_length", "12")
+	assertSameFiles(t, form, configEnv)
+}
+
+// The session mode and race rules too, through a hostd that applies them.
+func TestPortalAndLocalFormWriteTheSameRaceSessions(t *testing.T) {
+	for _, mode := range []string{servercfg.ModeRaceWeekend, servercfg.ModeFreeRoam} {
+		t.Run(mode, func(t *testing.T) {
+			form := raceForm(mode)
+			form.Set("name", "Equivalence Cup")
+			form.Set("rule_race_extra_lap", "on")
+			assertSameFiles(t, form, raceEnv)
+		})
+	}
+}
+
+// assertSameFiles posts form to hostd's local screen and to the portal of the
+// server env makes, and checks both wrote the same files.
+func assertSameFiles(t *testing.T, form url.Values, env func(*testing.T, bool, string) *serversEnv) {
+	t.Helper()
 	localDir, localApplier := configDir(t)
 	local := web.NewHandler(lc.New(lifecycletest.NewAdapter(t), slog.New(slog.DiscardHandler), time.Now), web.Options{
 		Name: "acServer", Executable: "/srv/ac/acServer", Setup: localApplier,
@@ -60,13 +85,6 @@ func TestPortalAndLocalFormWriteTheSameFiles(t *testing.T) {
 			}}
 		},
 	})
-	form := configForm("ks_vallelunga/club_circuit")
-	form.Add("car", "ks_mazda_miata")
-	form.Set("name", "Equivalence Cup")
-	form.Set("qualify_minutes", "7")
-	form.Set("race_mode", "minutes")
-	form.Set("race_length", "12")
-
 	// Local screen.
 	const localHost = "127.0.0.1:8080"
 	get := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil)
@@ -96,7 +114,7 @@ func TestPortalAndLocalFormWriteTheSameFiles(t *testing.T) {
 
 	// Portal.
 	portalDir, portalApplier := configDir(t)
-	e := configEnv(t, false, "Stopped")
+	e := env(t, false, "Stopped")
 	e.channel.onApply = func(m servercfg.Match) {
 		if problems, err := portalApplier.Apply(t.Context(), m); err != nil || len(problems) != 0 {
 			t.Errorf("portal apply on hostd: problems %v, error %v", problems, err)
