@@ -77,25 +77,14 @@ func runBackup(ctx context.Context, log *slog.Logger, now func() time.Time, args
 	if err != nil {
 		return err
 	}
-	if err := syncPath(dest); err != nil {
+	if err := syncPath(dest, false); err != nil {
 		return err
 	}
-	if err := syncPath(cfg.dir); err != nil {
+	if err := syncPath(cfg.dir, true); err != nil {
 		return err
 	}
 	log.Info("backup written", "path", dest)
 	return pruneBackups(log, cfg.dir, cfg.keep)
-}
-
-// syncPath fsyncs a file or directory so the backup survives a crash.
-func syncPath(path string) error {
-	//nolint:gosec // The path is an explicit CLI argument.
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	return errors.Join(err, f.Close())
 }
 
 // pruneBackups removes all but the keep newest appd-*.db files in dir. The
@@ -168,7 +157,7 @@ func runRestore(ctx context.Context, log *slog.Logger, args []string) (err error
 		return fmt.Errorf("restore: %w", err)
 	}
 	log.Info("database restored", "backup", cfg.backup, "db", cfg.db)
-	return syncPath(filepath.Dir(cfg.db))
+	return syncPath(filepath.Dir(cfg.db), true)
 }
 
 // verifyDB opens the database and runs migrations, which fails on anything that
