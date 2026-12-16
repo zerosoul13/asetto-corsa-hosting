@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -73,7 +75,9 @@ type liveControls struct {
 	log       *slog.Logger
 	guard     func(ctx context.Context, port int) reachability.RconVerdict
 	dial      func(ctx context.Context, port int, password string) (io.Closer, error)
-	now       func() time.Time
+	// run sends one command over RCON and returns the reply; nil means rconRun.
+	run func(ctx context.Context, port int, password string, cmd rcon.Command) (string, error)
+	now func() time.Time
 
 	mu       sync.Mutex
 	at       time.Time
@@ -438,7 +442,126 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 	l.mu.Lock()
 	l.notice = ""
 	l.mu.Unlock()
-	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions)}
+	weathers, _ := weathersOf(l.serverCfg)
+	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions), Weathers: weathers}
+}
+
+// weathersOf lists the [WEATHER_n] sections of server_cfg.ini in id order,
+// each with its GRAPHICS value, which is the name AssettoServer and Content
+// Manager show.
+func weathersOf(path string) ([]agent.LiveWeather, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the operator's own server_cfg.ini.
+	if err != nil {
+		return nil, err
+	}
+	doc := servercfg.Parse(data)
+	var out []agent.LiveWeather
+	for id := 0; id <= agent.MaxLiveWeatherID; id++ {
+		section := "WEATHER_" + strconv.Itoa(id)
+		if !doc.HasSection(section) {
+			continue
+		}
+		name, _ := doc.Get(section, "GRAPHICS")
+		if name == "" {
+			name = strings.ToLower(section)
+		}
+		out = append(out, agent.LiveWeather{ID: id, Name: name})
+	}
+	return out, nil
+}
+
+// errLiveOff is the error of a live command that arrives while live controls
+// are off: the reason says which step is missing.
+type errLiveOff string
+
+func (e errLiveOff) Error() string { return string(e) }
+
+// Run sends one live command from the portal to the game server over loopback
+// RCON and returns the server's reply. It runs only while live controls are
+// on, checks the command again, and refuses a weather id that has no
+// [WEATHER_n] section. ADMIN_PASSWORD is read for this one login and dropped;
+// an error never carries it, nor any text the handshake handled.
+func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, error) {
+	if !l.enabled {
+		return "", errLiveOff("live controls are off: hostd was started without -live-controls")
+	}
+	cmd, err := c.RCON()
+	if err != nil {
+		return "", err
+	}
+	if c.Command == agent.LiveSetWeather {
+		if werr := l.checkWeather(*c.Weather); werr != nil {
+			return "", werr
+		}
+	}
+	if capab := l.Capability(ctx); !capab.Available {
+		return "", errLiveOff(capab.Reason)
+	}
+	p, reason := l.prepare(ctx, false)
+	if reason != "" {
+		return "", errLiveOff(reason)
+	}
+	run := l.run
+	if run == nil {
+		run = rconRun
+	}
+	reply, err := run(ctx, p.port, p.password, cmd)
+	if err != nil {
+		l.log.Warn("live command failed", "command", cmd.Name(), "error_class", rconErrorClass(err))
+		return "", errors.New(rconProblem(err))
+	}
+	l.log.Info("live command sent", "command", cmd.Name())
+	return strings.TrimSpace(reply), nil
+}
+
+// checkWeather refuses a weather id with no [WEATHER_n] section.
+func (l *liveControls) checkWeather(id int) error {
+	weathers, err := weathersOf(l.serverCfg)
+	if err != nil {
+		return errLiveOff("server_cfg.ini could not be read")
+	}
+	if !slices.ContainsFunc(weathers, func(w agent.LiveWeather) bool { return w.ID == id }) {
+		return fmt.Errorf("%w: weather %d is not configured in server_cfg.ini", agent.ErrLiveCommand, id)
+	}
+	return nil
+}
+
+// rconRun logs in to RCON on loopback, sends cmd and closes the connection.
+func rconRun(ctx context.Context, port int, password string, cmd rcon.Command) (string, error) {
+	c, err := rcon.Dial(ctx, port, password)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	return c.Run(ctx, cmd)
+}
+
+// rconErrorClass names the kind of an RCON failure for the log, never its text.
+func rconErrorClass(err error) string {
+	switch {
+	case errors.Is(err, rcon.ErrAuth):
+		return "auth"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	case errors.Is(err, rcon.ErrReplyTooLarge):
+		return "reply_too_large"
+	case errors.Is(err, rcon.ErrProtocol):
+		return "protocol"
+	}
+	return "connect"
+}
+
+// rconProblem is an RCON failure as one sentence for the portal.
+func rconProblem(err error) string {
+	switch rconErrorClass(err) {
+	case "auth":
+		return "the server rejected the RCON password; restart it so RCON picks up ADMIN_PASSWORD"
+	case "timeout":
+		return "the server did not answer over RCON in time"
+	case "reply_too_large", "protocol":
+		return "the server's RCON answer could not be read"
+	}
+	return "cannot reach RCON; is the server running?"
 }
 
 // noticeOr is the notice that RCON was closed, when there is one, else reason.

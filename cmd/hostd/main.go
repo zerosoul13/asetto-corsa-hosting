@@ -76,12 +76,13 @@ type config struct {
 	out                 io.Writer                                                    // where the pairing prompt goes (default: stdout)
 	liveGuard           func(ctx context.Context, port int) reachability.RconVerdict // nil uses the host's own guard
 	tailnetStatus       func(context.Context) (reachability.Tailnet, error)
-	join                func() (agent.Join, bool)                             // join info for the agent channel; nil reports none
-	players             func() (online, slots int, ok bool)                   // player count for the agent channel; nil reports none
-	session             func() string                                         // current session for the agent channel; nil reports none
-	config              func() (agent.Config, bool)                           // server config for the agent channel; nil reports none
-	aiCopy              func(ctx context.Context, track, layout string) error // copies a layout's AI lines for the agent channel; nil refuses
-	platform            *platformStatus                                       // the agent channel as the screen shows it; nil when off
+	join                func() (agent.Join, bool)                                        // join info for the agent channel; nil reports none
+	players             func() (online, slots int, ok bool)                              // player count for the agent channel; nil reports none
+	session             func() string                                                    // current session for the agent channel; nil reports none
+	config              func() (agent.Config, bool)                                      // server config for the agent channel; nil reports none
+	aiCopy              func(ctx context.Context, track, layout string) error            // copies a layout's AI lines for the agent channel; nil refuses
+	liveRun             func(ctx context.Context, cmd agent.LiveCommand) (string, error) // runs a live command for the agent channel; nil refuses
+	platform            *platformStatus                                                  // the agent channel as the screen shows it; nil when off
 }
 
 // tailscaleCLI is the CLI hostd shells out to for the tailnet state, the
@@ -299,6 +300,9 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	defer stopLive()
 	cfg.config = withLive(ctx, withAI(newConfigSource(cfg.serverCfg, applier), ai), live)
 	cfg.aiCopy = ai.Copy
+	if live != nil {
+		cfg.liveRun = live.Run
+	}
 	defer startAgent(ctx, cfg, sup, applier, contentState.agentInventory(), log)()
 
 	if cfg.autoStart {
