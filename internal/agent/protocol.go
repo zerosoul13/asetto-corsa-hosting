@@ -121,6 +121,13 @@ type Frame struct {
 	// portal accepts sign-ins on, which may differ from the URL hostd dials.
 	// Absent when appd has none, and from an older appd.
 	PublicURL string `json:"public_url,omitempty"`
+
+	// Live on a live command is the admin command to run, with its typed
+	// arguments; hostd checks it again before it reaches RCON.
+	Live *LiveCommand `json:"live,omitempty"`
+	// Reply on the result of a live command is AssettoServer's answer, such
+	// as "Time has been set.", at most MaxLiveReplyBytes.
+	Reply string `json:"reply,omitempty"`
 }
 
 // LogValue logs a frame's envelope only: a join frame carries the server
@@ -163,6 +170,9 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		Layout string `json:"layout"`
 
 		PublicURL string `json:"public_url"`
+
+		Live  json.RawMessage `json:"live"`
+		Reply string          `json:"reply"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -172,7 +182,13 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 		OK: wire.OK, Outcome: wire.Outcome, Error: wire.Error, Problems: wire.Problems,
 		Batch: wire.Batch, Part: wire.Part, Parts: wire.Parts, Cars: wire.Cars, Tracks: wire.Tracks,
 		Players: wire.Players, MaxPlayers: wire.MaxPlayers, Session: wire.Session, BaseVersion: wire.BaseVersion, AllowRestart: wire.AllowRestart,
-		Track: wire.Track, Layout: wire.Layout, PublicURL: wire.PublicURL,
+		Track: wire.Track, Layout: wire.Layout, PublicURL: wire.PublicURL, Reply: wire.Reply,
+	}
+	if len(f.Reply) > MaxLiveReplyBytes {
+		return errLiveReply
+	}
+	if err := decodeStrict(wire.Live, "live command", &f.Live); err != nil {
+		return err
 	}
 
 	if len(f.BaseVersion) > MaxVersionBytes {
@@ -270,6 +286,8 @@ func ValidateMatch(match servercfg.Match) error {
 	}
 	return nil
 }
+
+const errLiveReply = configError("agent: live reply too long")
 
 // ErrBadFrame means a line was not a usable frame: bad JSON or no type. The
 // stream is still in sync, so a reader may skip it and read on.

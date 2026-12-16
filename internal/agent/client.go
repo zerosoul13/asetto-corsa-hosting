@@ -103,6 +103,10 @@ type Client struct {
 	// AICopy copies one layout's AI lines from the game install into the
 	// server's content folder, for a copy_ai command. Nil means hostd cannot.
 	AICopy func(ctx context.Context, track, layout string) error
+	// Live runs a live command, already checked with LiveCommand.RCON, on the
+	// game server and returns its reply text. Nil means hostd offers no live
+	// controls, and live commands are refused.
+	Live func(ctx context.Context, cmd LiveCommand) (reply string, err error)
 	// OnLink, if set, is told when the channel to appd comes up (true) and
 	// goes down (false), for hostd's own screen.
 	OnLink func(up bool)
@@ -650,6 +654,8 @@ func (c *Client) execute(ctx context.Context, f Frame) Frame {
 		return c.logCommand(f, c.executeCopyAI(ctx, f, res))
 	case ActionRaceNow, ActionPractice:
 		return c.logCommand(f, c.executeRace(ctx, f, res))
+	case ActionLive:
+		return c.logCommand(f, c.executeLive(ctx, f, res))
 	default:
 		res.Error = "unsupported action"
 		return res
@@ -697,6 +703,9 @@ func (c *Client) logCommand(f Frame, res Frame) Frame {
 	}
 	if track != "" {
 		attrs = append(attrs, "track", track, "layout", layout)
+	}
+	if f.Live != nil {
+		attrs = append(attrs, "command", ClipString(f.Live.Command)) // never the broadcast text
 	}
 	c.Log.Info("agent command", attrs...)
 	return res
@@ -764,6 +773,33 @@ func (c *Client) executeRace(ctx context.Context, f Frame, res Frame) Frame {
 	if res = applyResult(res, problems, err); res.OK {
 		res.Outcome = OutcomeRestarting
 	}
+	return res
+}
+
+// OutcomeSent is the result outcome of a live command the game server
+// answered; its Reply says what the server made of it.
+const OutcomeSent = "Sent"
+
+// executeLive runs a live command and fills res with the server's reply.
+func (c *Client) executeLive(ctx context.Context, f Frame, res Frame) Frame {
+	if c.Live == nil {
+		res.Error = "live controls are unavailable on this host"
+		return res
+	}
+	if f.Live == nil {
+		res.Error = "live command has no command"
+		return res
+	}
+	if _, err := f.Live.RCON(); err != nil {
+		res.Error = clipTo(err.Error(), MaxLiveReplyBytes)
+		return res
+	}
+	reply, err := c.Live(ctx, *f.Live)
+	if err != nil {
+		res.Error = clipTo(err.Error(), MaxLiveReplyBytes)
+		return res
+	}
+	res.OK, res.Outcome, res.Reply = true, OutcomeSent, clipTo(reply, MaxLiveReplyBytes)
 	return res
 }
 
