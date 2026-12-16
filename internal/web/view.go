@@ -41,6 +41,8 @@ type view struct {
 	Platform      platformView `json:"platform"`
 	History       []change     `json:"history"`
 	PollSeconds   int          `json:"pollSeconds"`
+	Players       string       `json:"players"`  // "3 of 18" or Unknown
+	Session       string       `json:"session"`  // "Race" or Unknown
 	Applying      bool         `json:"applying"` // a config change is restarting the server
 	Apply         *applyView   `json:"apply"`    // the last config change, if any
 }
@@ -130,6 +132,9 @@ type reachView struct {
 	CheckedAt time.Time   `json:"checkedAt,omitzero"`
 	Checks    []checkView `json:"checks"`
 	Off       string      `json:"off,omitempty"` // why checks are off
+	// BeforeRun says the report was taken before the current run of the
+	// server started, so it says nothing yet about this run.
+	BeforeRun bool `json:"beforeRun,omitempty"`
 }
 
 // checkView is one fact behind a report. Result is pass, fail or
@@ -167,6 +172,13 @@ func newReachView(r reachability.Report) reachView {
 	return v
 }
 
+// forRun marks a report taken before the current run of the server began.
+func (r reachView) forRun(s lifecycle.Snapshot) reachView {
+	inRun := s.State == lifecycle.Starting || s.State == lifecycle.Running
+	r.BeforeRun = inRun && !r.CheckedAt.IsZero() && r.CheckedAt.Before(s.Since)
+	return r
+}
+
 func newView(s lifecycle.Snapshot, reach reachView, now time.Time) view {
 	v := view{
 		State:        s.State.String(),
@@ -182,7 +194,7 @@ func newView(s lifecycle.Snapshot, reach reachView, now time.Time) view {
 			Stop:  applies(s, lifecycle.Stop{}),
 			Retry: applies(s, lifecycle.Retry{}),
 		},
-		Reachability: reach, // never derived from State
+		Reachability: reach.forRun(s), // never derived from State
 		History:      make([]change, len(s.History)),
 		PollSeconds:  int(SteadyRefresh / time.Second),
 	}

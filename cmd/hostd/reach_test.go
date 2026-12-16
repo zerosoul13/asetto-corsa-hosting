@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 )
 
@@ -203,5 +204,89 @@ func TestReachRunnerStartupCheckServesAnEarlierRequest(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if n := f.runs.Load(); n != 1 {
 		t.Fatalf("%d runs, want 1: the startup check serves the earlier request", n)
+	}
+}
+
+// runStatus is a lifecycle status the test moves by hand.
+type runStatus struct {
+	mu   sync.Mutex
+	snap lifecycle.Snapshot
+}
+
+func (r *runStatus) Status() lifecycle.Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snap
+}
+
+func (r *runStatus) set(state lifecycle.State, since time.Time) {
+	r.mu.Lock()
+	r.snap = lifecycle.Snapshot{State: state, Since: since}
+	r.mu.Unlock()
+}
+
+func TestReachabilityIsCheckedAgainEachTimeTheServerEntersRunning(t *testing.T) {
+	st := &runStatus{}
+	t0 := time.Date(2026, 12, 16, 7, 2, 19, 0, time.UTC)
+	st.set(lifecycle.Stopped, t0)
+	checks := make(chan time.Time, 8)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		recheckOnRun(ctx, st.Status, func(context.Context) error { checks <- st.Status().Since; return nil }, time.Millisecond)
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+
+	expect := func(want time.Time) {
+		t.Helper()
+		select {
+		case got := <-checks:
+			if !got.Equal(want) {
+				t.Fatalf("checked the run since %v, want %v", got, want)
+			}
+		case <-time.After(wait):
+			t.Fatalf("no check for the run since %v", want)
+		}
+	}
+	quiet := func() {
+		t.Helper()
+		select {
+		case got := <-checks:
+			t.Fatalf("unexpected check for the run since %v", got)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	quiet() // stopped: nothing to check
+	st.set(lifecycle.Starting, t0.Add(30*time.Second))
+	quiet()
+	run1 := t0.Add(35 * time.Second)
+	st.set(lifecycle.Running, run1)
+	expect(run1)
+	quiet() // once per run, not per poll
+	st.set(lifecycle.Stopping, run1.Add(time.Minute))
+	run2 := run1.Add(2 * time.Minute)
+	st.set(lifecycle.Running, run2) // a restart
+	expect(run2)
+}
+
+func TestStartReachStopsBothLoops(t *testing.T) {
+	f := &fakeCheck{}
+	r := newReachRunner(f.run, time.Hour)
+	st := &runStatus{}
+	st.set(lifecycle.Stopped, time.Now())
+	stop := startReach(t.Context(), r, st.Status)
+	waitRuns := func(n int32) {
+		for deadline := time.Now().Add(wait); f.runs.Load() < n && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	waitRuns(1) // the startup check
+	st.set(lifecycle.Running, time.Now())
+	waitRuns(2)
+	stop()
+	if n := f.runs.Load(); n < 2 {
+		t.Fatalf("runs = %d, want the startup check plus one for entering Running", n)
 	}
 }

@@ -31,6 +31,7 @@
   <section class="card" aria-labelledby="config-title">
     <p class="eyebrow">{{.Name}} · {{.State}}</p>
     <h1 id="config-title">Match setup</h1>
+    <p class="content-message config-lead">Offline fallback. The portal is the usual place to change the match; use this page when the portal is unreachable.</p>
     {{if .Off}}
     <p class="content-message config-off" role="status">{{.Off}}</p>
     {{else}}

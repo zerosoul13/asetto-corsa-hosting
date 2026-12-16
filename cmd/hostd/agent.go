@@ -102,7 +102,7 @@ func runAgent(ctx context.Context, cfg config, sup agent.Controller, applier age
 			return
 		}
 	}
-	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Inventory: inventory, Join: cfg.join, Players: cfg.players, Session: cfg.session, Config: cfg.config, AICopy: cfg.aiCopy, OnLink: cfg.platform.link, Log: log}
+	ag := &agent.Client{URL: cfg.agentURL, Credential: credential, Controller: sup, Applier: applier, Inventory: inventory, Join: cfg.join, Players: cfg.players, Session: cfg.session, Config: cfg.config, AICopy: cfg.aiCopy, OnLink: cfg.platform.link, OnHeartbeat: cfg.platform.heartbeat, Log: log}
 	_ = ag.Run(ctx)
 }
 

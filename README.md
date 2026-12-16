@@ -42,6 +42,8 @@ You need your own copy of Assetto Corsa, and so does every player. This project 
 
 Four steps take you from nothing to a signed-in portal with a connected game server. You need a Linux host for `appd` and a Linux server for `hostd` (they can be the same machine), and a binary of each from a [release](https://github.com/zerosoul13/asetto-corsa-hosting/releases).
 
+**Why two programs?** `appd` is the portal: one place where your group signs in, sets up matches and starts races. `hostd` is the agent on each game PC: it runs the server and reports to the portal. Even a solo owner with one PC uses only the portal. The page `hostd` serves on that PC (`http://127.0.0.1:8080/` by default) is a local status page, with an offline fallback for when the portal is unreachable.
+
 ### 1. Run appd
 
 `appd` is the platform server. The smallest setup signs people in with built-in accounts and needs no other service:
@@ -85,14 +87,17 @@ sudo deploy/linux/install.sh --cfg my-server-cfg --agent-url https://appd.exampl
 journalctl -u hostd -f    # shows: Pair this server: enter code ABCD-EFGH in the portal
 ```
 
-In the portal, an owner opens **Servers**, then **Add server**, types the code, checks the hostname and source address, names the server and presses **Claim**. The server appears on the Servers page, where owners start and stop it. The code lasts 10 minutes and works once. Details: [Pair a server with a code](#pair-a-server-with-a-code).
+In the portal, an owner opens **Servers**, then **Add server**, types the code, checks the hostname and source address, names the server and presses **Claim**. The server appears on the Servers page, where owners start and stop it. The code lasts 10 minutes and works once. Until it is claimed, the code also shows on the `hostd` status page; once paired, that page links to the portal. Details: [Pair a server with a code](#pair-a-server-with-a-code).
 
 - On a tailnet, `--agent-url` can be `http://<machine>.<tailnet>.ts.net:8090` when `appd` listens on its tailnet address (`-listen <tailnet-ip>:8090`; the default is loopback only). Plain `http://` is accepted only for loopback and tailnet hosts, and covers servers only: browsers still need HTTPS.
 - Without the installer, run `hostd -agent <url>` yourself; it saves the credential in `$STATE_DIRECTORY` (`/var/lib/hostd` under the shipped unit).
 
-### Advanced
+### Advanced: sign in with an identity provider
 
-- **OpenID Connect** instead of built-in accounts, and `hostd -client login`: [Sign-in with OIDC](#sign-in-with-oidc).
+Built-in accounts are all a group needs. If you already run an OpenID Connect provider, `appd` can sign people in through it instead, which also enables `hostd -client login` from a terminal: [Sign-in with OIDC](#sign-in-with-oidc).
+
+### Advanced: other ways to connect
+
 - **A credential instead of a code**, for automation: [Agent channel](#agent-channel) (`appd agent mint`) and [Enroll a server for a tenant](#enroll-a-server-for-a-tenant) (the enroll endpoint, with `install.sh --agent-credential-file`).
 - **Which transports `appd` accepts** for the agent channel (TLS, trusted proxy, tailnet): [Agent channel](#agent-channel).
 

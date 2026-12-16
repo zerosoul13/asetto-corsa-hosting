@@ -179,10 +179,11 @@ func (h *handler) restoreConfig(w http.ResponseWriter, r *http.Request) {
 
 // applyView is the main screen's line about the last config change.
 type applyView struct {
-	Key     string `json:"key"` // changes whenever the report does
-	Text    string `json:"text"`
-	Tone    string `json:"tone"`
-	Restore bool   `json:"restore"` // offer "Restore previous config"
+	Key     string    `json:"key"` // changes whenever the report does
+	Text    string    `json:"text"`
+	Tone    string    `json:"tone"`
+	Restore bool      `json:"restore"` // offer "Restore previous config"
+	At      time.Time `json:"at"`
 }
 
 func newApplyView(r configapply.Report) *applyView {
@@ -193,7 +194,7 @@ func newApplyView(r configapply.Report) *applyView {
 	if r.Restore {
 		which, saved = "previous", "Previous match config restored."
 	}
-	v := &applyView{Key: r.Phase.String() + "@" + r.At.UTC().Format(time.RFC3339Nano)}
+	v := &applyView{Key: r.Phase.String() + "@" + r.At.UTC().Format(time.RFC3339Nano), At: r.At}
 	switch r.Phase {
 	case configapply.Restarting:
 		v.Tone, v.Text = "busy", "Applying the "+which+" match config. The server is restarting; everyone connected must rejoin."

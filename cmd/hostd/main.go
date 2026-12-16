@@ -234,8 +234,9 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 	}
 	invites := &inviteHolder{}
 	installDiscordNotifier(context.WithoutCancel(ctx), invites, webhookURL, cfg.serverCfg, cfg.tailnetHost, cfg.discordVoice, nil, log)
-	cfg.Stdout = newInviteWriter(newPrefixer(os.Stderr, "server stdout | "), invites)
-	cfg.Stderr = newInviteWriter(newPrefixer(os.Stderr, "server stderr | "), invites)
+	serverErrs := newServerErrors()
+	cfg.Stdout = newInviteWriter(serverErrs.writer(newPrefixer(os.Stderr, "server stdout | "), false), invites)
+	cfg.Stderr = newInviteWriter(serverErrs.writer(newPrefixer(os.Stderr, "server stderr | "), true), invites)
 	adapter, err := process.New(cfg.Config)
 	if err != nil {
 		return err
@@ -286,16 +287,14 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		opts.ReachabilityOff = off
 	} else {
 		reach := newReachRunner(checker.Run, reachEvery)
-		reachCtx, endReach := context.WithCancel(ctx)
-		reachDone := make(chan struct{})
-		go func() { reach.Run(reachCtx); close(reachDone) }()
-		defer func() { endReach(); <-reachDone }()
+		defer startReach(ctx, reach, sup.Status)()
 		opts.Reachability = reach
 	}
 	cfg.join = newJoinSource(cfg.serverCfg, cfg.tailnetHost, sup, invites, opts.Reachability)
 	var stopPlayers func()
 	cfg.players, cfg.session, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
+	opts.Players, opts.Session, opts.ServerErrors = cfg.players, cfg.session, serverErrs.Recent
 	live, stopLive := startLive(ctx, cfg, applier, sup, rconLaunch, &opts, log)
 	defer stopLive()
 	cfg.config = withLive(ctx, withAI(newConfigSource(cfg.serverCfg, applier), ai), live)
@@ -341,7 +340,7 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 // adminScreenOptions wires the admin screen to the parts of hostd this run
 // enabled. Each nil part leaves its screen section off.
 func adminScreenOptions(cfg *config, log *slog.Logger, invites *inviteHolder, contentState *contentHolder, applier *configapply.Applier, offered *downloads) web.Options {
-	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword, Platform: cfg.platform.View}
+	opts := web.Options{Name: filepath.Base(cfg.Path), Executable: cfg.Path, Version: version, Log: log, TailnetHost: cfg.tailnetHost, AdminPassword: cfg.adminPassword, Platform: cfg.platform.View}
 	opts.Invite = func() (string, bool) {
 		invite, ok := invites.Get()
 		return invite.URL, ok

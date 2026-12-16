@@ -40,8 +40,9 @@
   function tick() {
     for (const el of document.querySelectorAll("[data-ago]")) {
       const since = new Date(el.dataset.ago);
-      el.textContent = `for ${duration(Date.now() - since)}`;
-      el.title = `Since ${since.toLocaleString()}`;
+      const span = duration(Date.now() - since);
+      el.textContent = el.dataset.agoForm === "ago" ? `${span} ago` : `for ${span}`;
+      el.title = `${el.dataset.agoForm === "ago" ? "At" : "Since"} ${since.toLocaleString()}`;
     }
   }
 
@@ -62,6 +63,7 @@
     const el = document.activeElement;
     if (!el || !document.getElementById("main").contains(el)) return null;
     if (el.form) return `form[action="${el.form.getAttribute("action")}"] button`;
+    if (el.tagName === "SUMMARY" && el.parentElement.id) return `#${el.parentElement.id} > summary`;
     return el.id ? `#${el.id}` : null;
   }
 
@@ -76,7 +78,10 @@
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const doc = new DOMParser().parseFromString(await res.text(), "text/html");
     const main = document.getElementById("main");
+    // Disclosures the user opened stay open across the swap.
+    const open = [...main.querySelectorAll("details[open][id]")].map((d) => d.id);
     main.replaceChildren(...doc.getElementById("main").childNodes);
+    for (const id of open) document.getElementById(id)?.setAttribute("open", "");
     document.title = doc.title;
     localize(main);
     restoreFocus(key);
@@ -88,6 +93,20 @@
   function schedule(seconds) {
     clearTimeout(timer);
     timer = setTimeout(poll, Math.max(Number(seconds) * 1000 || STEADY_MS, ACTIVE_MS));
+  }
+
+  // patchLive updates the player count and session in place, so a player
+  // joining does not re-render the page, close a disclosure or move focus.
+  function patchLive(card, view) {
+    const live = `${view.players}|${view.session}`;
+    if (card.dataset.live === live) return;
+    card.dataset.live = live;
+    for (const [id, text] of [["players", view.players], ["session", view.session]]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.textContent = text;
+      el.classList.toggle("unknown", text === "Unknown");
+    }
   }
 
   const cardPoll = () => document.getElementById("instance").dataset.poll;
@@ -110,6 +129,12 @@
     } else {
       const observed = document.getElementById("observed");
       observed.dateTime = view.observedAt;
+      patchLive(card, view);
+      const beat = document.getElementById("heartbeat");
+      if (beat && view.platform?.lastHeartbeat) {
+        beat.dataset.ago = view.platform.lastHeartbeat;
+        beat.className = "num";
+      }
       localize(observed.parentElement);
     }
     schedule(view.pollSeconds);

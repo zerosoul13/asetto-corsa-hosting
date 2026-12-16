@@ -106,6 +106,9 @@ type Client struct {
 	// OnLink, if set, is told when the channel to appd comes up (true) and
 	// goes down (false), for hostd's own screen.
 	OnLink func(up bool)
+	// OnHeartbeat, if set, is told each time a heartbeat reaches the
+	// connection to appd, for hostd's own screen.
+	OnHeartbeat func(at time.Time)
 	// JoinResend is how often unchanged join info is sent again. Default: 30s.
 	JoinResend time.Duration
 	HTTPClient *http.Client // default: HTTP/1.1 only, with dial and header timeouts
@@ -302,7 +305,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		case <-ctx.Done():
 			return true, 0, ctx.Err()
 		case <-beat.C:
-			werr = codec.Write(Frame{Type: TypeHeartbeat})
+			werr = c.heartbeat(codec)
 		case <-poll.C:
 			if now := c.currentStatus(); now != reported {
 				reported = now
@@ -371,6 +374,17 @@ func (c *Client) reportInventory(ctx context.Context, codec *Codec) {
 		case <-t.C:
 		}
 	}
+}
+
+// heartbeat sends one heartbeat and tells OnHeartbeat once it is written.
+func (c *Client) heartbeat(codec *Codec) error {
+	if err := codec.Write(Frame{Type: TypeHeartbeat}); err != nil {
+		return err
+	}
+	if c.OnHeartbeat != nil {
+		c.OnHeartbeat(time.Now())
+	}
+	return nil
 }
 
 func (c *Client) setLink(up bool) {
