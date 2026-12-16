@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.5.8 (2026-12-16)
+
+### Highlights
+
+- **hostd's Open portal button now opens a portal you can sign in to (issue #217, PR #218).** In v0.5.7 it linked to the address hostd uses to reach appd (`http://127.0.0.1:8190` on a Windows install), and appd refused sign-in there. It now links to appd's `-public-url`.
+
+### Upgrade notes
+
+1. No database migration. Back up appd's database anyway. On Windows, stop appd and copy `appd.db*` (issue #170).
+2. Upgrade appd before hostd. The new link needs both at v0.5.8. With an older appd, hostd keeps the old link.
+
+### Fixed
+
+- **Open portal uses appd's public URL (issue #217).** appd sends a `welcome` frame with its `-public-url` when a hostd connects. hostd accepts only http or https with a host, no user info, query or fragment, and at most 2048 bytes. The banner links to `<public-url>/portal/servers`. An older appd sends no welcome and the link falls back to the agent URL. An older hostd ignores the new frame.
+
 ## v0.5.7 (2026-12-16)
 
 ### Highlights
