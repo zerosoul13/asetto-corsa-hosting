@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`appd backup` works on Windows (issue #170).** It failed with "sync …: Access is denied" because Windows needs write access to flush a file and cannot flush a directory. The file is now opened read-write before the flush on Windows, and the directory flush is skipped there. Linux behaviour is unchanged.
+
 ## v0.5.8 (2026-12-16)
 
 ### Highlights
