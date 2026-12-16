@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -391,5 +394,72 @@ func TestSessionsAside(t *testing.T) {
 	e.relaunch(p)
 	if snap, _ := e.applier.Snapshot(); !snap.SessionsAside {
 		t.Fatal("no sessions aside after RaceNow")
+	}
+}
+
+// syncBuffer is a log sink the background restart may write to.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Dropping a stash that is not there is quiet; one that cannot be removed is
+// logged, and the save still counts.
+func TestDropStashLogsOnlyARealFailure(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		stash func(dir string) error
+		warn  bool
+	}{
+		{"no stash", func(string) error { return nil }, false},
+		{"stash cannot be removed", func(dir string) error {
+			return os.MkdirAll(filepath.Join(dir, stashName, "inside"), 0o700)
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var logs syncBuffer
+			e := newEnv(t, configapply.Options{Log: slog.New(slog.NewTextHandler(&logs, nil))})
+			if err := c.stash(e.dir); err != nil {
+				t.Fatal(err)
+			}
+			e.apply(e.match("monza"))
+			if r := e.applier.Report(); r.Phase != configapply.Saved {
+				t.Fatalf("report = %+v, want Saved", r)
+			}
+			if got := strings.Contains(logs.String(), "could not remove the race sessions stash"); got != c.warn {
+				t.Fatalf("warned = %t, want %t: %s", got, c.warn, logs.String())
+			}
+		})
+	}
+}
+
+// A stash that cannot be read refuses BackToPractice, with nothing written.
+func TestBackToPracticeRefusesAnUnreadableStash(t *testing.T) {
+	e := newEnv(t, configapply.Options{})
+	m := e.match("magione")
+	m.Practice, m.Qualify = nil, nil
+	e.apply(m)
+	if err := os.Mkdir(filepath.Join(e.dir, stashName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.running()
+	before := e.read("server_cfg.ini")
+	if _, err := e.applier.BackToPractice(t.Context(), false); err == nil || !strings.Contains(err.Error(), "read "+stashName) {
+		t.Fatalf("err = %v, want a read error", err)
+	}
+	if !bytes.Equal(e.read("server_cfg.ini"), before) || e.applier.Busy() {
+		t.Fatal("a refused back to practice wrote or kept the lock")
 	}
 }
