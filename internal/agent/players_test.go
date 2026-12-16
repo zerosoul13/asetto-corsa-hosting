@@ -226,20 +226,26 @@ func TestSessionNamesMatchWhatThePollerReads(t *testing.T) {
 
 func TestStatusFrameRoundTripsTheSession(t *testing.T) {
 	for _, c := range []struct {
-		name, session, want string
+		name, session string
+		wantKey       bool   // whether the wire carries a "session" key at all
+		wantWire      string // the exact key and value, when it does
 	}{
-		{"race", SessionRace, `"session":"race"`},
-		{"unknown is omitted", "", ""},
+		{"race", SessionRace, true, `"session":"race"`},
+		{"unknown is omitted", "", false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var wire bytes.Buffer
 			if err := NewCodec(nil, &wire).Write(Frame{Type: TypeStatus, State: "Running", Session: c.session}); err != nil {
 				t.Fatal(err)
 			}
-			if c.want == "" && strings.Contains(wire.String(), "session") || !strings.Contains(wire.String(), c.want) {
-				t.Fatalf("wire = %s, want %q", wire.String(), c.want)
+			line := wire.String()
+			if got := strings.Contains(line, `"session"`); got != c.wantKey {
+				t.Fatalf("session key on the wire = %t, want %t: %s", got, c.wantKey, line)
 			}
-			got, err := NewCodec(strings.NewReader(wire.String()), nil).Read()
+			if c.wantKey && !strings.Contains(line, c.wantWire) {
+				t.Fatalf("wire = %s, want %s", line, c.wantWire)
+			}
+			got, err := NewCodec(strings.NewReader(line), nil).Read()
 			if err != nil || got.Session != c.session {
 				t.Fatalf("decoded %+v, %v", got, err)
 			}

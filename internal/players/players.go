@@ -33,6 +33,8 @@ const (
 )
 
 // sessionByID maps AssettoServer's fixed session type ids to their names.
+// The ids come from AssettoServer 0.0.54 ACServerConfiguration.cs: Practice 0,
+// Qualify 1, Race 2, fixed even when a session's section is missing.
 var sessionByID = map[int]string{0: Practice, 1: Qualify, 2: Race}
 
 // Count is how many players are connected and how many slots the server has,
