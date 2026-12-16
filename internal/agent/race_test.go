@@ -49,7 +49,7 @@ func TestApplyMatchCarriesModeAndRulesOnlyWhenSet(t *testing.T) {
 	}
 
 	match.Mode = servercfg.ModeFreeRoam
-	match.Rules = &servercfg.RaceRules{RaceOpen: 2, ReversedGrid: -1, ExtraLap: true, StartRule: 1}
+	match.Rules = &servercfg.RaceRules{RaceOpen: 1, ExtraLap: true, StartRule: 1, PitWindowStart: 2, PitWindowEnd: 4}
 	wire.Reset()
 	if err := NewCodec(nil, &wire).Write(Frame{Type: TypeCommand, ID: "c", Action: ActionApply, Match: &match}); err != nil {
 		t.Fatal(err)

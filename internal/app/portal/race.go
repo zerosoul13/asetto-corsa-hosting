@@ -12,7 +12,10 @@ func (v *configView) fillRace(cfg agent.Config) {
 	if !v.RaceCap {
 		return
 	}
-	v.ModeText, v.RulesText = servercfg.ModeLabel(cfg.Match.Mode), cfg.Match.Rules.Summary()
+	v.ModeText = servercfg.ModeLabel(cfg.Match.Mode)
+	if cfg.Match.Mode != servercfg.ModeFreeRoam { // the rules are about a race
+		v.RulesText = cfg.Match.Rules.Summary()
+	}
 }
 
 // ModeName names the form's session mode, for the restart confirmation.

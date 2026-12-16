@@ -269,14 +269,16 @@ func (f Form) parseSessions(m *servercfg.Match, found *problems) {
 		return &servercfg.TimedSession{Minutes: minutes, Open: open}
 	}
 	m.Practice = timed(FieldPractice, "Practice", f.PracticeMinutes, f.PracticeOpen)
-	m.Qualify = timed(FieldQualify, "Qualify", f.QualifyMinutes, f.QualifyOpen)
-	m.Race = f.parseRace(found)
+	if !f.freeRoam() { // free roam drops qualify and race, so it does not check them
+		m.Qualify = timed(FieldQualify, "Qualify", f.QualifyMinutes, f.QualifyOpen)
+		m.Race = f.parseRace(found)
+	}
 	if f.RulesPresent {
 		f.parseMode(m, found)
 		return
 	}
 	if m.Practice == nil && m.Qualify == nil && m.Race == nil && len(*found) == 0 {
-		found.add(FieldSessions, "Choose at least one session: give practice, qualify or the race a length above 0.")
+		found.add(FieldSessions, "%s", servercfg.RaceWeekendProblem)
 	}
 }
 

@@ -71,26 +71,31 @@ func (f Form) parseRules(m *servercfg.Match, found *problems) {
 
 // modeFields says which field a mode problem is shown next to.
 var modeFields = map[string]string{
-	servercfg.RaceWeekendProblem:      FieldRace,
+	servercfg.RaceWeekendProblem:      FieldSessions,
 	servercfg.FreeRoamPracticeProblem: FieldPractice,
+	servercfg.FreeRoamOpenProblem:     FieldPractice,
 }
 
-// parseMode sets the mode and fits the sessions to it: free roam has neither
-// qualify nor race. A session already refused is not also called missing.
+// sessionFields are the fields of the sessions; a mode problem is not added
+// on top of a problem in any of them.
+var sessionFields = []string{FieldPractice, FieldQualify, FieldRace, FieldSessions}
+
+// freeRoam says the form carries the race fieldset and chose free roam.
+func (f Form) freeRoam() bool { return f.RulesPresent && f.Mode == servercfg.ModeFreeRoam }
+
+// parseMode sets the mode and checks the sessions fit it. A session already
+// refused is not also called missing.
 func (f Form) parseMode(m *servercfg.Match, found *problems) {
 	if f.Mode != servercfg.ModeRaceWeekend && f.Mode != servercfg.ModeFreeRoam {
 		found.add(FieldMode, "%s", ModeProblem)
 		return
 	}
 	m.Mode = f.Mode
-	if m.Mode == servercfg.ModeFreeRoam {
-		m.Qualify, m.Race = nil, nil
+	if slices.ContainsFunc(*found, func(p Problem) bool { return slices.Contains(sessionFields, p.Field) }) {
+		return
 	}
 	for _, text := range m.ModeProblems() {
-		field := modeFields[text]
-		if !slices.ContainsFunc(*found, func(p Problem) bool { return p.Field == field }) {
-			found.add(field, "%s", text)
-		}
+		found.add(modeFields[text], "%s", text)
 	}
 }
 
@@ -101,17 +106,22 @@ type Option struct {
 }
 
 func options(current string, labels ...string) []Option {
-	out := make([]Option, len(labels))
+	out := make([]Option, len(labels), len(labels)+1)
+	known := false
 	for i, label := range labels {
 		value := strconv.Itoa(i)
 		out[i] = Option{Value: value, Label: label, Selected: value == current}
+		known = known || out[i].Selected
+	}
+	if !known {
+		out = append(out, Option{Value: current, Label: "Current value " + current + " (out of range)", Selected: true})
 	}
 	return out
 }
 
 // RaceOpenOptions are the choices of [RACE] IS_OPEN.
 func (f Form) RaceOpenOptions() []Option {
-	return options(f.Rules["IS_OPEN"], "Closed: no one joins once the race is on", "Open: players can join the race", "Open until 20 s before the start")
+	return options(f.Rules["IS_OPEN"], "Closed: no one joins until the server restarts", "Open: players can join the race")
 }
 
 // StartRuleOptions are the choices of START_RULE.

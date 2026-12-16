@@ -95,9 +95,9 @@
         <legend>Session mode</legend>
         <input type="hidden" name="race_form" value="1">
         <label class="choice"><input type="radio" name="session_mode" value="race_weekend"{{if eq .Form.Mode "race_weekend"}} checked{{end}}>
-          <span>Race weekend</span><span class="fine">Practice, qualify and race in order, then again. Friends take any free slot. Needs a race.</span></label>
+          <span>Race weekend</span><span class="fine">The sessions below, in order. Needs at least one.</span></label>
         <label class="choice"><input type="radio" name="session_mode" value="free_roam"{{if eq .Form.Mode "free_roam"}} checked{{end}}>
-          <span>Free roam</span><span class="fine">One practice that never ends. Qualify and race are not used.</span></label>
+          <span>Free roam</span><span class="fine">One practice that never ends, open to join. Qualify and race are not used.</span></label>
       </fieldset>
 
       <fieldset>
@@ -121,7 +121,7 @@
 
       <fieldset>
         <legend>Race rules</legend>
-        <p class="fine">How the race starts and ends. They apply in a race weekend.</p>
+        <p class="fine">How the race starts. They apply in a race weekend.</p>
         <label class="field">Joining the race
           <select name="rule_is_open">
             {{range .Form.RaceOpenOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
@@ -132,15 +132,7 @@
             {{range .Form.StartRuleOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
             {{end}}
           </select></label>
-        <label class="field">Reversed grid for a second race: 0 off, -1 all positions, or the top positions to reverse
-          <input type="number" name="rule_reversed_grid_race_positions" value="{{index .Form.Rules "REVERSED_GRID_RACE_POSITIONS"}}" min="-1" max="64" required></label>
-        <label class="field">Time after the winner finishes (seconds)
-          <input type="number" name="rule_race_over_time" value="{{index .Form.Rules "RACE_OVER_TIME"}}" min="0" max="3600" required></label>
-        <label class="field">Results screen (seconds)
-          <input type="number" name="rule_result_screen_time" value="{{index .Form.Rules "RESULT_SCREEN_TIME"}}" min="0" max="3600" required></label>
         <label class="choice"><input type="checkbox" name="rule_race_extra_lap"{{if .Form.ExtraLap}} checked{{end}}> One extra lap after a timed race</label>
-        <label class="field">Qualify wait: the time left to finish a lap after qualify ends, as a % of the best lap
-          <input type="number" name="rule_qualify_max_wait_perc" value="{{index .Form.Rules "QUALIFY_MAX_WAIT_PERC"}}" min="0" max="1000" required></label>
         <p class="fine">Pit window: laps, or minutes in a timed race. Leave both at 0 for none.</p>
         <label class="field">Pit window opens
           <input type="number" name="rule_race_pit_window_start" value="{{index .Form.Rules "RACE_PIT_WINDOW_START"}}" min="0" max="240" required></label>

@@ -17,8 +17,12 @@ func TestApplyRefusesABadModeOrRuleAndWritesNothing(t *testing.T) {
 		edit func(*servercfg.Match)
 		want string
 	}{
-		{"weekend without race", func(m *servercfg.Match) { m.Race = nil }, servercfg.RaceWeekendProblem},
+		{"weekend without sessions", func(m *servercfg.Match) { m.Practice, m.Qualify, m.Race = nil, nil, nil }, servercfg.RaceWeekendProblem},
 		{"free roam with race", func(m *servercfg.Match) { m.Mode, m.Qualify = servercfg.ModeFreeRoam, nil }, servercfg.FreeRoamSessionsProblem},
+		{"free roam closed", func(m *servercfg.Match) {
+			m.Mode, m.Qualify, m.Race = servercfg.ModeFreeRoam, nil, nil
+			m.Practice.Open = false
+		}, servercfg.FreeRoamOpenProblem},
 		{"rule out of bounds", func(m *servercfg.Match) { m.Rules.StartRule = 7 }, "Jump start penalty must be 0, 1 or 2."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -40,7 +44,7 @@ func TestApplyFreeRoamAndRulesRoundTrip(t *testing.T) {
 	e := newEnv(t, configapply.Options{})
 	m := e.match("magione")
 	m.Mode, m.Qualify, m.Race = servercfg.ModeFreeRoam, nil, nil
-	m.Rules = &servercfg.RaceRules{RaceOpen: 1, OverTimeSeconds: 60, StartRule: 2}
+	m.Rules = &servercfg.RaceRules{RaceOpen: 1, ExtraLap: true, StartRule: 2}
 	e.apply(m)
 	got, err := e.applier.Current()
 	if err != nil {

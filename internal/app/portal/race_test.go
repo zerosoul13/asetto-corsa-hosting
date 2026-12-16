@@ -12,7 +12,7 @@ import (
 )
 
 func raceRules() *servercfg.RaceRules {
-	return &servercfg.RaceRules{RaceOpen: 2, OverTimeSeconds: 120, ResultScreenSeconds: 60, ReversedGrid: -1, ExtraLap: true, StartRule: 1}
+	return &servercfg.RaceRules{RaceOpen: 1, ExtraLap: true, StartRule: 2, PitWindowStart: 3, PitWindowEnd: 6}
 }
 
 // raceEnv is configEnv with a hostd that reads and applies race sessions.
@@ -31,16 +31,14 @@ func raceForm(mode string) url.Values {
 	v.Set("race_form", "1")
 	v.Set("session_mode", mode)
 	for key, value := range map[string]string{
-		"IS_OPEN": "0", "RACE_OVER_TIME": "90", "RESULT_SCREEN_TIME": "30", "REVERSED_GRID_RACE_POSITIONS": "4",
-		"QUALIFY_MAX_WAIT_PERC": "120", "START_RULE": "2", "RACE_PIT_WINDOW_START": "2", "RACE_PIT_WINDOW_END": "4",
+		"IS_OPEN": "0", "START_RULE": "1", "RACE_PIT_WINDOW_START": "2", "RACE_PIT_WINDOW_END": "4",
 	} {
 		v.Set(matchform.RuleName(key), value)
 	}
 	return v
 }
 
-var postedRules = servercfg.RaceRules{RaceOpen: 0, OverTimeSeconds: 90, ResultScreenSeconds: 30, ReversedGrid: 4,
-	QualifyWaitPercent: 120, StartRule: 2, PitWindowStart: 2, PitWindowEnd: 4}
+var postedRules = servercfg.RaceRules{RaceOpen: 0, StartRule: 1, PitWindowStart: 2, PitWindowEnd: 4}
 
 func TestOwnerSeesSessionModeAndRaceRulesPrefilled(t *testing.T) {
 	e := raceEnv(t, false, "Stopped")
@@ -48,9 +46,8 @@ func TestOwnerSeesSessionModeAndRaceRulesPrefilled(t *testing.T) {
 	for _, want := range []string{
 		`name="race_form" value="1"`,
 		`name="session_mode" value="race_weekend" checked`, `name="session_mode" value="free_roam"`,
-		`name="rule_race_over_time" value="120"`, `name="rule_result_screen_time" value="60"`,
-		`name="rule_reversed_grid_race_positions" value="-1"`, `name="rule_race_extra_lap" checked`,
-		`<option value="2" selected>`, `<option value="1" selected>`,
+		`name="rule_race_pit_window_start" value="3"`, `name="rule_race_pit_window_end" value="6"`, `name="rule_race_extra_lap" checked`,
+		`<option value="1" selected>Open`, `<option value="2" selected>Drive-through`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
@@ -63,7 +60,7 @@ func TestOwnerSeesSessionModeAndRaceRulesPrefilled(t *testing.T) {
 func TestOlderHostdGetsNoSessionModeOrRules(t *testing.T) {
 	e := configEnv(t, false, "Stopped")
 	_, body := e.get(configURL, nil)
-	for _, bad := range []string{`name="race_form"`, `name="session_mode"`, `rule_race_over_time`} {
+	for _, bad := range []string{`name="race_form"`, `name="session_mode"`, `rule_start_rule`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("page for an older hostd has %q", bad)
 		}
@@ -157,7 +154,7 @@ func TestConfirmationCarriesModeAndRules(t *testing.T) {
 		t.Fatalf("no confirmation: %d", rec.Code)
 	}
 	for _, want := range []string{`name="race_form" value="1"`, `name="session_mode" value="race_weekend"`,
-		`name="rule_race_over_time" value="90"`, `name="rule_race_pit_window_end" value="4"`, "Race weekend"} {
+		`name="rule_start_rule" value="1"`, `name="rule_race_pit_window_end" value="4"`, "Race weekend"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("confirmation lacks %q", want)
 		}
@@ -170,8 +167,8 @@ func TestConfirmationCarriesModeAndRules(t *testing.T) {
 func TestMemberSeesTheModeAndRulesInWords(t *testing.T) {
 	e := raceEnv(t, true, "Running")
 	_, body := e.get(configURL, nil)
-	for _, want := range []string{"Session mode", "Race weekend", "Joining the race: open until 20 s before the start",
-		"Reversed grid: all positions", "Extra lap after a timed race: yes", "Jump start penalty: teleport to the pits"} {
+	for _, want := range []string{"Session mode", "Race weekend", "Joining the race: open",
+		"Extra lap after a timed race: yes", "Jump start penalty: drive-through", "Pit window: 3 to 6"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("read-only page lacks %q", want)
 		}
@@ -179,5 +176,36 @@ func TestMemberSeesTheModeAndRulesInWords(t *testing.T) {
 	e = configEnv(t, true, "Running")
 	if _, body = e.get(configURL, nil); strings.Contains(body, "Session mode") {
 		t.Error("read-only page for an older hostd shows a session mode")
+	}
+}
+
+// Race rules apply only to a race: a member's view of free roam leaves them out.
+func TestMemberSeesNoRaceRulesInFreeRoam(t *testing.T) {
+	e := raceEnv(t, true, "Running")
+	m := configMatch()
+	m.Race, m.Mode, m.Rules = nil, servercfg.ModeFreeRoam, raceRules()
+	e.channel.reportConfig("srv-1", agent.Config{Match: m, Version: cfgVersion, RaceSessions: true})
+	_, body := e.get(configURL, nil)
+	if !strings.Contains(body, "Free roam") {
+		t.Fatal("read-only page lacks the mode")
+	}
+	for _, bad := range []string{"Race rules", "Jump start penalty"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("free roam read-only page shows %q", bad)
+		}
+	}
+}
+
+// Free roam deletes [QUALIFY] and [RACE]: the restart confirmation says so.
+func TestConfirmationSaysFreeRoamRemovesQualifyAndRace(t *testing.T) {
+	e := raceEnv(t, false, "Running")
+	e.channel.reportPlayers("srv-1", 2, 18)
+	body := e.post(configURL, raceForm(servercfg.ModeFreeRoam), nil).Body.String()
+	if !strings.Contains(body, "Free roam removes the qualify and race sessions") {
+		t.Fatalf("confirmation lacks the free roam warning:\n%s", body)
+	}
+	body = e.post(configURL, raceForm(servercfg.ModeRaceWeekend), nil).Body.String()
+	if strings.Contains(body, "Free roam removes") {
+		t.Fatal("a race weekend confirmation warns about free roam")
 	}
 }

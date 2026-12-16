@@ -73,15 +73,11 @@ type storedMatch struct {
 // storedRules is servercfg.RaceRules; a version saved before them has none.
 // The conversions fail to compile when RaceRules gains a field.
 type storedRules struct {
-	RaceOpen            int  `json:"raceOpen"`
-	OverTimeSeconds     int  `json:"overTimeSeconds"`
-	ResultScreenSeconds int  `json:"resultScreenSeconds"`
-	ReversedGrid        int  `json:"reversedGrid"`
-	ExtraLap            bool `json:"extraLap"`
-	QualifyWaitPercent  int  `json:"qualifyWaitPercent"`
-	StartRule           int  `json:"startRule"`
-	PitWindowStart      int  `json:"pitWindowStart"`
-	PitWindowEnd        int  `json:"pitWindowEnd"`
+	RaceOpen       int  `json:"raceOpen"`
+	ExtraLap       bool `json:"extraLap"`
+	StartRule      int  `json:"startRule"`
+	PitWindowStart int  `json:"pitWindowStart"`
+	PitWindowEnd   int  `json:"pitWindowEnd"`
 }
 
 type storedAI struct {

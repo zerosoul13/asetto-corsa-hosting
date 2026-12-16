@@ -513,12 +513,7 @@ func configFromDocument(doc *Document) (Config, error) {
 	if err := readSessions(doc, &config.Match); err != nil {
 		return Config{}, err
 	}
-	config.Mode = modeOf(config.Match)
-	rules, err := readRules(doc)
-	if err != nil {
-		return Config{}, err
-	}
-	config.Rules = rules
+	config.Mode, config.Rules = modeOf(doc, config.Match), readRules(doc)
 	return config, nil
 }
 
