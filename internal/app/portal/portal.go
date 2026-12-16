@@ -85,6 +85,10 @@ type ServerChannel interface {
 	// Players returns the player count the server reported while it is
 	// Running, and false when it is unknown.
 	Players(id string) (agents.Players, bool)
+	// CurrentSession returns the session the server reported it runs while
+	// Running (agent.SessionPractice, SessionQualify or SessionRace), and
+	// false when it is unknown.
+	CurrentSession(id string) (string, bool)
 	// RestartCheck decides whether stopping or restarting the server needs a
 	// confirmation first; see agents.Service.RestartCheck. Every portal path
 	// that ends the game server asks it, so none can skip the question.

@@ -60,6 +60,7 @@
   {{if .Summary}}<p class="muted">{{.Summary}}</p>{{end}}{{end}}
   <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span></p>
   {{if .PlayersText}}<p class="players-count">{{.PlayersText}}</p>{{end}}
+  {{if .Session}}<p class="session-now">Session: <strong>{{.Session}}</strong>{{with .SessionOrder}}<br><span class="muted">Order: {{.}}</span>{{end}}</p>{{end}}
   {{with .Join}}
   <div class="join">
     {{if .JoinURL}}<p><a class="btn btn-primary" href="{{.JoinURL}}">Join in Content Manager</a><br><span class="muted">Opens Content Manager through acstuff.ru</span></p>{{end}}
