@@ -14,10 +14,9 @@ import (
 // part of it.
 type rosterView struct {
 	Players []agent.Player
-	// CanKick and CanBan are set for owners and admins while the server's
-	// hostd runs that command.
+	// CanKick is set for owners and admins while the server's hostd runs
+	// kick.
 	CanKick bool
-	CanBan  bool
 }
 
 // rosterView is the player list of a Running server, or nil when it is
@@ -33,22 +32,23 @@ func (p *Portal) rosterView(id string, canCommand bool) *rosterView {
 	}
 	v := &rosterView{Players: roster.Players}
 	if cfg, ok := p.reportedConfig(id); ok && cfg.Live != nil && canCommand {
-		v.CanKick, v.CanBan = cfg.Live.Offers(agent.LiveKick), cfg.Live.Offers(agent.LiveBan)
+		v.CanKick = cfg.Live.Offers(agent.LiveKick)
 	}
 	return v
 }
 
-// livePlayerCommand kicks or bans one player of a running server; the caller
+// liveKick kicks one player off a running server; the caller
 // has checked the role and the server. The first post asks for a
 // confirmation that names the player, from the server's own list; only a
 // post with confirm=1, the same slot and the same name, is sent. appd checks
 // the list again before sending and hostd reads the list from the server
 // right before running it, so a slot that changed hands is never kicked.
-// Every confirmed attempt is recorded with its result.
-func (p *Portal) livePlayerCommand(w http.ResponseWriter, r *http.Request, c request, a store.Agent, command string) {
+// Every confirmed attempt is recorded with its result. There is no ban:
+// AssettoServer 0.0.54's ban is permanent and has no unban.
+func (p *Portal) liveKick(w http.ResponseWriter, r *http.Request, c request, a store.Agent) {
 	slot, err := strconv.Atoi(r.PostFormValue("slot"))
 	name := r.PostFormValue("name")
-	cmd := agent.LiveCommand{Command: command, Slot: &slot, Name: name}
+	cmd := agent.LiveCommand{Command: agent.LiveKick, Slot: &slot, Name: name}
 	confirmed := r.PostFormValue("confirm") == "1"
 	player, listed := p.listedPlayer(a.ID, slot)
 	var notice string
@@ -58,10 +58,10 @@ func (p *Portal) livePlayerCommand(w http.ResponseWriter, r *http.Request, c req
 		return
 	case !listed || player.Name != name:
 		notice = playerChanged(cmd)
-	case !p.offersLive(a.ID, command):
-		notice = "Not sent: this server's hostd does not offer " + command + "."
+	case !p.offersLive(a.ID, agent.LiveKick):
+		notice = "Not sent: this server's hostd does not offer kick."
 	case !confirmed:
-		p.answerCommandView(w, r, c, a, func(v *serverView) { v.Confirm = playerConfirmation(cmd, player) })
+		p.answerCommandView(w, r, c, a, func(v *serverView) { v.Confirm = kickConfirmation(player) })
 		return
 	}
 	if !confirmed {
@@ -72,7 +72,7 @@ func (p *Portal) livePlayerCommand(w http.ResponseWriter, r *http.Request, c req
 	if notice == "" {
 		outcome, notice = p.sendLive(r.Context(), a.ID, cmd)
 	}
-	p.recordLive(r.Context(), c, a, command, playerArgs(cmd), outcome, notice)
+	p.recordLive(r.Context(), c, a, agent.LiveKick, playerArgs(cmd), outcome, notice)
 	p.answerCommand(w, r, c, a, notice)
 }
 
@@ -95,44 +95,34 @@ func (p *Portal) offersLive(id, command string) bool {
 	return ok && cfg.Live != nil && cfg.Live.Offers(command)
 }
 
-// playerConfirmation is the step shown before a kick or ban: it names the
-// player and their car, and a ban says it cannot be undone from here.
-func playerConfirmation(cmd agent.LiveCommand, player agent.Player) *confirmView {
+// kickConfirmation is the step shown before a kick: it names the player and
+// their car.
+func kickConfirmation(player agent.Player) *confirmView {
 	who := player.Name
 	if player.Car != "" {
 		who += " (" + player.Car + ")"
 	}
-	v := &confirmView{
-		Action: "live/" + cmd.Command,
-		Fields: []confirmField{{Name: "slot", Value: strconv.Itoa(player.Slot)}, {Name: "name", Value: player.Name}},
+	return &confirmView{
+		Action:  "live/" + agent.LiveKick,
+		Label:   "Kick " + player.Name,
+		Warning: "Kick " + who + " off the server now?",
+		Fields:  []confirmField{{Name: "slot", Value: strconv.Itoa(player.Slot)}, {Name: "name", Value: player.Name}},
 	}
-	if cmd.Command == agent.LiveBan {
-		v.Label, v.Danger = "Ban "+player.Name+" permanently", true
-		v.Warning = "Ban " + who + " permanently? They are disconnected and can never join this server again. " +
-			"AssettoServer 0.0.54 has no unban: neither the portal nor RCON can undo it, only editing the server's blacklist on the host."
-		return v
-	}
-	v.Label = "Kick " + player.Name
-	v.Warning = "Kick " + who + " off the server now?"
-	return v
 }
 
-// playerArgs is a kick or ban as its audit record shows it: the player's name
+// playerArgs is a kick as its audit record shows it: the player's name
 // and car slot, never a Steam ID.
 func playerArgs(cmd agent.LiveCommand) string {
 	return cmd.Name + " (car slot " + strconv.Itoa(*cmd.Slot) + ")"
 }
 
-// playerChanged is the notice of a kick or ban whose slot no longer holds the
+// playerChanged is the notice of a kick whose slot no longer holds the
 // player named.
 func playerChanged(cmd agent.LiveCommand) string {
 	return "Not sent: " + cmd.Name + " is no longer in car slot " + strconv.Itoa(*cmd.Slot) + "; the player list changed."
 }
 
-// playerDone is the notice of a kick or ban the server confirmed.
+// playerDone is the notice of a kick the server confirmed.
 func playerDone(cmd agent.LiveCommand) string {
-	if cmd.Command == agent.LiveBan {
-		return cmd.Name + " was banned."
-	}
 	return cmd.Name + " was kicked."
 }

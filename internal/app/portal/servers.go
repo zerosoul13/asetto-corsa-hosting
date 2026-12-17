@@ -83,8 +83,8 @@ type serverView struct {
 	Live *liveView
 }
 
-// confirmView is the confirmation step shown in place of an unconfirmed Stop,
-// kick or ban.
+// confirmView is the confirmation step shown in place of an unconfirmed Stop
+// or kick.
 type confirmView struct {
 	Action  string // the URL path after the server's, to post again with confirm=1
 	Label   string // the button text
@@ -92,8 +92,6 @@ type confirmView struct {
 	Players int    // the count the warning names; posted back so a higher one asks again
 	// Fields are posted back as they are: a kick's car slot and player name.
 	Fields []confirmField
-	// Danger marks a step that cannot be undone, such as a ban.
-	Danger bool
 }
 
 // confirmField is one hidden field a confirmation posts back.

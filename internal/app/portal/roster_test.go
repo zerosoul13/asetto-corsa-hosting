@@ -40,11 +40,14 @@ func TestTheCardListsThePlayersAndTheStatusPollFollowsThem(t *testing.T) {
 	_, page := e.get("/portal/servers", nil)
 	for _, want := range []string{
 		`aria-label="Players on vm-1"`, `<span class="roster-name">Alice</span> <span class="roster-car muted">ks_mazda_mx5_cup</span>`,
-		`<span class="roster-name">Bob</span>`, `aria-label="Kick Alice"`, `aria-label="Ban Bob"`, `name="slot" value="2"`,
+		`<span class="roster-name">Bob</span>`, `aria-label="Kick Alice"`, `aria-label="Kick Bob"`, `name="slot" value="2"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "/live/ban") || strings.Contains(page, ">Ban<") {
+		t.Error("the card offers a ban")
 	}
 	e.channel.reportRoster("srv-1", agent.Roster{Players: twoPlayers().Players[:1]})
 	_, status := e.get("/portal/servers/status?tenant=1", nil)
@@ -78,16 +81,14 @@ func TestMembersSeeThePlayersWithoutControls(t *testing.T) {
 	if !strings.Contains(page, ">Alice</span>") || !strings.Contains(page, ">Bob</span>") {
 		t.Fatal("a member does not see who is on the server")
 	}
-	if strings.Contains(page, "/live/kick") || strings.Contains(page, "/live/ban") || strings.Contains(page, "steamcommunity") {
-		t.Fatal("a member is offered kick or ban, or sees a Steam ID")
+	if strings.Contains(page, "/live/kick") || strings.Contains(page, "steamcommunity") {
+		t.Fatal("a member is offered kick, or sees a Steam ID")
 	}
-	for _, seg := range []string{"kick", "ban"} {
-		if rec := e.post("/portal/servers/srv-1/live/"+seg+"?tenant=1", url.Values{"slot": {"0"}, "name": {"Alice"}, "confirm": {"1"}}, nil); rec.Code != http.StatusForbidden {
-			t.Errorf("member %s = %d, want 403", seg, rec.Code)
-		}
+	if rec := e.post("/portal/servers/srv-1/live/kick?tenant=1", url.Values{"slot": {"0"}, "name": {"Alice"}, "confirm": {"1"}}, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("member kick = %d, want 403", rec.Code)
 	}
 	if calls, acts := e.channel.calls(), e.liveActions(); len(calls) != 0 || len(acts) != 0 {
-		t.Fatalf("a member's kick or ban went through: %v %v", calls, acts)
+		t.Fatalf("a member's kick went through: %v %v", calls, acts)
 	}
 }
 
@@ -100,12 +101,12 @@ func TestAnOlderHostdShowsTheCountOnly(t *testing.T) {
 	}
 
 	preKick := liveConfig()
-	preKick.Live.Commands = []string{agent.LiveSetTime, agent.LiveSetWeather, agent.LiveSay} // a hostd built before kick and ban
+	preKick.Live.Commands = []string{agent.LiveSetTime, agent.LiveSetWeather, agent.LiveSay} // a hostd built before kick
 	e.channel.reportConfig("srv-1", preKick)
 	e.channel.reportRoster("srv-1", twoPlayers())
 	_, page = e.get("/portal/servers", nil)
-	if !strings.Contains(page, ">Alice</span>") || strings.Contains(page, "/live/kick") || strings.Contains(page, "/live/ban") {
-		t.Fatal("a hostd that does not run kick and ban should list the players without controls")
+	if !strings.Contains(page, ">Alice</span>") || strings.Contains(page, "/live/kick") {
+		t.Fatal("a hostd that does not run kick should list the players without controls")
 	}
 	rec := e.post("/portal/servers/srv-1/live/kick?tenant=1", url.Values{"slot": {"0"}, "name": {"Alice"}, "confirm": {"1"}}, nil)
 	if !strings.Contains(rec.Body.String(), "does not offer kick") || len(e.channel.calls()) != 0 {
@@ -142,21 +143,15 @@ func TestKickAsksWithTheNameThenKicksAndRecordsIt(t *testing.T) {
 	}
 }
 
-func TestBanWarnsThatItIsPermanent(t *testing.T) {
+func TestThereIsNoBanRoute(t *testing.T) {
 	e := rosterServer(t, false)
-	rec := e.post("/portal/servers/srv-1/live/ban?tenant=1", url.Values{"slot": {"0"}, "name": {"Alice"}}, hx)
-	body := rec.Body.String()
-	if !strings.Contains(body, "Ban Alice (ks_mazda_mx5_cup) permanently?") || !strings.Contains(body, "has no unban") ||
-		!strings.Contains(body, `class="confirm confirm-danger"`) || !strings.Contains(body, `class="btn btn-danger" type="submit">Ban Alice permanently</button>`) {
-		t.Fatalf("ban confirmation = %s", body)
+	for _, form := range []url.Values{{"slot": {"0"}, "name": {"Alice"}}, {"slot": {"0"}, "name": {"Alice"}, "confirm": {"1"}}} {
+		if rec := e.post("/portal/servers/srv-1/live/ban?tenant=1", form, hx); rec.Code != http.StatusNotFound {
+			t.Errorf("ban = %d, want 404", rec.Code)
+		}
 	}
-	e.channel.answer(agents.Result{OK: true, Outcome: agent.OutcomeConfirmed, Reply: "Player banned."}, nil)
-	rec = e.post("/portal/servers/srv-1/live/ban?tenant=1", url.Values{"slot": {"0"}, "name": {"Alice"}, "confirm": {"1"}}, hx)
-	if !strings.Contains(rec.Body.String(), "Alice was banned.") {
-		t.Fatalf("confirmed ban = %s", rec.Body.String())
-	}
-	if acts := e.liveActions(); len(acts) != 1 || acts[0].Action != "ban" || acts[0].Outcome != store.LiveConfirmed {
-		t.Fatalf("audit = %+v", acts)
+	if calls, acts := e.channel.calls(), e.liveActions(); len(calls) != 0 || len(acts) != 0 {
+		t.Fatalf("a ban went through: %v %v", calls, acts)
 	}
 }
 

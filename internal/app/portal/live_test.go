@@ -178,7 +178,7 @@ func TestLiveNoticesSayWhatHappened(t *testing.T) {
 
 func TestLiveControlsAreRefusedToMembersOthersAndStrangers(t *testing.T) {
 	forms := map[string]url.Values{"time": {"time": {"13:45"}}, "weather": {"weather": {"1"}}, "say": {"text": {"hi"}},
-		"kick": {"slot": {"2"}, "name": {"Alice"}, "confirm": {"1"}}, "ban": {"slot": {"2"}, "name": {"Alice"}, "confirm": {"1"}}}
+		"kick": {"slot": {"2"}, "name": {"Alice"}, "confirm": {"1"}}}
 	t.Run("member", func(t *testing.T) {
 		e := liveServer(t, true)
 		for seg, form := range forms {

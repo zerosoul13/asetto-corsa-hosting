@@ -27,7 +27,6 @@ var liveCommands = map[string]string{
 	"weather": agent.LiveSetWeather,
 	"say":     agent.LiveSay,
 	"kick":    agent.LiveKick,
-	"ban":     agent.LiveBan,
 }
 
 // Why a card shows no live controls.
@@ -179,8 +178,6 @@ func liveLabel(command string) string {
 		return "Weather"
 	case agent.LiveKick:
 		return "Kick"
-	case agent.LiveBan:
-		return "Ban"
 	}
 	return "Broadcast"
 }
@@ -203,8 +200,8 @@ func (p *Portal) liveCommand(w http.ResponseWriter, r *http.Request, c request) 
 	if !ok {
 		return
 	}
-	if command == agent.LiveKick || command == agent.LiveBan {
-		p.livePlayerCommand(w, r, c, a, command)
+	if command == agent.LiveKick {
+		p.liveKick(w, r, c, a)
 		return
 	}
 	cmd, args, notice := p.liveFromForm(r, a.ID, command)

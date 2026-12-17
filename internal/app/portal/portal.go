@@ -116,10 +116,10 @@ type ServerChannel interface {
 	// the race (agent.ActionRaceNow) or back to practice (agent.ActionPractice).
 	// It restarts the server: ask RestartCheck first.
 	RaceControl(ctx context.Context, id, action string) (agents.Result, error)
-	// LiveCommand runs a live admin command (time, weather, broadcast, kick or
-	// ban) on the server's running game server; the result carries the
+	// LiveCommand runs a live admin command (time, weather, broadcast or
+	// kick) on the server's running game server; the result carries the
 	// server's reply. It refuses with agents.ErrLiveOff when hostd does not
-	// offer it, and a kick or ban with agents.ErrPlayerChanged when the last
+	// offer it, and a kick with agents.ErrPlayerChanged when the last
 	// player list does not have that player in that slot.
 	LiveCommand(ctx context.Context, id string, cmd agent.LiveCommand) (agents.Result, error)
 }

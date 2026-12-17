@@ -230,4 +230,3 @@ summary { cursor: pointer; color: var(--text-dim); }
 .roster-name { overflow-wrap: anywhere; font-weight: var(--fw-semibold); }
 .roster-car { overflow-wrap: anywhere; }
 .roster-actions { display: flex; gap: var(--space-1); }
-.confirm-danger .notice { border-left-color: var(--flag-red); }
