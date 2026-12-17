@@ -44,12 +44,13 @@
   </div>{{end}}
   {{with .Live}}{{template "server-live" $}}{{end}}
   <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
-  {{with .Confirm}}<div class="confirm" id="confirm-{{$.ID}}" role="alert">
+  {{with .Confirm}}<div class="confirm{{if .Danger}} confirm-danger{{end}}" id="confirm-{{$.ID}}" role="alert">
     <p class="notice">{{.Warning}}</p>
     <form class="inline" method="post" action="/portal/servers/{{$.ID}}/{{.Action}}?tenant={{id $.TenantID}}" hx-post="/portal/servers/{{$.ID}}/{{.Action}}?tenant={{id $.TenantID}}" hx-target="#server-{{$.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button">
       <input type="hidden" name="confirm" value="1">
       <input type="hidden" name="players" value="{{.Players}}">
-      <button class="btn btn-primary" type="submit">{{.Label}}</button>
+      {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+      {{end}}<button class="btn {{if .Danger}}btn-danger{{else}}btn-primary{{end}}" type="submit">{{.Label}}</button>
       <a class="btn btn-ghost" href="/portal/servers?tenant={{id $.TenantID}}">Cancel</a>
     </form>
   </div>{{end}}
@@ -61,6 +62,7 @@
   {{if .Summary}}<p class="muted">{{.Summary}}</p>{{end}}{{end}}
   <p class="state state-{{.Tone}}"><span class="state-label">{{.State}}</span></p>
   {{if .PlayersText}}<p class="players-count">{{.PlayersText}}</p>{{end}}
+  {{with .Roster}}{{template "server-roster" $}}{{end}}
   {{if .Session}}<p class="session-now">Session: <strong>{{.Session}}</strong>{{with .SessionOrder}}<br><span class="muted">Order: {{range $i, $step := .}}{{if $i}}<span aria-hidden="true"> → </span><span class="sr-only"> then </span>{{end}}{{$step}}{{end}}</span>{{end}}</p>{{end}}
   {{with .Join}}
   <div class="join">
@@ -89,6 +91,21 @@
     {{- if .LastSeen}} <span class="muted">Last seen <time datetime="{{.LastSeen}}" title="{{.LastSeen}}">{{.LastSeenAgo}}</time></span>{{end}}</p>
   </details>{{end}}
 </div>{{end}}
+
+{{define "server-roster"}}{{$id := .ID}}{{$t := id .TenantID}}{{$name := .Name}}{{with .Roster}}{{if .Players}}<ul class="roster" aria-label="Players on {{$name}}">
+  {{range .Players}}<li class="roster-player"><span class="roster-name">{{.Name}}</span>{{if .Car}} <span class="roster-car muted">{{.Car}}</span>{{end}}
+    {{if or $.Roster.CanKick $.Roster.CanBan}}<span class="roster-actions">
+      {{if $.Roster.CanKick}}<form class="inline" method="post" action="/portal/servers/{{$id}}/live/kick?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/kick?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="slot" value="{{.Slot}}"><input type="hidden" name="name" value="{{.Name}}">
+        <button class="btn btn-ghost" type="submit" aria-label="Kick {{.Name}}">Kick</button>
+      </form>{{end}}
+      {{if $.Roster.CanBan}}<form class="inline" method="post" action="/portal/servers/{{$id}}/live/ban?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/ban?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="slot" value="{{.Slot}}"><input type="hidden" name="name" value="{{.Name}}">
+        <button class="btn btn-ghost" type="submit" aria-label="Ban {{.Name}}">Ban</button>
+      </form>{{end}}
+    </span>{{end}}</li>
+  {{end}}
+</ul>{{end}}{{end}}{{end}}
 
 {{define "server-live"}}{{$id := .ID}}{{with .Live}}<section class="live" aria-labelledby="live-title-{{$id}}">
   <h3 id="live-title-{{$id}}" class="live-title">Live controls</h3>

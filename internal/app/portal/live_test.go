@@ -177,7 +177,8 @@ func TestLiveNoticesSayWhatHappened(t *testing.T) {
 }
 
 func TestLiveControlsAreRefusedToMembersOthersAndStrangers(t *testing.T) {
-	forms := map[string]url.Values{"time": {"time": {"13:45"}}, "weather": {"weather": {"1"}}, "say": {"text": {"hi"}}}
+	forms := map[string]url.Values{"time": {"time": {"13:45"}}, "weather": {"weather": {"1"}}, "say": {"text": {"hi"}},
+		"kick": {"slot": {"2"}, "name": {"Alice"}, "confirm": {"1"}}, "ban": {"slot": {"2"}, "name": {"Alice"}, "confirm": {"1"}}}
 	t.Run("member", func(t *testing.T) {
 		e := liveServer(t, true)
 		for seg, form := range forms {
@@ -224,8 +225,8 @@ func TestLiveControlsAreRefusedToMembersOthersAndStrangers(t *testing.T) {
 	})
 	t.Run("unknown control", func(t *testing.T) {
 		e := liveServer(t, false)
-		if rec := e.post("/portal/servers/srv-1/live/kick?tenant=1", url.Values{"text": {"0"}}, nil); rec.Code != http.StatusNotFound {
-			t.Errorf("kick = %d, want 404", rec.Code)
+		if rec := e.post("/portal/servers/srv-1/live/whois?tenant=1", url.Values{"slot": {"0"}}, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("whois = %d, want 404", rec.Code)
 		}
 	})
 }

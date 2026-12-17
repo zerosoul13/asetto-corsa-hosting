@@ -224,3 +224,10 @@ summary { cursor: pointer; color: var(--text-dim); }
 /* Green only for the server's own success reply; an unconfirmed answer stays plain. */
 .live-result-confirmed { color: var(--flag-green); }
 .live-result-refused { color: var(--flag-red); }
+/* Who is on a running server. Names are the players' own text: let them wrap. */
+.roster { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); }
+.roster-player { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.roster-name { overflow-wrap: anywhere; font-weight: var(--fw-semibold); }
+.roster-car { overflow-wrap: anywhere; }
+.roster-actions { display: flex; gap: var(--space-1); }
+.confirm-danger .notice { border-left-color: var(--flag-red); }

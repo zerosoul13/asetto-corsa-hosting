@@ -61,6 +61,9 @@ type serverView struct {
 	// PlayersText is "3 / 18 players" while the server is Running and reported
 	// a count; empty otherwise.
 	PlayersText string
+	// Roster is who is connected, while the server is Running and its hostd
+	// lists them; nil otherwise, and the card shows the count alone.
+	Roster *rosterView
 	// Session is "Practice", "Qualifying" or "Race" while the server is
 	// Running and reported which one it runs; empty otherwise. SessionOrder is
 	// the match's sessions in order, such as Practice, Qualifying, Race, when
@@ -80,12 +83,23 @@ type serverView struct {
 	Live *liveView
 }
 
-// confirmView is the confirmation step shown in place of an unconfirmed Stop.
+// confirmView is the confirmation step shown in place of an unconfirmed Stop,
+// kick or ban.
 type confirmView struct {
-	Action  string // the URL segment to post again, with confirm=1
+	Action  string // the URL path after the server's, to post again with confirm=1
 	Label   string // the button text
 	Warning string // "Stop now? 3 players will be dropped."
 	Players int    // the count the warning names; posted back so a higher one asks again
+	// Fields are posted back as they are: a kick's car slot and player name.
+	Fields []confirmField
+	// Danger marks a step that cannot be undone, such as a ban.
+	Danger bool
+}
+
+// confirmField is one hidden field a confirmation posts back.
+type confirmField struct {
+	Name  string
+	Value string
 }
 
 // serversView is the Servers page: the tenant's servers and whether this role
@@ -149,6 +163,7 @@ func (p *Portal) serverView(ctx context.Context, a store.Agent, canCommand bool,
 	}
 	if view.State == "Running" {
 		s.PlayersText = p.playersText(a.ID)
+		s.Roster = p.rosterView(a.ID, canCommand)
 		p.sessionCard(&s)
 		s.Race = p.raceControls(a.ID, canCommand)
 	}
