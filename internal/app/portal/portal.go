@@ -62,6 +62,8 @@ type Store interface {
 	ConfigVersionByID(ctx context.Context, tenantID int64, agentID string, id int64) (store.ConfigVersion, error)
 	SetConfigPreset(ctx context.Context, tenantID int64, agentID string, id int64, name string) error
 	ClearConfigPreset(ctx context.Context, tenantID int64, agentID string, id int64) error
+	RecordLiveAction(ctx context.Context, a store.LiveAction) (store.LiveAction, error)
+	RecentLiveActions(ctx context.Context, tenantID int64, agentID string, limit int) ([]store.LiveAction, error)
 }
 
 // ServerChannel is the live agent state the Servers page reads and the
@@ -110,6 +112,10 @@ type ServerChannel interface {
 	// the race (agent.ActionRaceNow) or back to practice (agent.ActionPractice).
 	// It restarts the server: ask RestartCheck first.
 	RaceControl(ctx context.Context, id, action string) (agents.Result, error)
+	// LiveCommand runs a live admin command (time, weather or broadcast) on
+	// the server's running game server; the result carries the server's reply.
+	// It refuses with agents.ErrLiveOff when hostd does not offer it.
+	LiveCommand(ctx context.Context, id string, cmd agent.LiveCommand) (agents.Result, error)
 }
 
 //go:embed templates static
@@ -219,6 +225,8 @@ func (p *Portal) Register(mux *http.ServeMux) {
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset", p.protected(p.savePreset))
 	mux.Handle("POST /portal/servers/{serverID}/config/versions/{versionID}/preset/delete", p.protected(p.deletePreset))
 	mux.Handle("POST /portal/servers/{serverID}/{action}", p.protected(p.commandServer))
+	mux.Handle("GET /portal/servers/{serverID}/live", p.protected(p.liveControlsFragment))
+	mux.Handle("POST /portal/servers/{serverID}/live/{command}", p.protected(p.liveCommand))
 	mux.Handle("GET /portal/fragments/team", p.protected(p.teamFragment))
 	mux.Handle("POST /portal/teams", p.protected(p.createTeam))
 	mux.Handle("POST /portal/team/rename", p.protected(p.renameTeam))

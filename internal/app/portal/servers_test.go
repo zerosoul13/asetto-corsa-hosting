@@ -105,6 +105,18 @@ func (f *fakeServers) RaceControl(_ context.Context, id, action string) (agents.
 	return f.result, f.err
 }
 
+// LiveCommand answers like agents.Service: refused when the reported config
+// does not offer the command, else the next answer.
+func (f *fakeServers) LiveCommand(_ context.Context, id string, c agent.LiveCommand) (agents.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if l := f.cfgs[id].Live; l == nil || !l.Offers(c.Command) {
+		return agents.Result{}, agents.ErrLiveOff
+	}
+	f.sent = append(f.sent, id+"/live:"+c.Describe())
+	return f.result, f.err
+}
+
 func (f *fakeServers) Inventory(id string) (agents.Inventory, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

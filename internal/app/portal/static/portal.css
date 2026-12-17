@@ -209,3 +209,18 @@
 .players-checking { color: var(--flag-amber); }
 summary { cursor: pointer; color: var(--text-dim); }
 .details, .reveal { display: grid; gap: var(--space-2); }
+
+/* Live controls: time, weather and broadcast while the server runs. */
+
+.live { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.live-title, .live-log-title { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.live-forms { display: grid; gap: var(--space-3); }
+.live-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.live-form .field { flex: 1 1 12rem; }
+.live-say .field { flex-basis: 100%; }
+.live-log { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); }
+.live-what { overflow-wrap: anywhere; }
+.live-controls { display: grid; gap: var(--space-2); }
+/* Green only for the server's own success reply; an unconfirmed answer stays plain. */
+.live-result-confirmed { color: var(--flag-green); }
+.live-result-refused { color: var(--flag-red); }

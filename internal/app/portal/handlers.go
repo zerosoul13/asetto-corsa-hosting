@@ -146,7 +146,7 @@ func (p *Portal) loadPageData(r *http.Request, c request, key string, view *page
 		}
 		view.Hosting = v
 	case "servers":
-		v, err := p.serversView(r, c)
+		v, err := p.serversView(r, c, true)
 		if err != nil {
 			return err
 		}

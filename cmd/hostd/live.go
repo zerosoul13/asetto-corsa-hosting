@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +26,11 @@ import (
 // liveTTL is how long hostd reuses its answer about live controls. The guard
 // reads the firewall, which costs a process start on Windows.
 const liveTTL = time.Minute
+
+// liveRetryTTL is how long hostd reuses an answer that live controls are off
+// while the game server runs: RCON opens a few seconds after the server
+// starts, and the portal should not wait a minute to offer the controls.
+const liveRetryTTL = 5 * time.Second
 
 // rconStore is the part of configapply.Applier that reads and writes RconPort.
 type rconStore interface {
@@ -73,7 +80,9 @@ type liveControls struct {
 	log       *slog.Logger
 	guard     func(ctx context.Context, port int) reachability.RconVerdict
 	dial      func(ctx context.Context, port int, password string) (io.Closer, error)
-	now       func() time.Time
+	// run sends one command over RCON and returns the reply; nil means rconRun.
+	run func(ctx context.Context, port int, password string, cmd rcon.Command) (string, error)
+	now func() time.Time
 
 	mu       sync.Mutex
 	at       time.Time
@@ -106,9 +115,11 @@ func newLiveControls(cfg config, applier *configapply.Applier, log *slog.Logger)
 
 // startLive wires the RCON controller into the screen options, hooks it into
 // every server launch and starts securing RCON in the background, which can
-// take a firewall read. It returns nil and a no-op stop when there is no
-// controller. stop waits for the background step, which ctx's cancellation
-// cuts short.
+// take a firewall read. It also evaluates live controls again each time the
+// server enters Running, so the portal offers them as soon as RCON answers.
+// It returns nil and a no-op stop when there is no controller. stop ends the
+// re-checks and waits for the background step, which ctx's cancellation cuts
+// short.
 func startLive(ctx context.Context, cfg config, applier *configapply.Applier, sup interface{ Status() lifecycle.Snapshot }, launch *rconAdapter, opts *web.Options, log *slog.Logger) (*liveControls, func()) {
 	live := newLiveControls(cfg, applier, log)
 	if live == nil {
@@ -120,9 +131,11 @@ func startLive(ctx context.Context, cfg config, applier *configapply.Applier, su
 	}
 	launch.live.Store(live)
 	opts.Live = func() agent.LiveControls { return live.Capability(ctx) }
-	secured := make(chan struct{})
-	go func() { live.Enable(ctx); close(secured) }()
-	return live, func() { <-secured }
+	recheck, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { live.Enable(ctx) })
+	wg.Go(func() { recheckOnRun(recheck, sup.Status, live.Refresh, runPoll) })
+	return live, func() { cancel(); wg.Wait() }
 }
 
 // rconAdapter secures RCON before every launch of the game server, because
@@ -390,7 +403,11 @@ func extraProblem(err error) string {
 // Capability is the live-controls state for the agent frame and the screen.
 func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 	l.mu.Lock()
-	if !l.at.IsZero() && l.now().Sub(l.at) < liveTTL {
+	ttl := liveTTL
+	if !l.cached.Available && l.enabled && l.running != nil && l.running() {
+		ttl = liveRetryTTL
+	}
+	if !l.at.IsZero() && l.now().Sub(l.at) < ttl {
 		c := l.cached
 		l.mu.Unlock()
 		return c
@@ -403,6 +420,15 @@ func (l *liveControls) Capability(ctx context.Context) agent.LiveControls {
 		l.mu.Unlock()
 	}
 	return c
+}
+
+// Refresh drops the cached answer and evaluates live controls again. hostd
+// calls it each time the game server enters Running, so the portal learns
+// within a status poll that RCON came up with the new run.
+func (l *liveControls) Refresh(ctx context.Context) error {
+	l.reset()
+	l.Capability(ctx)
+	return ctx.Err()
 }
 
 func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
@@ -438,7 +464,136 @@ func (l *liveControls) evaluate(ctx context.Context) agent.LiveControls {
 	l.mu.Lock()
 	l.notice = ""
 	l.mu.Unlock()
-	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions)}
+	weathers, _ := weathersOf(l.serverCfg)
+	return agent.LiveControls{Available: true, Actions: slices.Clone(rcon.Actions), Weathers: weathers, Commands: slices.Clone(agent.LiveCommands)}
+}
+
+// weathersOf lists the weathers of server_cfg.ini the way AssettoServer
+// 0.0.54 loads them (IniDataExtensions.Deserialize): [WEATHER_0],
+// [WEATHER_1] and so on, names matched exactly, stopping at the first id with
+// no section. A section after a gap is never loaded, so it is not listed, and
+// setweather <id> picks the id-th entry of this list. Each comes with its
+// GRAPHICS value, the name AssettoServer and Content Manager show.
+func weathersOf(path string) ([]agent.LiveWeather, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the operator's own server_cfg.ini.
+	if err != nil {
+		return nil, err
+	}
+	sections := map[string]bool{}
+	for line := range strings.Lines(strings.TrimPrefix(string(data), "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if len(line) > 2 && line[0] == '[' && line[len(line)-1] == ']' {
+			sections[strings.TrimSpace(line[1:len(line)-1])] = true
+		}
+	}
+	doc := servercfg.Parse(data)
+	var out []agent.LiveWeather
+	for id := 0; id <= agent.MaxLiveWeatherID; id++ {
+		section := "WEATHER_" + strconv.Itoa(id)
+		if !sections[section] {
+			break
+		}
+		name, _ := doc.Get(section, "GRAPHICS")
+		if name == "" {
+			name = strings.ToLower(section)
+		}
+		out = append(out, agent.LiveWeather{ID: id, Name: name})
+	}
+	return out, nil
+}
+
+// errLiveOff is the error of a live command that arrives while live controls
+// are off: the reason says which step is missing.
+type errLiveOff string
+
+func (e errLiveOff) Error() string { return string(e) }
+
+// Run sends one live command from the portal to the game server over loopback
+// RCON and returns the server's reply. It runs only while live controls are
+// on, checks the command again, and refuses a weather id that has no
+// [WEATHER_n] section. ADMIN_PASSWORD is read for this one login and dropped;
+// an error never carries it, nor any text the handshake handled.
+func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, error) {
+	if !l.enabled {
+		return "", errLiveOff("live controls are off: hostd was started without -live-controls")
+	}
+	cmd, err := c.RCON()
+	if err != nil {
+		return "", err
+	}
+	if c.Command == agent.LiveSetWeather {
+		if werr := l.checkWeather(*c.Weather); werr != nil {
+			return "", werr
+		}
+	}
+	if capab := l.Capability(ctx); !capab.Available {
+		return "", errLiveOff(capab.Reason)
+	}
+	p, reason := l.prepare(ctx, false)
+	if reason != "" {
+		return "", errLiveOff(reason)
+	}
+	run := l.run
+	if run == nil {
+		run = rconRun
+	}
+	reply, err := run(ctx, p.port, p.password, cmd)
+	if err != nil {
+		l.log.Warn("live command failed", "command", cmd.Name(), "error_class", rconErrorClass(err))
+		return "", errors.New(rconProblem(err))
+	}
+	l.log.Info("live command sent", "command", cmd.Name())
+	return strings.TrimSpace(reply), nil
+}
+
+// checkWeather refuses a weather id with no [WEATHER_n] section.
+func (l *liveControls) checkWeather(id int) error {
+	weathers, err := weathersOf(l.serverCfg)
+	if err != nil {
+		return errLiveOff("server_cfg.ini could not be read")
+	}
+	if !slices.ContainsFunc(weathers, func(w agent.LiveWeather) bool { return w.ID == id }) {
+		return fmt.Errorf("%w: weather %d is not configured in server_cfg.ini", agent.ErrLiveCommand, id)
+	}
+	return nil
+}
+
+// rconRun logs in to RCON on loopback, sends cmd and closes the connection.
+func rconRun(ctx context.Context, port int, password string, cmd rcon.Command) (string, error) {
+	c, err := rcon.Dial(ctx, port, password)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	return c.Run(ctx, cmd)
+}
+
+// rconErrorClass names the kind of an RCON failure for the log, never its text.
+func rconErrorClass(err error) string {
+	switch {
+	case errors.Is(err, rcon.ErrAuth):
+		return "auth"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	case errors.Is(err, rcon.ErrReplyTooLarge):
+		return "reply_too_large"
+	case errors.Is(err, rcon.ErrProtocol):
+		return "protocol"
+	}
+	return "connect"
+}
+
+// rconProblem is an RCON failure as one sentence for the portal.
+func rconProblem(err error) string {
+	switch rconErrorClass(err) {
+	case "auth":
+		return "the server rejected the RCON password; restart it so RCON picks up ADMIN_PASSWORD"
+	case "timeout":
+		return "the server did not answer over RCON in time"
+	case "reply_too_large", "protocol":
+		return "the server's RCON answer could not be read"
+	}
+	return "cannot reach RCON; is the server running?"
 }
 
 // noticeOr is the notice that RCON was closed, when there is one, else reason.

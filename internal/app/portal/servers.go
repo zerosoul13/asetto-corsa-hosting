@@ -74,6 +74,10 @@ type serverView struct {
 	// Race holds the race controls while the server is Running a race weekend
 	// and its hostd offers them; nil otherwise.
 	Race *raceControlsView
+	// Live is the live controls part: the forms for owners and admins while
+	// the server runs and hostd offers them, else why not, and the recent
+	// live changes.
+	Live *liveView
 }
 
 // confirmView is the confirmation step shown in place of an unconfirmed Stop.
@@ -97,20 +101,22 @@ type serversView struct {
 
 // serversView loads the tenant's servers with their live state. With no
 // channel wired every server reads as Unknown and disconnected.
-func (p *Portal) serversView(r *http.Request, c request) (serversView, error) {
+// full loads what only a whole page needs, such as the recent live changes;
+// the status poll passes false.
+func (p *Portal) serversView(r *http.Request, c request, full bool) (serversView, error) {
 	rows, err := p.store.AgentsForTenant(r.Context(), c.tenant.ID)
 	if err != nil {
 		return serversView{}, err
 	}
 	v := serversView{CanCommand: atLeast(c.tenant.Role, tenant.Admin), CanAdd: canAddServer(c), Added: r.URL.Query().Get("added") == "1", Applied: r.URL.Query().Get("applied") == "1", Unchanged: r.URL.Query().Get("unchanged") == "1"}
 	for _, a := range rows {
-		v.List = append(v.List, p.serverView(a, v.CanCommand, ""))
+		v.List = append(v.List, p.serverView(r.Context(), a, v.CanCommand, "", full))
 	}
 	return v, nil
 }
 
 // serverView reads one stored agent's live state from the channel.
-func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serverView {
+func (p *Portal) serverView(ctx context.Context, a store.Agent, canCommand bool, notice string, full bool) serverView {
 	view := agents.View{State: agents.Unknown}
 	connected := false
 	var join *agents.JoinInfo
@@ -146,6 +152,7 @@ func (p *Portal) serverView(a store.Agent, canCommand bool, notice string) serve
 		p.sessionCard(&s)
 		s.Race = p.raceControls(a.ID, canCommand)
 	}
+	s.Live = p.liveView(ctx, a, view.State, canCommand, full)
 	return s
 }
 
@@ -268,7 +275,7 @@ func failedReason(r *agent.JoinReach) string {
 // command or notice is lost. Any member may read it; it runs behind the same
 // session and tenant checks as the page, so a non-member gets 404.
 func (p *Portal) serversStatus(w http.ResponseWriter, r *http.Request, c request) {
-	v, err := p.serversView(r, c)
+	v, err := p.serversView(r, c, false)
 	if err != nil {
 		p.fail(w, "load servers", err)
 		return
@@ -362,7 +369,7 @@ func (p *Portal) answerCommand(w http.ResponseWriter, r *http.Request, c request
 func (p *Portal) answerCommandView(w http.ResponseWriter, r *http.Request, c request, a store.Agent, edit func(*serverView)) {
 	if isHTMX(r) {
 		var buf bytes.Buffer
-		view := p.serverView(a, true, "")
+		view := p.serverView(r.Context(), a, true, "", true)
 		edit(&view)
 		if err := serversFragment.ExecuteTemplate(&buf, "server-card", view); err != nil {
 			p.fail(w, "render server card", err)
@@ -371,7 +378,7 @@ func (p *Portal) answerCommandView(w http.ResponseWriter, r *http.Request, c req
 		writeHTML(w, http.StatusOK, buf.Bytes())
 		return
 	}
-	v, err := p.serversView(r, c)
+	v, err := p.serversView(r, c, true)
 	if err != nil {
 		p.fail(w, "load servers", err)
 		return

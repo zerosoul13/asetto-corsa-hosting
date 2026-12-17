@@ -11,7 +11,6 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/app/store"
-	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
 )
 
 // deadlineWriter bounds every write so a peer that stops reading cannot hold
@@ -172,7 +171,7 @@ func (s *session) deliver(f agent.Frame) {
 	}
 }
 
-func (s *session) send(ctx context.Context, action string, match *servercfg.Match, base string, allow *bool, track, layout string) (Result, error) {
+func (s *session) send(ctx context.Context, cmd agent.Frame) (Result, error) {
 	id, ch := newCommandID(), make(chan agent.Frame, 1)
 	s.mu.Lock()
 	if len(s.pending) >= maxPending {
@@ -186,13 +185,14 @@ func (s *session) send(ctx context.Context, action string, match *servercfg.Matc
 		delete(s.pending, id)
 		s.mu.Unlock()
 	}
-	if err := s.codec.Write(agent.Frame{Type: agent.TypeCommand, ID: id, Action: action, Match: match, BaseVersion: base, AllowRestart: allow, Track: track, Layout: layout}); err != nil {
+	cmd.Type, cmd.ID = agent.TypeCommand, id
+	if err := s.codec.Write(cmd); err != nil {
 		forget() // a frame cut short never decodes on hostd, so nothing ran
 		return Result{}, fmt.Errorf("%w: %w", ErrNotConnected, err)
 	}
 	select {
 	case f := <-ch:
-		return Result{OK: f.OK, Outcome: f.Outcome, Error: f.Error, Problems: f.Problems}, nil
+		return Result{OK: f.OK, Outcome: f.Outcome, Error: f.Error, Problems: f.Problems, Reply: f.Reply}, nil
 	case <-ctx.Done():
 		forget()
 		return Result{}, fmt.Errorf("%w: %w", ErrOutcomeUnknown, ctx.Err())

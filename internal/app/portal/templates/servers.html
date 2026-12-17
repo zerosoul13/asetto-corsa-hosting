@@ -42,6 +42,7 @@
     </form>{{end}}
     <p class="hint">The server restarts into the session; AssettoServer never ends a race by itself. Start race again restarts the race.</p>
   </div>{{end}}
+  {{with .Live}}{{template "server-live" $}}{{end}}
   <p class="content-summary">{{if .ContentReported}}<a href="/portal/servers/{{.ID}}/content?tenant={{id .TenantID}}">{{.Content}}</a>{{else}}<span class="muted">{{.Content}}</span>{{end}}</p>
   {{with .Confirm}}<div class="confirm" id="confirm-{{$.ID}}" role="alert">
     <p class="notice">{{.Warning}}</p>
@@ -87,4 +88,42 @@
     <p><span class="connected">Connected: {{if .Connected}}yes{{else}}no{{end}}</span>
     {{- if .LastSeen}} <span class="muted">Last seen <time datetime="{{.LastSeen}}" title="{{.LastSeen}}">{{.LastSeenAgo}}</time></span>{{end}}</p>
   </details>{{end}}
+</div>{{end}}
+
+{{define "server-live"}}{{$id := .ID}}{{with .Live}}<section class="live" aria-labelledby="live-title-{{$id}}">
+  <h3 id="live-title-{{$id}}" class="live-title">Live controls</h3>
+  {{template "live-controls" .Controls}}
+  {{with .Recent}}<h4 class="live-log-title" id="live-log-{{$id}}">Recent live changes</h4>
+  <ol class="live-log" aria-labelledby="live-log-{{$id}}">
+    {{range .}}<li><span class="live-what">{{.Action}}: {{.Args}}</span> <span class="live-result live-result-{{.Outcome}}">{{if eq .Outcome "answered"}}Not confirmed: {{end}}{{.Result}}</span> <span class="muted">by {{.Who}}, <time datetime="{{.WhenISO}}" title="{{.WhenISO}}">{{.When}}</time></span></li>
+    {{end}}
+  </ol>{{end}}
+</section>{{end}}{{end}}
+
+{{define "live-controls"}}{{$id := .ID}}{{$t := id .TenantID}}<div class="live-controls" id="live-controls-{{$id}}" hx-get="/portal/servers/{{$id}}/live?tenant={{$t}}&amp;have={{.Key}}" hx-trigger="every 5s" hx-swap="outerHTML">
+  {{if .Offered}}<p class="hint" id="live-hint-{{$id}}">Changes apply now and last until the next restart. Saved defaults are on the Match page.</p>
+  {{if .CanControl}}<div class="live-forms">
+    {{if .CanTime}}<form class="live-form" method="post" action="/portal/servers/{{$id}}/live/time?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/time?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <div class="field"><label for="live-time-{{$id}}">Time of day</label>
+        <input id="live-time-{{$id}}" name="time" type="time" step="60" required aria-describedby="live-hint-{{$id}}"></div>
+      <button class="btn btn-ghost" type="submit">Set time</button>
+    </form>{{end}}
+    {{if .CanWeather}}<form class="live-form" method="post" action="/portal/servers/{{$id}}/live/weather?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/weather?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <div class="field"><label for="live-weather-{{$id}}">Weather</label>
+        <select id="live-weather-{{$id}}" name="weather" required aria-describedby="live-hint-{{$id}}">
+          {{range .Weathers}}<option value="{{.ID}}">{{.Name}} (WEATHER_{{.ID}})</option>
+          {{end}}
+        </select></div>
+      <button class="btn btn-ghost" type="submit">Set weather</button>
+    </form>{{end}}
+    {{if .CanSay}}<form class="live-form live-say" method="post" action="/portal/servers/{{$id}}/live/say?tenant={{$t}}" hx-post="/portal/servers/{{$id}}/live/say?tenant={{$t}}" hx-target="#server-{{$id}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <div class="field"><label for="live-say-{{$id}}">Message to everyone on the server</label>
+        <input id="live-say-{{$id}}" name="text" type="text" required maxlength="{{.MaxSay}}" autocomplete="off" aria-describedby="live-say-hint-{{$id}}">
+        <span class="hint" id="live-say-hint-{{$id}}">Up to {{.MaxSay}} characters. Shows in game chat as CONSOLE: your message.</span></div>
+      <button class="btn btn-ghost" type="submit">Broadcast</button>
+    </form>{{end}}
+  </div>{{else}}
+  {{with .Weathers}}<p class="muted">Weathers on this server: {{range $i, $w := .}}{{if $i}}, {{end}}{{$w.Name}}{{end}}</p>{{end}}
+  <p class="muted">Only owners and admins change these.</p>{{end}}
+  {{else}}<p class="muted">{{.Off}}</p>{{end}}
 </div>{{end}}
