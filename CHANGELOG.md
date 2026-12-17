@@ -5,17 +5,22 @@
 ### Highlights
 
 - **Change the time, the weather and chat live from the portal (issue #172, PR #223).** While the race runs, an owner or admin sets the time of day, picks one of the server's weathers, or broadcasts a message to everyone on the server, from the server card, with no restart. The card shows AssettoServer's reply and lists the last 10 live changes. Members see the weathers and the changes, without the controls. Changes last until the next restart.
+- **See who is on the server, and kick or ban a player from the portal (issue #173).** The server card lists each connected driver by name and car, and follows them within one status poll. Owners and admins get Kick and Ban next to each name. Both ask first, naming the player. Ban warns that it is permanent: AssettoServer 0.0.54 has no unban. Members see the list with no controls, and nobody sees Steam IDs. Every confirmed kick or ban goes into the live-changes audit.
 
 ### Upgrade notes
 
 1. **Database migration 0011** adds the `live_actions` table, the audit record of every live change: who, which server, the command and its arguments (broadcast text included), when, and the result. It keeps the newest 200 per server. Back up appd's database first. On Windows, stop appd and copy `appd.db*` (issue #170).
-2. Upgrade appd and hostd together. The controls appear only when hostd is this version and runs with `-live-controls` (see issue #171). An older hostd shows no controls, and the card says why.
+2. **Database migration 0012** rebuilds `live_actions` so it also accepts `kick` and `ban`. Existing rows, the index and the append-only trigger are kept.
+3. Upgrade appd and hostd together. The controls appear only when hostd is this version and runs with `-live-controls` (see issue #171). An older hostd shows no controls, and the card says why. A hostd from before issue #173 sends no player list: the card shows the count alone, with no kick or ban.
 
 ### Added
 
 - **Live command on the agent channel.** A `live` command carries typed `settime` (HH:MM), `setweather` (id) and `say` (up to 200 characters) arguments. appd checks it before sending and hostd checks it again before RCON. The result carries the server's reply. Only AssettoServer's own success text ("Time has been set.", "Weather configuration has been set.") counts as confirmed. Its error texts count as refused, and anything else is shown as answered but not confirmed.
 - **Weathers in the live-controls capability.** hostd lists `[WEATHER_0]`, `[WEATHER_1]` and so on, up to the first missing id, the way AssettoServer loads them. `setweather` refuses any other id.
 - **Live controls come on with the server.** hostd evaluates them again as soon as the server enters Running, and retries every 5 seconds while they are off, so the portal no longer waits up to a minute after a start.
+
+- **Player list on the status frame.** hostd reads AssettoServer's loopback `/JSON|` entry list next to `/INFO`, with the same rules: loopback only, no proxy, 512 KiB cap. The car slot of each driver is its index in that list, which is the session id kick and ban take. Names and cars are cleaned of control and bidi characters and cut to 32 and 48 characters on both hostd and appd, and the page escapes them. A status frame carries at most 64 players.
+- **Kick and ban live commands.** They take the car slot and the name the person confirmed, never a name alone: AssettoServer would match a name loosely against every player. appd refuses unless its last player list has that name in that slot. hostd then reads `/JSON|` again right before sending and refuses if the slot changed hands. AssettoServer 0.0.54's `whois` reply has no name, so the list is the check. The server's success reply names the player's Steam profile. hostd replaces it with its own "Player kicked." or "Player banned.", so the Steam ID never leaves the host.
 
 ### Fixed
 
