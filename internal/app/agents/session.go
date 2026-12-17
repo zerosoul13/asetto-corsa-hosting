@@ -36,11 +36,12 @@ type session struct {
 	mu      sync.Mutex
 	state   string
 	seen    time.Time
-	join    *JoinInfo    // the latest join frame; dropped when the server leaves Running
-	players *Players     // the latest player count; dropped when the server leaves Running or stops reporting it
-	lastPos *seenPlayers // the last count above zero, kept for PlayersGrace after the count goes unknown
-	current string       // the session the server runs, "" when unknown or not Running
-	config  *ConfigInfo  // the latest config frame; dropped with the connection
+	join    *JoinInfo     // the latest join frame; dropped when the server leaves Running
+	players *Players      // the latest player count; dropped when the server leaves Running or stops reporting it
+	lastPos *seenPlayers  // the last count above zero, kept for PlayersGrace after the count goes unknown
+	roster  *agent.Roster // the latest player list; dropped like players
+	current string        // the session the server runs, "" when unknown or not Running
+	config  *ConfigInfo   // the latest config frame; dropped with the connection
 	pending map[string]chan agent.Frame
 
 	// Touched only by the read loop.
@@ -157,7 +158,7 @@ func (s *session) touch(state string) {
 	}
 	if s.state != "Running" {
 		s.join = nil // players cannot join a server that is not running
-		s.players, s.lastPos = nil, nil
+		s.players, s.lastPos, s.roster = nil, nil, nil
 	}
 }
 
