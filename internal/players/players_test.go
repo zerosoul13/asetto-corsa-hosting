@@ -137,3 +137,86 @@ func TestPollerForgetsTheCountWhenTheRunChanges(t *testing.T) {
 		t.Fatal("a new run inherited the old count")
 	}
 }
+
+// entryList is a /JSON| body the way AssettoServer 0.0.54 shapes it: one car
+// per slot, in session id order, with the driver's name while connected.
+const entryList = `{"Features":["SPECTATING_AWARE"],"Cars":[
+ {"Model":"ks_mazda_mx5_cup","Skin":"00","DriverName":"Alice","DriverTeam":"","IsRequestedGUID":false,"IsEntryList":true,"IsConnected":true},
+ {"Model":"ks_mazda_mx5_cup","Skin":"01","DriverName":null,"DriverTeam":null,"IsRequestedGUID":false,"IsEntryList":true,"IsConnected":false},
+ {"Model":"ks_toyota_gt86","Skin":"02","DriverName":"<b>Bob</b>","DriverTeam":"","IsRequestedGUID":false,"IsEntryList":true,"IsConnected":true},
+ {"Model":"ks_toyota_gt86","Skin":"03","DriverName":"","IsConnected":true}]}`
+
+func TestParseEntryListGivesEachConnectedDriverTheirSlot(t *testing.T) {
+	got, err := ParseEntryList(strings.NewReader(entryList))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Entry{{Slot: 0, Name: "Alice", Car: "ks_mazda_mx5_cup"}, {Slot: 2, Name: "<b>Bob</b>", Car: "ks_toyota_gt86"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("entries = %+v, want %+v", got, want)
+	}
+	empty, err := ParseEntryList(strings.NewReader(`{"Cars":[{"Model":"a","IsConnected":false}]}`))
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("nobody connected = %+v, %v; want a known empty list", empty, err)
+	}
+	for _, bad := range []string{`<html>`, `{}`, `{"Cars":"x"}`, `{"Cars":[` + strings.Repeat(`{},`, maxEntries) + `{}]}`} {
+		if _, err := ParseEntryList(strings.NewReader(bad)); err == nil {
+			t.Errorf("ParseEntryList(%.40q) was accepted", bad)
+		}
+	}
+}
+
+func TestEntryListURLReachesTheJSONRoute(t *testing.T) {
+	if got := EntryListURL(8081); got != "http://127.0.0.1:8081/JSON%7C" {
+		t.Fatalf("EntryListURL = %q", got)
+	}
+	var path string
+	url := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_, _ = w.Write([]byte(entryList))
+	})
+	got, err := FetchEntryList(t.Context(), NewClient(time.Second), url+"/JSON%7C")
+	if err != nil || len(got) != 2 || path != "/JSON|" {
+		t.Fatalf("fetch = %+v, %v, path %q", got, err, path)
+	}
+}
+
+func TestPollerListsTheDriversAndForgetsThemWithTheRun(t *testing.T) {
+	var body atomic.Value
+	body.Store(entryList)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/INFO", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"clients":2,"maxclients":10}`)) })
+	mux.HandleFunc("/JSON|", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body.Load().(string))) })
+	base := serve(t, mux.ServeHTTP)
+	var running atomic.Bool
+	running.Store(true)
+	p := &Poller{
+		URL:      func() (string, bool) { return base + "/INFO", true },
+		ListURL:  func() (string, bool) { return base + "/JSON%7C", true },
+		Session:  func() (time.Time, bool) { return time.Unix(1, 0), running.Load() },
+		Interval: 5 * time.Millisecond, Timeout: time.Second,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, func() bool { e, ok := p.Entries(); return ok && len(e) == 2 })
+	// One leaves: the next poll lists only Alice.
+	body.Store(`{"Cars":[{"Model":"m","DriverName":"Alice","IsConnected":true},{"Model":"m","DriverName":null,"IsConnected":false}]}`)
+	waitFor(t, func() bool { e, ok := p.Entries(); return ok && len(e) == 1 && e[0].Name == "Alice" })
+	running.Store(false)
+	waitFor(t, func() bool { _, ok := p.Entries(); return !ok })
+}
+
+func TestPollerWithoutAListURLKeepsTheCountAndNoList(t *testing.T) {
+	url := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"clients":1,"maxclients":10}`)) })
+	p := &Poller{URL: func() (string, bool) { return url, true }, Interval: time.Hour, Timeout: time.Second}
+	p.poll(t.Context(), NewClient(time.Second), time.Second)
+	if _, ok := p.Latest(); !ok {
+		t.Fatal("the count is unknown")
+	}
+	if _, ok := p.Entries(); ok {
+		t.Fatal("a poller without ListURL reports a list")
+	}
+}

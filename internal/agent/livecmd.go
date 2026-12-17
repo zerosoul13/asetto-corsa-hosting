@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,11 +21,14 @@ const (
 	LiveSetTime    = "settime"
 	LiveSetWeather = "setweather"
 	LiveSay        = "say"
+	LiveKick       = "kick"
+	LiveBan        = "ban"
 )
 
 // LiveCommands are the live commands hostd runs from the agent channel, as a
-// hostd that runs them lists them in LiveControls.Commands.
-var LiveCommands = []string{LiveSetTime, LiveSetWeather, LiveSay}
+// hostd that runs them lists them in LiveControls.Commands. A hostd built
+// before kick and ban lists only the first three.
+var LiveCommands = []string{LiveSetTime, LiveSetWeather, LiveSay, LiveKick, LiveBan}
 
 // What a live command's reply says of it.
 const (
@@ -37,17 +41,45 @@ const (
 	LiveRejected = "rejected"
 )
 
-// liveSuccess is AssettoServer 0.0.54's success reply to each command
-// (AdminModule.cs). say replies nothing: it is never confirmed.
+// liveSuccess is the success reply to each command: AssettoServer 0.0.54's
+// own text (AdminModule.cs) for settime and setweather, and hostd's for kick
+// and ban, whose server reply carries the player's Steam ID and never leaves
+// the host (see KickReply). say replies nothing: it is never confirmed.
 var liveSuccess = map[string]string{
 	LiveSetTime:    "Time has been set.",
 	LiveSetWeather: "Weather configuration has been set.",
+	LiveKick:       "Player kicked.",
+	LiveBan:        "Player banned.",
+}
+
+// kickSuccessPrefix starts AssettoServer 0.0.54's reply to a kick or ban it
+// carried out: "Steam profile of <name>: https://steamcommunity.com/...".
+const kickSuccessPrefix = "Steam profile of "
+
+// kickRefusals start AssettoServer 0.0.54's replies to a kick or ban it did
+// not carry out: an administrator, the console itself, or an empty slot.
+var kickRefusals = []string{"You cannot ", "This player is not connected."}
+
+// KickReply is what hostd passes on of the server's reply to a kick or ban.
+// The success reply names the player's Steam profile, which must not reach
+// appd: it becomes hostd's own success text. A known refusal is passed on as
+// it is; any other text is dropped, because it may quote the Steam ID too.
+func KickReply(command, reply string) string {
+	reply = strings.TrimSpace(reply)
+	switch {
+	case strings.HasPrefix(reply, kickSuccessPrefix):
+		return liveSuccess[command]
+	case slices.ContainsFunc(kickRefusals, func(p string) bool { return strings.HasPrefix(reply, p) }):
+		line, _, _ := strings.Cut(reply, "\n")
+		return strings.TrimSpace(line)
+	}
+	return ""
 }
 
 // liveErrorPrefixes start AssettoServer 0.0.54's usage and error replies,
 // such as "Invalid time format. Usage: /settime 15:31" and "There is no
 // weather configuration with this id.", and the command framework's own.
-var liveErrorPrefixes = []string{"Invalid ", "There is no ", "Unknown command", "Usage:", "Error", "Failed", "Could not"}
+var liveErrorPrefixes = []string{"Invalid ", "There is no ", "Unknown command", "Usage:", "Error", "Failed", "Could not", "You cannot ", "This player is not connected."}
 
 // LiveVerdict says what reply means for command: LiveConfirmed only for the
 // server's exact success text, LiveRejected for its known error texts, and
@@ -69,13 +101,19 @@ func LiveVerdict(command, reply string) string {
 const MaxLiveReplyBytes = 512
 
 // LiveCommand is a live admin command with typed arguments, never free text
-// that hostd would pass to RCON as it is. Exactly the field its Command uses
-// is set: Time for settime, Weather for setweather, Text for say.
+// that hostd would pass to RCON as it is. Exactly the fields its Command uses
+// are set: Time for settime, Weather for setweather, Text for say, Slot and
+// Name for kick and ban.
 type LiveCommand struct {
 	Command string `json:"command"`
 	Time    string `json:"time,omitempty"`    // settime: HH:MM, 24-hour
 	Weather *int   `json:"weather,omitempty"` // setweather: the n of a [WEATHER_n] section
 	Text    string `json:"text,omitempty"`    // say: up to rcon.MaxSayLen characters
+	// Slot is the car slot (session id) of the player to kick or ban, and
+	// Name the name the person confirmed, as the roster showed it. hostd
+	// refuses when the slot no longer holds a player of that name.
+	Slot *int   `json:"slot,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // ErrLiveCommand is wrapped by every reason a live command is refused before
@@ -87,7 +125,12 @@ var ErrLiveCommand = errors.New("invalid live command")
 // the other. Whether a weather id is configured is checked by the caller,
 // against the server's [WEATHER_n] sections.
 func (c LiveCommand) RCON() (rcon.Command, error) {
+	if c.Command != LiveKick && c.Command != LiveBan && (c.Slot != nil || c.Name != "") {
+		return rcon.Command{}, fmt.Errorf("%w: %s takes no player", ErrLiveCommand, c.Command)
+	}
 	switch c.Command {
+	case LiveKick, LiveBan:
+		return c.playerCommand()
 	case LiveSetTime:
 		if c.Weather != nil || c.Text != "" {
 			return rcon.Command{}, fmt.Errorf("%w: settime takes only a time", ErrLiveCommand)
@@ -109,6 +152,24 @@ func (c LiveCommand) RCON() (rcon.Command, error) {
 		return rcon.Say(c.Text)
 	}
 	return rcon.Command{}, fmt.Errorf("%w: unknown command", ErrLiveCommand)
+}
+
+// playerCommand checks a kick or ban and builds it: the slot alone, never the
+// name, which AssettoServer would match loosely against every player.
+func (c LiveCommand) playerCommand() (rcon.Command, error) {
+	if c.Weather != nil || c.Time != "" || c.Text != "" || c.Slot == nil {
+		return rcon.Command{}, fmt.Errorf("%w: %s takes only a player", ErrLiveCommand, c.Command)
+	}
+	if c.Name == "" || c.Name != CleanPlayerText(c.Name, MaxPlayerNameRunes) {
+		return rcon.Command{}, fmt.Errorf("%w: %s needs the player's name as listed", ErrLiveCommand, c.Command)
+	}
+	if *c.Slot < 0 || *c.Slot > MaxPlayerSlot {
+		return rcon.Command{}, fmt.Errorf("%w: slot %d is out of range", ErrLiveCommand, *c.Slot)
+	}
+	if c.Command == LiveBan {
+		return rcon.Ban(*c.Slot)
+	}
+	return rcon.Kick(*c.Slot)
 }
 
 // ParseClock reads a 24-hour time written exactly HH:MM, such as 13:45.
@@ -146,6 +207,10 @@ func (c LiveCommand) Describe() string {
 		}
 	case LiveSay:
 		return c.Command + " " + c.Text
+	case LiveKick, LiveBan:
+		if c.Slot != nil {
+			return c.Command + " " + strconv.Itoa(*c.Slot) + " " + c.Name
+		}
 	}
 	return c.Command
 }

@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -100,6 +101,10 @@ type Client struct {
 	// rides on the status frame only while Running, which is sent again
 	// whenever it changes.
 	Session func() string
+	// Roster returns the connected players, and false while they are unknown.
+	// Nil means hostd reports no list. It rides on the status frame only while
+	// Running, cleaned and bounded, which is sent again whenever it changes.
+	Roster func() (Roster, bool)
 	// AICopy copies one layout's AI lines from the game install into the
 	// server's content folder, for a copy_ai command. Nil means hostd cannot.
 	AICopy func(ctx context.Context, track, layout string) error
@@ -315,7 +320,7 @@ func (c *Client) session(ctx context.Context) (connected bool, lived time.Durati
 		case <-beat.C:
 			werr = c.heartbeat(codec)
 		case <-poll.C:
-			if now := c.currentStatus(); now != reported {
+			if now := c.currentStatus(); !now.same(reported) {
 				reported = now
 				werr = codec.Write(now.frame())
 			}
@@ -334,6 +339,19 @@ type statusReport struct {
 	slots      int
 	hasPlayers bool
 	session    string
+	roster     *Roster
+}
+
+// same reports whether r and o say the same thing, so a status frame is sent
+// only when something changed.
+func (r statusReport) same(o statusReport) bool {
+	if r.state != o.state || r.players != o.players || r.slots != o.slots || r.hasPlayers != o.hasPlayers || r.session != o.session {
+		return false
+	}
+	if r.roster == nil || o.roster == nil {
+		return r.roster == o.roster
+	}
+	return slices.Equal(r.roster.Players, o.roster.Players)
 }
 
 func (c *Client) currentStatus() statusReport {
@@ -346,6 +364,12 @@ func (c *Client) currentStatus() statusReport {
 	if c.Session != nil && r.state == lifecycle.Running {
 		r.session = c.Session()
 	}
+	if c.Roster != nil && r.state == lifecycle.Running {
+		if roster, ok := c.Roster(); ok {
+			cleaned := roster.Cleaned()
+			r.roster = &cleaned
+		}
+	}
 	return r
 }
 
@@ -354,6 +378,7 @@ func (r statusReport) frame() Frame {
 	if r.hasPlayers {
 		f.Players, f.MaxPlayers = &r.players, &r.slots
 	}
+	f.Roster = r.roster
 	return f
 }
 
@@ -805,6 +830,9 @@ func (c *Client) executeLive(ctx context.Context, f Frame, res Frame) Frame {
 	if err != nil {
 		res.Error = clipTo(err.Error(), MaxLiveReplyBytes)
 		return res
+	}
+	if f.Live.Command == LiveKick || f.Live.Command == LiveBan {
+		reply = KickReply(f.Live.Command, reply) // the server's reply names the Steam ID
 	}
 	res.Reply = clipTo(strings.TrimSpace(reply), MaxLiveReplyBytes)
 	switch LiveVerdict(f.Live.Command, res.Reply) {
