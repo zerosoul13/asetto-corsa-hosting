@@ -33,7 +33,7 @@ const liveTTL = time.Minute
 // starts, and the portal should not wait a minute to offer the controls.
 const liveRetryTTL = 5 * time.Second
 
-// playersCheckTimeout bounds the read of the player list before a kick or ban.
+// playersCheckTimeout bounds the read of the player list before a kick.
 const playersCheckTimeout = 3 * time.Second
 
 // rconStore is the part of configapply.Applier that reads and writes RconPort.
@@ -87,7 +87,7 @@ type liveControls struct {
 	// run sends one command over RCON and returns the reply; nil means rconRun.
 	run func(ctx context.Context, port int, password string, cmd rcon.Command) (string, error)
 	// players reads the connected drivers from the server now, for the check
-	// before a kick or ban; nil refuses both.
+	// before a kick; nil refuses it.
 	players func(ctx context.Context) ([]players.Entry, error)
 	now     func() time.Time
 
@@ -547,7 +547,7 @@ func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, er
 	if reason != "" {
 		return "", errLiveOff(reason)
 	}
-	if c.Command == agent.LiveKick || c.Command == agent.LiveBan {
+	if c.Command == agent.LiveKick {
 		if perr := l.checkPlayer(ctx, c); perr != nil {
 			l.log.Info("live command not sent: the player check failed", "command", cmd.Name())
 			return "", perr
@@ -566,11 +566,11 @@ func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, er
 	return strings.TrimSpace(reply), nil
 }
 
-// errPlayerChanged is the error of a kick or ban whose slot no longer holds
+// errPlayerChanged is the error of a kick whose slot no longer holds
 // the player the person confirmed: they left, or someone else took the car.
 var errPlayerChanged = errors.New("nothing was sent: that car slot no longer holds the player you confirmed; the player list changed")
 
-// checkPlayer reads the drivers from the server right before a kick or ban
+// checkPlayer reads the drivers from the server right before a kick
 // and refuses unless c's slot still holds a player whose name, cleaned the
 // way the roster shows it, is the one confirmed. AssettoServer 0.0.54's whois
 // reply has no name, only the IP and Steam profile, so the list is the check.

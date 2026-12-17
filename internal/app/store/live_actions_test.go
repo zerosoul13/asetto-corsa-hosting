@@ -126,17 +126,19 @@ func TestLiveActionsKeepTheNewest200PerServer(t *testing.T) {
 	}
 }
 
-func TestLiveActionsRecordKickAndBan(t *testing.T) {
+func TestLiveActionsRecordKickButNotBan(t *testing.T) {
 	f := newVersionFixture(t)
 	ctx := context.Background()
-	for _, action := range []string{"kick", "ban"} {
-		if _, err := f.s.RecordLiveAction(ctx, LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "owner",
-			Action: action, Args: "Alice (car slot 3)", Outcome: LiveConfirmed, Result: "Alice was removed.", CreatedAt: time.Now()}); err != nil {
-			t.Fatalf("%s: %v", action, err)
-		}
+	if _, err := f.s.RecordLiveAction(ctx, LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "owner",
+		Action: "kick", Args: "Alice (car slot 3)", Outcome: LiveConfirmed, Result: "Alice was kicked.", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("kick: %v", err)
+	}
+	if _, err := f.s.RecordLiveAction(ctx, LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "owner",
+		Action: "ban", Args: "Alice (car slot 3)", Outcome: LiveConfirmed, Result: "r", CreatedAt: time.Now()}); err == nil {
+		t.Fatal("a ban was recorded")
 	}
 	list, _ := f.s.RecentLiveActions(ctx, f.tenant, f.agent, 10)
-	if len(list) != 2 || list[0].Action != "ban" || list[1].Action != "kick" {
+	if len(list) != 1 || list[0].Action != "kick" {
 		t.Fatalf("list = %+v", list)
 	}
 	if _, err := f.s.db.ExecContext(ctx, `UPDATE live_actions SET args = 'forged' WHERE id = ?`, list[0].ID); err == nil {
@@ -144,7 +146,7 @@ func TestLiveActionsRecordKickAndBan(t *testing.T) {
 	}
 }
 
-func TestKickBanMigrationKeepsEarlierLiveActions(t *testing.T) {
+func TestKickMigrationKeepsEarlierLiveActions(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	upTo11 := fstest.MapFS{}

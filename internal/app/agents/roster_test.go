@@ -52,7 +52,7 @@ func TestAnOversizedRosterDropsTheFrame(t *testing.T) {
 	}
 }
 
-func TestKickAndBanAreRefusedUnlessTheListHasThatPlayerInThatSlot(t *testing.T) {
+func TestKickIsRefusedUnlessTheListHasThatPlayerInThatSlot(t *testing.T) {
 	two := 2
 	for _, c := range []struct {
 		name   string
@@ -61,7 +61,7 @@ func TestKickAndBanAreRefusedUnlessTheListHasThatPlayerInThatSlot(t *testing.T) 
 	}{
 		{"no list", nil, agent.LiveCommand{Command: agent.LiveKick, Slot: &two, Name: "Bob"}},
 		{"slot empty", &agent.Roster{Players: []agent.Player{{Slot: 0, Name: "Bob"}}}, agent.LiveCommand{Command: agent.LiveKick, Slot: &two, Name: "Bob"}},
-		{"slot changed hands", &agent.Roster{Players: []agent.Player{{Slot: 2, Name: "Carol"}}}, agent.LiveCommand{Command: agent.LiveBan, Slot: &two, Name: "Bob"}},
+		{"slot changed hands", &agent.Roster{Players: []agent.Player{{Slot: 2, Name: "Carol"}}}, agent.LiveCommand{Command: agent.LiveKick, Slot: &two, Name: "Bob"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, agents.Options{})
@@ -102,5 +102,20 @@ func TestKickIsSentWithTheSlotAndTheConfirmedName(t *testing.T) {
 	p.send(t, agent.Frame{Type: agent.TypeResult, ID: f.ID, OK: true, Outcome: agent.OutcomeConfirmed, Reply: "Player kicked."})
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestABanIsNeverSent(t *testing.T) {
+	r := newRig(t, agents.Options{})
+	p := r.peer(t)
+	c := liveConfig()
+	c.Live.Commands = append(c.Live.Commands, "ban") // a hostd claiming it runs ban
+	p.config(t, c)
+	eventually(t, "config", r.hasConfig())
+	p.statusWithRoster(t, "Running", &agent.Roster{Players: []agent.Player{{Slot: 2, Name: "Bob"}}})
+	eventually(t, "roster", func() bool { _, ok := r.roster(); return ok })
+	two := 2
+	if _, err := r.svc.LiveCommand(t.Context(), r.id, agent.LiveCommand{Command: "ban", Slot: &two, Name: "Bob"}); !errors.Is(err, agents.ErrBadAction) {
+		t.Fatalf("ban err = %v, want ErrBadAction", err)
 	}
 }

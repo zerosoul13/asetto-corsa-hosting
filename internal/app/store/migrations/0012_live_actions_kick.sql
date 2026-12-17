@@ -1,14 +1,15 @@
--- Kick and ban join the live actions (issue #173). SQLite cannot change a
--- CHECK constraint in place, so the table is rebuilt with the same columns,
--- rows, index and append-only trigger, and an action list that adds 'kick'
--- and 'ban'. Their args name the player and the car slot, never a Steam ID.
+-- Kick joins the live actions (issue #173). SQLite cannot change a CHECK
+-- constraint in place, so the table is rebuilt with the same columns, rows,
+-- index and append-only trigger, and an action list that adds 'kick'. Its
+-- args name the player and the car slot, never a Steam ID. There is no ban:
+-- AssettoServer 0.0.54's ban is permanent and has no unban.
 CREATE TABLE live_actions_new (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id   TEXT    NOT NULL REFERENCES agents (id)  ON DELETE CASCADE,
     tenant_id  INTEGER NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
     actor_id   INTEGER REFERENCES users (id) ON DELETE SET NULL,
     actor_name TEXT    NOT NULL,
-    action     TEXT    NOT NULL CHECK (action IN ('settime', 'setweather', 'say', 'kick', 'ban')),
+    action     TEXT    NOT NULL CHECK (action IN ('settime', 'setweather', 'say', 'kick')),
     args       TEXT    NOT NULL,
     -- confirmed: the server's own success reply. answered: the server replied
     -- without confirming it. refused: not sent, refused, or an error reply.

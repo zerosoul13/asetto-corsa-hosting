@@ -3,19 +3,20 @@ package agent
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestKickAndBanBuildTheSlotCommandOnly(t *testing.T) {
+func TestKickBuildsTheSlotCommandOnly(t *testing.T) {
 	for _, c := range []struct {
 		cmd  LiveCommand
 		want string
 	}{
 		{LiveCommand{Command: LiveKick, Slot: intp(3), Name: "Bob"}, "kick 3"},
-		{LiveCommand{Command: LiveBan, Slot: intp(0), Name: "Alice Smith"}, "ban 0"},
+		{LiveCommand{Command: LiveKick, Slot: intp(0), Name: "Alice Smith"}, "kick 0"},
 		{LiveCommand{Command: LiveKick, Slot: intp(MaxPlayerSlot), Name: "7"}, "kick 255"},
 	} {
 		got, err := c.cmd.RCON()
@@ -24,18 +25,19 @@ func TestKickAndBanBuildTheSlotCommandOnly(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]LiveCommand{
-		"no slot":             {Command: LiveKick, Name: "Bob"},
-		"no name":             {Command: LiveKick, Slot: intp(1)},
-		"negative slot":       {Command: LiveKick, Slot: intp(-1), Name: "Bob"},
-		"slot too high":       {Command: LiveBan, Slot: intp(256), Name: "Bob"},
-		"uncleaned name":      {Command: LiveKick, Slot: intp(1), Name: "Bob\n"},
-		"bidi name":           {Command: LiveKick, Slot: intp(1), Name: "\u202eBob"},
-		"name too long":       {Command: LiveKick, Slot: intp(1), Name: strings.Repeat("b", MaxPlayerNameRunes+1)},
-		"kick with text":      {Command: LiveKick, Slot: intp(1), Name: "Bob", Text: "x"},
-		"ban with time":       {Command: LiveBan, Slot: intp(1), Name: "Bob", Time: "13:45"},
-		"say with a player":   {Command: LiveSay, Text: "hi", Slot: intp(1)},
-		"time with a name":    {Command: LiveSetTime, Time: "13:45", Name: "Bob"},
-		"weather with a slot": {Command: LiveSetWeather, Weather: intp(1), Slot: intp(1)},
+		"no slot":              {Command: LiveKick, Name: "Bob"},
+		"no name":              {Command: LiveKick, Slot: intp(1)},
+		"negative slot":        {Command: LiveKick, Slot: intp(-1), Name: "Bob"},
+		"slot too high":        {Command: LiveKick, Slot: intp(256), Name: "Bob"},
+		"ban is not a command": {Command: "ban", Slot: intp(1), Name: "Bob"},
+		"uncleaned name":       {Command: LiveKick, Slot: intp(1), Name: "Bob\n"},
+		"bidi name":            {Command: LiveKick, Slot: intp(1), Name: "\u202eBob"},
+		"name too long":        {Command: LiveKick, Slot: intp(1), Name: strings.Repeat("b", MaxPlayerNameRunes+1)},
+		"kick with text":       {Command: LiveKick, Slot: intp(1), Name: "Bob", Text: "x"},
+		"kick with time":       {Command: LiveKick, Slot: intp(1), Name: "Bob", Time: "13:45"},
+		"say with a player":    {Command: LiveSay, Text: "hi", Slot: intp(1)},
+		"time with a name":     {Command: LiveSetTime, Time: "13:45", Name: "Bob"},
+		"weather with a slot":  {Command: LiveSetWeather, Weather: intp(1), Slot: intp(1)},
 	} {
 		if got, err := c.RCON(); err == nil {
 			t.Errorf("%s: RCON() = %q, want an error", name, got.String())
@@ -48,25 +50,23 @@ func TestKickAndBanBuildTheSlotCommandOnly(t *testing.T) {
 
 func TestKickReplyNeverPassesOnTheSteamID(t *testing.T) {
 	const steam = "76561198000000000"
-	for _, c := range []struct{ command, reply, want string }{
-		{LiveKick, "Steam profile of Bob: https://steamcommunity.com/profiles/" + steam, "Player kicked."},
-		{LiveBan, "Steam profile of Bob: https://steamcommunity.com/profiles/" + steam + "\nBob is using Steam Family Sharing, banning game owner https://steamcommunity.com/profiles/1", "Player banned."},
-		{LiveKick, "You cannot kick an administrator", "You cannot kick an administrator"},
-		{LiveKick, "This player is not connected.", "This player is not connected."},
-		{LiveKick, "Something new about " + steam, ""},
-		{LiveKick, "", ""},
+	for _, c := range []struct{ reply, want string }{
+		{"Steam profile of Bob: https://steamcommunity.com/profiles/" + steam, "Player kicked."},
+		{"You cannot kick an administrator", "You cannot kick an administrator"},
+		{"This player is not connected.", "This player is not connected."},
+		{"Something new about " + steam, ""},
+		{"", ""},
 	} {
-		got := KickReply(c.command, c.reply)
+		got := KickReply(c.reply)
 		if got != c.want || strings.Contains(got, steam) {
 			t.Errorf("KickReply(%q) = %q, want %q", c.reply, got, c.want)
 		}
 	}
 	for _, c := range []struct{ command, reply, want string }{
 		{LiveKick, "Player kicked.", LiveConfirmed},
-		{LiveBan, "Player banned.", LiveConfirmed},
-		{LiveBan, "Player kicked.", LiveAnswered},
+		{LiveKick, "Player banned.", LiveAnswered},
 		{LiveKick, "You cannot kick an administrator", LiveRejected},
-		{LiveBan, "This player is not connected.", LiveRejected},
+		{LiveKick, "This player is not connected.", LiveRejected},
 		{LiveKick, "", LiveAnswered},
 	} {
 		if got := LiveVerdict(c.command, c.reply); got != c.want {
@@ -208,5 +208,16 @@ func TestClientSendsTheRosterWhileRunningAndResendsWhenItChanges(t *testing.T) {
 	current.Store(&one)
 	if f := next(); f.Roster == nil || len(f.Roster.Players) != 1 {
 		t.Fatalf("status after one left = %+v", f.Roster)
+	}
+}
+
+func TestTheClientRefusesABan(t *testing.T) {
+	h := &liveHook{reply: "Steam profile of Bob: https://steamcommunity.com/profiles/76561198000000000"}
+	res, _ := runLive(t, h.run, Frame{Live: &LiveCommand{Command: "ban", Slot: intp(2), Name: "Bob"}})
+	if res.OK || !strings.Contains(res.Error, "unknown command") || len(h.calls) != 0 {
+		t.Fatalf("ban = %+v, calls %+v; want it refused before the hook", res, h.calls)
+	}
+	if slices.Contains(LiveCommands, "ban") {
+		t.Fatal("LiveCommands lists ban")
 	}
 }

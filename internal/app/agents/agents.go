@@ -58,7 +58,7 @@ var (
 	// ErrLiveOff means the VM's hostd does not offer live controls, or not
 	// the command asked for: it reported none, or said why they are off.
 	ErrLiveOff = errors.New("agents: live controls are not offered")
-	// ErrPlayerChanged means a kick or ban named a player the server's last
+	// ErrPlayerChanged means a kick named a player the server's last
 	// player list does not have in that car slot: they left, or the slot
 	// changed hands since the person confirmed.
 	ErrPlayerChanged = errors.New("agents: the car slot no longer holds that player")
@@ -310,10 +310,10 @@ func (s *Service) ApplyIfVersion(ctx context.Context, id string, match servercfg
 }
 
 // LiveCommand runs one live admin command on the VM's running game server:
-// settime, setweather, say, kick or ban, with typed arguments. It is checked
+// settime, setweather, say or kick, with typed arguments. It is checked
 // here, before it is sent, and again by hostd. It is sent only when the config
 // hostd last reported offers live controls with that command; a setweather id
-// must be one of the weathers it listed, and a kick or ban must name the
+// must be one of the weathers it listed, and a kick must name the
 // player the last player list has in that slot. The result's Reply is the
 // server's answer.
 func (s *Service) LiveCommand(ctx context.Context, id string, c agent.LiveCommand) (Result, error) {
@@ -332,7 +332,7 @@ func (s *Service) LiveCommand(ctx context.Context, id string, c agent.LiveComman
 			return Result{}, fmt.Errorf("%w: weather %d is not configured on the server", ErrBadAction, *c.Weather)
 		}
 	}
-	if c.Command == agent.LiveKick || c.Command == agent.LiveBan {
+	if c.Command == agent.LiveKick {
 		roster, ok := s.Roster(id)
 		if p, found := roster.Player(*c.Slot); !ok || !found || p.Name != c.Name {
 			return Result{}, ErrPlayerChanged

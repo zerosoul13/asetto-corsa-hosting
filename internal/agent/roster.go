@@ -36,7 +36,7 @@ type Roster struct {
 // game server: CleanPlayerText has removed control and bidi characters and
 // cut them, and a page must still escape them.
 type Player struct {
-	Slot int    `json:"slot"` // the car slot, AssettoServer's session id: kick and ban take it
+	Slot int    `json:"slot"` // the car slot, AssettoServer's session id: kick takes it
 	Name string `json:"name"` // the driver name
 	Car  string `json:"car"`  // the car model id, such as ks_mazda_mx5_cup
 }

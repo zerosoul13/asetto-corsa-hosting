@@ -831,8 +831,8 @@ func (c *Client) executeLive(ctx context.Context, f Frame, res Frame) Frame {
 		res.Error = clipTo(err.Error(), MaxLiveReplyBytes)
 		return res
 	}
-	if f.Live.Command == LiveKick || f.Live.Command == LiveBan {
-		reply = KickReply(f.Live.Command, reply) // the server's reply names the Steam ID
+	if f.Live.Command == LiveKick {
+		reply = KickReply(reply) // the server's reply names the Steam ID
 	}
 	res.Reply = clipTo(strings.TrimSpace(reply), MaxLiveReplyBytes)
 	switch LiveVerdict(f.Live.Command, res.Reply) {

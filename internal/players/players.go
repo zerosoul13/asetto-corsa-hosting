@@ -65,7 +65,7 @@ func EntryListURL(port int) string {
 }
 
 // Entry is one connected driver: the car slot (AssettoServer's session id,
-// which kick and ban take), the driver name and the car model. Name and Car
+// which kick takes), the driver name and the car model. Name and Car
 // are the server's text as it sent it: untrusted, not yet cleaned or cut.
 type Entry struct {
 	Slot int

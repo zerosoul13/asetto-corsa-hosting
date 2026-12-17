@@ -105,7 +105,7 @@ func rconReply(cmd string) string {
 		return "Weather has been set."
 	case strings.HasPrefix(cmd, "say "):
 		return ""
-	case strings.HasPrefix(cmd, "kick "), strings.HasPrefix(cmd, "ban "):
+	case strings.HasPrefix(cmd, "kick "):
 		return "Steam profile of Bob: https://steamcommunity.com/profiles/76561198000000000"
 	}
 	return "Unknown command"
@@ -183,7 +183,7 @@ func TestTheCapabilityListsTheConfiguredWeathers(t *testing.T) {
 	_, lc, _ := liveOn(t)
 	got := lc.Capability(t.Context())
 	want := []agent.LiveWeather{{ID: 0, Name: "3_clear"}, {ID: 1, Name: "7_heavy_clouds"}, {ID: 2, Name: "weather_2"}}
-	if !got.Available || len(got.Weathers) != len(want) || strings.Join(got.Commands, ",") != "settime,setweather,say,kick,ban" {
+	if !got.Available || len(got.Weathers) != len(want) || strings.Join(got.Commands, ",") != "settime,setweather,say,kick" {
 		t.Fatalf("capability = %+v", got)
 	}
 	for i := range want {
@@ -351,20 +351,19 @@ func rosterOf(entries ...players.Entry) func(context.Context) ([]players.Entry, 
 	return func(context.Context) ([]players.Entry, error) { return entries, nil }
 }
 
-func TestKickAndBanRunOnlyWhenTheSlotStillHoldsTheConfirmedPlayer(t *testing.T) {
+func TestKickRunsOnlyWhenTheSlotStillHoldsTheConfirmedPlayer(t *testing.T) {
 	_, lc, srv := liveOn(t)
 	two := 2
 	kick := agent.LiveCommand{Command: agent.LiveKick, Slot: &two, Name: "Bob"}
-	ban := agent.LiveCommand{Command: agent.LiveBan, Slot: &two, Name: "Bob"}
 
 	lc.players = rosterOf(players.Entry{Slot: 0, Name: "Alice"}, players.Entry{Slot: 2, Name: "  Bob\u202e"})
 	if _, err := lc.Run(t.Context(), kick); err != nil {
 		t.Fatalf("kick: %v", err)
 	}
-	if _, err := lc.Run(t.Context(), ban); err != nil {
-		t.Fatalf("ban: %v", err)
+	if _, err := lc.Run(t.Context(), agent.LiveCommand{Command: "ban", Slot: &two, Name: "Bob"}); err == nil {
+		t.Fatal("hostd ran a ban")
 	}
-	if got := srv.received(); len(got) != 2 || got[0] != "kick 2" || got[1] != "ban 2" {
+	if got := srv.received(); len(got) != 1 || got[0] != "kick 2" {
 		t.Fatalf("server got %q", got)
 	}
 
@@ -383,7 +382,7 @@ func TestKickAndBanRunOnlyWhenTheSlotStillHoldsTheConfirmedPlayer(t *testing.T) 
 	if _, err := lc.Run(t.Context(), kick); !errors.Is(err, errPlayerChanged) {
 		t.Fatalf("changed slot = %v, want errPlayerChanged", err)
 	}
-	if got := srv.received(); len(got) != 2 {
+	if got := srv.received(); len(got) != 1 {
 		t.Fatalf("a kick went to a changed or unchecked slot: %q", got)
 	}
 }
