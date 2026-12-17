@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.9 (2026-12-16)
+
 ### Highlights
 
 - **Change the time, the weather and chat live from the portal (issue #172, PR #223).** While the race runs, an owner or admin sets the time of day, picks one of the server's weathers, or broadcasts a message to everyone on the server, from the server card, with no restart. The card shows AssettoServer's reply and lists the last 10 live changes. Members see the weathers and the changes, without the controls. Changes last until the next restart.
@@ -16,6 +18,10 @@
 - **Live command on the agent channel.** A `live` command carries typed `settime` (HH:MM), `setweather` (id) and `say` (up to 200 characters) arguments. appd checks it before sending and hostd checks it again before RCON. The result carries the server's reply. Only AssettoServer's own success text ("Time has been set.", "Weather configuration has been set.") counts as confirmed. Its error texts count as refused, and anything else is shown as answered but not confirmed.
 - **Weathers in the live-controls capability.** hostd lists `[WEATHER_0]`, `[WEATHER_1]` and so on, up to the first missing id, the way AssettoServer loads them. `setweather` refuses any other id.
 - **Live controls come on with the server.** hostd evaluates them again as soon as the server enters Running, and retries every 5 seconds while they are off, so the portal no longer waits up to a minute after a start.
+
+### Documentation
+
+- **Let friends join over Tailscale (issue #60, PR #222).** A new guide, `docs/tailscale-friends.md`, linked from Get started.
 
 ### Fixed
 
