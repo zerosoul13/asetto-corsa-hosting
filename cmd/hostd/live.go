@@ -17,6 +17,7 @@ import (
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/configapply"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/players"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/rcon"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/servercfg"
@@ -31,6 +32,9 @@ const liveTTL = time.Minute
 // while the game server runs: RCON opens a few seconds after the server
 // starts, and the portal should not wait a minute to offer the controls.
 const liveRetryTTL = 5 * time.Second
+
+// playersCheckTimeout bounds the read of the player list before a kick.
+const playersCheckTimeout = 3 * time.Second
 
 // rconStore is the part of configapply.Applier that reads and writes RconPort.
 type rconStore interface {
@@ -82,7 +86,10 @@ type liveControls struct {
 	dial      func(ctx context.Context, port int, password string) (io.Closer, error)
 	// run sends one command over RCON and returns the reply; nil means rconRun.
 	run func(ctx context.Context, port int, password string, cmd rcon.Command) (string, error)
-	now func() time.Time
+	// players reads the connected drivers from the server now, for the check
+	// before a kick; nil refuses it.
+	players func(ctx context.Context) ([]players.Entry, error)
+	now     func() time.Time
 
 	mu       sync.Mutex
 	at       time.Time
@@ -128,6 +135,13 @@ func startLive(ctx context.Context, cfg config, applier *configapply.Applier, su
 	live.running = func() bool {
 		s := sup.Status().State
 		return s == lifecycle.Running || s == lifecycle.Starting
+	}
+	live.players = func(ctx context.Context) ([]players.Entry, error) {
+		port, ok := runningHTTPPort(cfg.serverCfg, sup)
+		if !ok {
+			return nil, errors.New("the server is not running")
+		}
+		return players.FetchEntryList(ctx, players.NewClient(playersCheckTimeout), players.EntryListURL(port))
 	}
 	launch.live.Store(live)
 	opts.Live = func() agent.LiveControls { return live.Capability(ctx) }
@@ -533,6 +547,12 @@ func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, er
 	if reason != "" {
 		return "", errLiveOff(reason)
 	}
+	if c.Command == agent.LiveKick {
+		if perr := l.checkPlayer(ctx, c); perr != nil {
+			l.log.Info("live command not sent: the player check failed", "command", cmd.Name())
+			return "", perr
+		}
+	}
 	run := l.run
 	if run == nil {
 		run = rconRun
@@ -544,6 +564,33 @@ func (l *liveControls) Run(ctx context.Context, c agent.LiveCommand) (string, er
 	}
 	l.log.Info("live command sent", "command", cmd.Name())
 	return strings.TrimSpace(reply), nil
+}
+
+// errPlayerChanged is the error of a kick whose slot no longer holds
+// the player the person confirmed: they left, or someone else took the car.
+var errPlayerChanged = errors.New("nothing was sent: that car slot no longer holds the player you confirmed; the player list changed")
+
+// checkPlayer reads the drivers from the server right before a kick
+// and refuses unless c's slot still holds a player whose name, cleaned the
+// way the roster shows it, is the one confirmed. AssettoServer 0.0.54's whois
+// reply has no name, only the IP and Steam profile, so the list is the check.
+func (l *liveControls) checkPlayer(ctx context.Context, c agent.LiveCommand) error {
+	if l.players == nil {
+		return errLiveOff("the player list cannot be read, so hostd cannot check who is in that car slot")
+	}
+	entries, err := l.players(ctx)
+	if err != nil {
+		return errLiveOff("the player list cannot be read, so hostd cannot check who is in that car slot")
+	}
+	for _, e := range entries {
+		if e.Slot == *c.Slot {
+			if agent.CleanPlayerText(e.Name, agent.MaxPlayerNameRunes) == c.Name {
+				return nil
+			}
+			break
+		}
+	}
+	return errPlayerChanged
 }
 
 // checkWeather refuses a weather id with no [WEATHER_n] section.

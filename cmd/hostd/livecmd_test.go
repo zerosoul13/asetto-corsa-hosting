@@ -14,6 +14,7 @@ import (
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/lifecycle"
+	"github.com/zerosoul13/asetto-corsa-hosting/internal/players"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/rcon"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/reachability"
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/web"
@@ -104,6 +105,8 @@ func rconReply(cmd string) string {
 		return "Weather has been set."
 	case strings.HasPrefix(cmd, "say "):
 		return ""
+	case strings.HasPrefix(cmd, "kick "):
+		return "Steam profile of Bob: https://steamcommunity.com/profiles/76561198000000000"
 	}
 	return "Unknown command"
 }
@@ -180,7 +183,7 @@ func TestTheCapabilityListsTheConfiguredWeathers(t *testing.T) {
 	_, lc, _ := liveOn(t)
 	got := lc.Capability(t.Context())
 	want := []agent.LiveWeather{{ID: 0, Name: "3_clear"}, {ID: 1, Name: "7_heavy_clouds"}, {ID: 2, Name: "weather_2"}}
-	if !got.Available || len(got.Weathers) != len(want) || strings.Join(got.Commands, ",") != "settime,setweather,say" {
+	if !got.Available || len(got.Weathers) != len(want) || strings.Join(got.Commands, ",") != "settime,setweather,say,kick" {
 		t.Fatalf("capability = %+v", got)
 	}
 	for i := range want {
@@ -342,3 +345,44 @@ type statusSeq struct {
 
 func (q *statusSeq) Status() lifecycle.Snapshot { q.mu.Lock(); defer q.mu.Unlock(); return q.s }
 func (q *statusSeq) set(s lifecycle.Snapshot)   { q.mu.Lock(); q.s = s; q.mu.Unlock() }
+
+// rosterOf is a player reader that lists entries, as /JSON| would.
+func rosterOf(entries ...players.Entry) func(context.Context) ([]players.Entry, error) {
+	return func(context.Context) ([]players.Entry, error) { return entries, nil }
+}
+
+func TestKickRunsOnlyWhenTheSlotStillHoldsTheConfirmedPlayer(t *testing.T) {
+	_, lc, srv := liveOn(t)
+	two := 2
+	kick := agent.LiveCommand{Command: agent.LiveKick, Slot: &two, Name: "Bob"}
+
+	lc.players = rosterOf(players.Entry{Slot: 0, Name: "Alice"}, players.Entry{Slot: 2, Name: "  Bob\u202e"})
+	if _, err := lc.Run(t.Context(), kick); err != nil {
+		t.Fatalf("kick: %v", err)
+	}
+	if _, err := lc.Run(t.Context(), agent.LiveCommand{Command: "ban", Slot: &two, Name: "Bob"}); err == nil {
+		t.Fatal("hostd ran a ban")
+	}
+	if got := srv.received(); len(got) != 1 || got[0] != "kick 2" {
+		t.Fatalf("server got %q", got)
+	}
+
+	for name, reader := range map[string]func(context.Context) ([]players.Entry, error){
+		"another player": rosterOf(players.Entry{Slot: 2, Name: "Carol"}),
+		"an empty slot":  rosterOf(players.Entry{Slot: 0, Name: "Bob"}),
+		"an unread list": func(context.Context) ([]players.Entry, error) { return nil, errors.New("connection refused") },
+		"no list at all": nil,
+	} {
+		lc.players = reader
+		if _, err := lc.Run(t.Context(), kick); err == nil {
+			t.Errorf("%s: the kick was not refused", name)
+		}
+	}
+	lc.players = rosterOf(players.Entry{Slot: 2, Name: "Carol"})
+	if _, err := lc.Run(t.Context(), kick); !errors.Is(err, errPlayerChanged) {
+		t.Fatalf("changed slot = %v, want errPlayerChanged", err)
+	}
+	if got := srv.received(); len(got) != 1 {
+		t.Fatalf("a kick went to a changed or unchecked slot: %q", got)
+	}
+}

@@ -26,6 +26,7 @@ var liveCommands = map[string]string{
 	"time":    agent.LiveSetTime,
 	"weather": agent.LiveSetWeather,
 	"say":     agent.LiveSay,
+	"kick":    agent.LiveKick,
 }
 
 // Why a card shows no live controls.
@@ -175,6 +176,8 @@ func liveLabel(command string) string {
 		return "Time"
 	case agent.LiveSetWeather:
 		return "Weather"
+	case agent.LiveKick:
+		return "Kick"
 	}
 	return "Broadcast"
 }
@@ -195,6 +198,10 @@ func (p *Portal) liveCommand(w http.ResponseWriter, r *http.Request, c request) 
 	}
 	a, ok := p.tenantServer(w, r, c)
 	if !ok {
+		return
+	}
+	if command == agent.LiveKick {
+		p.liveKick(w, r, c, a)
 		return
 	}
 	cmd, args, notice := p.liveFromForm(r, a.ID, command)
@@ -275,12 +282,17 @@ func (p *Portal) sendLive(ctx context.Context, id string, cmd agent.LiveCommand)
 		return store.LiveRefused, "Not sent: this server's hostd does not offer live controls."
 	case errors.Is(err, agents.ErrBadAction):
 		return store.LiveRefused, "Not sent: the server's hostd would refuse this command."
+	case errors.Is(err, agents.ErrPlayerChanged):
+		return store.LiveRefused, playerChanged(cmd)
 	case err != nil || !res.OK:
 		return store.LiveRefused, commandNotice(agent.ActionLive, res, err)
 	}
 	reply := strings.TrimSpace(res.Reply)
 	switch agent.LiveVerdict(cmd.Command, reply) {
 	case agent.LiveConfirmed:
+		if cmd.Slot != nil {
+			return store.LiveConfirmed, playerDone(cmd)
+		}
 		return store.LiveConfirmed, truncateNotice(reply)
 	case agent.LiveRejected:
 		return store.LiveRefused, "Refused: " + truncateNotice(reply)
@@ -296,6 +308,8 @@ func liveAnswered(cmd agent.LiveCommand, reply string) string {
 		return "The server answered: " + truncateNotice(reply)
 	case cmd.Command == agent.LiveSay:
 		return "Broadcast sent. Players see it in chat as CONSOLE: " + strings.TrimSpace(cmd.Text)
+	case cmd.Slot != nil:
+		return "Sent. The server gave no reply, so the " + cmd.Command + " of " + cmd.Name + " is not confirmed."
 	}
 	return "Sent. The server gave no reply, so the change is not confirmed."
 }

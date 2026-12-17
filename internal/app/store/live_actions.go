@@ -43,8 +43,8 @@ type LiveAction struct {
 	TenantID  int64
 	ActorID   int64  // 0 when the user is gone
 	ActorName string // who it was, kept after the user is gone
-	Action    string // settime, setweather or say
-	Args      string // the time, the weather, or the broadcast text
+	Action    string // settime, setweather, say or kick
+	Args      string // the time, the weather, the broadcast text, or the player and car slot
 	Outcome   string // LiveConfirmed, LiveAnswered or LiveRefused
 	Result    string
 	CreatedAt time.Time

@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -80,8 +82,8 @@ func TestLiveActionTextIsBounded(t *testing.T) {
 	if a.ActorID != 0 || len([]rune(got.Args)) != LiveActionArgsLimit || len(got.Result) != LiveActionResultLimit || len(got.ActorName) != LiveActionNameLimit {
 		t.Fatalf("bounded = %d %d %d", len([]rune(got.Args)), len(got.Result), len(got.ActorName))
 	}
-	if _, err := f.s.RecordLiveAction(context.Background(), LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "x", Action: "kick", Args: "1", Outcome: LiveRefused, Result: "r", CreatedAt: time.Now()}); err == nil {
-		t.Fatal("a kick was recorded as a live action")
+	if _, err := f.s.RecordLiveAction(context.Background(), LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "x", Action: "restart", Args: "1", Outcome: LiveRefused, Result: "r", CreatedAt: time.Now()}); err == nil {
+		t.Fatal("an unknown action was recorded as a live action")
 	}
 	if _, err := f.s.RecordLiveAction(context.Background(), LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "x", Action: "say", Args: "1", Outcome: "ok", Result: "r", CreatedAt: time.Now()}); err == nil {
 		t.Fatal("an unknown outcome was recorded")
@@ -121,5 +123,70 @@ func TestLiveActionsKeepTheNewest200PerServer(t *testing.T) {
 	}
 	if other, _ := f.s.RecentLiveActions(ctx, f.tenant, "srv-2", 10); len(other) != 1 {
 		t.Fatalf("another server's actions were pruned: %v", other)
+	}
+}
+
+func TestLiveActionsRecordKickButNotBan(t *testing.T) {
+	f := newVersionFixture(t)
+	ctx := context.Background()
+	if _, err := f.s.RecordLiveAction(ctx, LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "owner",
+		Action: "kick", Args: "Alice (car slot 3)", Outcome: LiveConfirmed, Result: "Alice was kicked.", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("kick: %v", err)
+	}
+	if _, err := f.s.RecordLiveAction(ctx, LiveAction{AgentID: f.agent, TenantID: f.tenant, ActorName: "owner",
+		Action: "ban", Args: "Alice (car slot 3)", Outcome: LiveConfirmed, Result: "r", CreatedAt: time.Now()}); err == nil {
+		t.Fatal("a ban was recorded")
+	}
+	list, _ := f.s.RecentLiveActions(ctx, f.tenant, f.agent, 10)
+	if len(list) != 1 || list[0].Action != "kick" {
+		t.Fatalf("list = %+v", list)
+	}
+	if _, err := f.s.db.ExecContext(ctx, `UPDATE live_actions SET args = 'forged' WHERE id = ?`, list[0].ID); err == nil {
+		t.Fatal("the rebuilt live_actions table allowed an update")
+	}
+}
+
+func TestKickMigrationKeepsEarlierLiveActions(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	upTo11 := fstest.MapFS{}
+	entries, err := fs.ReadDir(embedded, migrationsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() >= "0012" {
+			continue
+		}
+		data, rerr := fs.ReadFile(embedded, migrationsDir+"/"+e.Name())
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		upTo11[migrationsDir+"/"+e.Name()] = &fstest.MapFile{Data: data}
+	}
+	if err = s.migrate(ctx, upTo11); err != nil {
+		t.Fatal(err)
+	}
+	owner := newUser(t, s, "alice")
+	team := newTeam(t, s, "Squad", owner)
+	if err = s.CreateAgent(ctx, Agent{ID: "srv-1", Name: "vm", SecretHash: []byte{1}, TenantID: team, CreatedAt: teamTestTime}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.RecordLiveAction(ctx, LiveAction{AgentID: "srv-1", TenantID: team, ActorID: owner.ID, ActorName: "alice", Action: "settime", Args: "13:45", Outcome: LiveConfirmed, Result: "Time has been set.", CreatedAt: teamTestTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.RecentLiveActions(ctx, team, "srv-1", 10)
+	if len(list) != 1 || list[0].ID != before.ID || list[0].Args != "13:45" || list[0].ActorID != owner.ID {
+		t.Fatalf("after migration = %+v", list)
+	}
+	if _, err := s.RecordLiveAction(ctx, LiveAction{AgentID: "srv-1", TenantID: team, ActorName: "alice", Action: "kick", Args: "Bob (car slot 2)", Outcome: LiveConfirmed, Result: "r", CreatedAt: teamTestTime}); err != nil {
+		t.Fatalf("kick after migration: %v", err)
+	}
+	if got := count(t, s, `SELECT COUNT(*) FROM sqlite_master WHERE name IN ('live_actions_agent', 'live_actions_append_only')`); got != 2 {
+		t.Fatalf("index and trigger = %d, want 2", got)
 	}
 }

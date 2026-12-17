@@ -34,6 +34,8 @@ type fakeServers struct {
 	invs   map[string]agents.Inventory
 	joins  map[string]agents.JoinInfo
 	counts map[string]agents.Players
+	// rosters is who each server lists; absent is unknown, as an older hostd.
+	rosters map[string]agent.Roster
 	// current is the session each server reports it runs; absent is unknown.
 	current map[string]string
 	// guards is what the restart guard knows: absent means the count is unknown.
@@ -73,7 +75,7 @@ type copyCall struct {
 }
 
 func newFakeServers() *fakeServers {
-	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, current: map[string]string{}, guards: map[string]int{}, cfgs: map[string]agents.ConfigInfo{}}
+	return &fakeServers{views: map[string]agents.View{}, conn: map[string]bool{}, invs: map[string]agents.Inventory{}, joins: map[string]agents.JoinInfo{}, counts: map[string]agents.Players{}, rosters: map[string]agent.Roster{}, current: map[string]string{}, guards: map[string]int{}, cfgs: map[string]agents.ConfigInfo{}}
 }
 
 func (f *fakeServers) View(id string) agents.View {
@@ -113,8 +115,21 @@ func (f *fakeServers) LiveCommand(_ context.Context, id string, c agent.LiveComm
 	if l := f.cfgs[id].Live; l == nil || !l.Offers(c.Command) {
 		return agents.Result{}, agents.ErrLiveOff
 	}
+	if c.Slot != nil {
+		r, ok := f.rosters[id]
+		if p, found := r.Player(*c.Slot); !ok || !found || p.Name != c.Name {
+			return agents.Result{}, agents.ErrPlayerChanged
+		}
+	}
 	f.sent = append(f.sent, id+"/live:"+c.Describe())
 	return f.result, f.err
+}
+
+func (f *fakeServers) Roster(id string) (agent.Roster, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.rosters[id]
+	return r, ok
 }
 
 func (f *fakeServers) Inventory(id string) (agents.Inventory, bool) {

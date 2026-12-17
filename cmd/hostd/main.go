@@ -79,6 +79,7 @@ type config struct {
 	join                func() (agent.Join, bool)                                        // join info for the agent channel; nil reports none
 	players             func() (online, slots int, ok bool)                              // player count for the agent channel; nil reports none
 	session             func() string                                                    // current session for the agent channel; nil reports none
+	roster              func() (agent.Roster, bool)                                      // connected players for the agent channel; nil reports none
 	config              func() (agent.Config, bool)                                      // server config for the agent channel; nil reports none
 	aiCopy              func(ctx context.Context, track, layout string) error            // copies a layout's AI lines for the agent channel; nil refuses
 	liveRun             func(ctx context.Context, cmd agent.LiveCommand) (string, error) // runs a live command for the agent channel; nil refuses
@@ -292,9 +293,9 @@ func run(ctx context.Context, log *slog.Logger, args []string, stdout io.Writer)
 		opts.Reachability = reach
 	}
 	cfg.join = newJoinSource(cfg.serverCfg, cfg.tailnetHost, sup, invites, opts.Reachability)
-	var stopPlayers func()
-	cfg.players, cfg.session, stopPlayers = startPlayers(ctx, cfg.serverCfg, sup)
+	sources, stopPlayers := startPlayers(ctx, cfg.serverCfg, sup)
 	defer stopPlayers()
+	cfg.players, cfg.session, cfg.roster = sources.count, sources.session, sources.roster
 	opts.Players, opts.Session, opts.ServerErrors = cfg.players, cfg.session, serverErrs.Recent
 	live, stopLive := startLive(ctx, cfg, applier, sup, rconLaunch, &opts, log)
 	defer stopLive()

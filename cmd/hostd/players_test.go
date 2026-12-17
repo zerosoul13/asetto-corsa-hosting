@@ -81,3 +81,34 @@ func TestSessionSourceReportsTheSessionTheServerIsRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestThePollerAlsoReadsTheDriverListOnTheSamePort(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "server_cfg.ini")
+	if err := os.WriteFile(cfg, []byte("[SERVER]\nHTTP_PORT=8081\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if url, ok := newPlayersPoller(cfg, snapshotOnly{lifecycle.Running}).ListURL(); !ok || url != "http://127.0.0.1:8081/JSON%7C" {
+		t.Fatalf("ListURL = %q, %v", url, ok)
+	}
+	if _, ok := newPlayersPoller(cfg, snapshotOnly{lifecycle.Stopped}).ListURL(); ok {
+		t.Fatal("a stopped server's list is read")
+	}
+	if rosterSource(nil) != nil {
+		t.Fatal("no poller should mean no list")
+	}
+}
+
+func TestToRosterCleansAndCutsTheServersText(t *testing.T) {
+	got := toRoster([]players.Entry{
+		{Slot: 0, Name: "Alice", Car: "ks_mazda_mx5_cup"},
+		{Slot: 1, Name: "\u202e\u0007 ", Car: "x"}, // nothing left of the name: dropped
+		{Slot: 2, Name: "B\u200bob\n" + strings.Repeat("z", 60), Car: strings.Repeat("c", 80)},
+	})
+	if len(got.Players) != 2 || got.Players[0] != (agent.Player{Slot: 0, Name: "Alice", Car: "ks_mazda_mx5_cup"}) {
+		t.Fatalf("roster = %+v", got)
+	}
+	bob := got.Players[1]
+	if bob.Slot != 2 || !strings.HasPrefix(bob.Name, "Bobz") || len([]rune(bob.Name)) != agent.MaxPlayerNameRunes || len([]rune(bob.Car)) != agent.MaxPlayerCarRunes {
+		t.Fatalf("bob = %+v", bob)
+	}
+}

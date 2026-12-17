@@ -1,5 +1,6 @@
-// Package players reads how many people are connected to the game server from
-// AssettoServer's local HTTP /INFO endpoint.
+// Package players reads how many people are connected to the game server, and
+// who, from AssettoServer's local HTTP endpoints: /INFO for the count and the
+// session, /JSON| for the drivers in each car slot.
 package players
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -20,6 +22,9 @@ const (
 	MaxBodyBytes = 512 << 10
 	// maxSlots rejects counts that cannot be real.
 	maxSlots = 10000
+	// maxEntries rejects an entry list longer than any server's car slots:
+	// a session id is one byte.
+	maxEntries = 256
 
 	defaultInterval = 7 * time.Second
 	defaultTimeout  = 3 * time.Second
@@ -50,6 +55,91 @@ type Count struct {
 // endpoint is local: hostd and the game server share a machine.
 func InfoURL(port int) string {
 	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + "/INFO"
+}
+
+// EntryListURL is the /JSON| address of a server whose HTTP_PORT is port: the
+// entry list Content Manager reads, one car per slot in session id order.
+// The "|" is sent escaped; AssettoServer's router decodes it.
+func EntryListURL(port int) string {
+	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + "/JSON%7C"
+}
+
+// Entry is one connected driver: the car slot (AssettoServer's session id,
+// which kick takes), the driver name and the car model. Name and Car
+// are the server's text as it sent it: untrusted, not yet cleaned or cut.
+type Entry struct {
+	Slot int
+	Name string
+	Car  string
+}
+
+// ParseEntryList reads a /JSON| body and returns the connected drivers. Each
+// car's slot is its index in "Cars": AssettoServer 0.0.54 builds EntryCars
+// with session id i at index i, and /JSON lists them in that order. A car
+// that is not connected, or has no driver name, is not listed.
+func ParseEntryList(r io.Reader) ([]Entry, error) {
+	body, err := io.ReadAll(io.LimitReader(r, MaxBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxBodyBytes {
+		return nil, fmt.Errorf("players: /JSON response exceeds %d bytes", MaxBodyBytes)
+	}
+	var list struct {
+		Cars *[]struct {
+			Model       *string `json:"Model"`
+			DriverName  *string `json:"DriverName"`
+			IsConnected bool    `json:"IsConnected"`
+		} `json:"Cars"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, errors.New("players: /JSON is not valid JSON")
+	}
+	if list.Cars == nil {
+		return nil, errors.New("players: /JSON has no cars")
+	}
+	if len(*list.Cars) > maxEntries {
+		return nil, errors.New("players: /JSON lists more cars than a server has slots")
+	}
+	out := []Entry{}
+	for slot, car := range *list.Cars {
+		if !car.IsConnected || car.DriverName == nil || *car.DriverName == "" {
+			continue
+		}
+		e := Entry{Slot: slot, Name: *car.DriverName}
+		if car.Model != nil {
+			e.Car = *car.Model
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// FetchEntryList asks the server at url for its connected drivers.
+func FetchEntryList(ctx context.Context, hc *http.Client, url string) ([]Entry, error) {
+	resp, err := get(ctx, hc, url)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return ParseEntryList(resp.Body)
+}
+
+// get sends a GET to url and returns a 200 response; any other is an error.
+func get(ctx context.Context, hc *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("players: %s answered %s", req.URL.Path, resp.Status)
+	}
+	return resp, nil
 }
 
 // NewClient returns an HTTP client for /INFO: no proxy, no redirects, and a
@@ -109,18 +199,11 @@ func (c Count) plausible() bool {
 
 // Fetch asks the server at url for its player count.
 func Fetch(ctx context.Context, hc *http.Client, url string) (Count, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return Count{}, err
-	}
-	resp, err := hc.Do(req)
+	resp, err := get(ctx, hc, url)
 	if err != nil {
 		return Count{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return Count{}, fmt.Errorf("players: /INFO answered %s", resp.Status)
-	}
 	return Parse(resp.Body)
 }
 
@@ -130,6 +213,9 @@ type Poller struct {
 	// URL returns the /INFO address, and false while the server is not Running
 	// or its port is not known.
 	URL func() (string, bool)
+	// ListURL returns the /JSON| address, and false while it is not known.
+	// Nil means the poller reads no driver list, only the count.
+	ListURL func() (string, bool)
 	// Session identifies the current run of the server: when it began, and
 	// whether it is Running. A count belongs to the run it was read from, so
 	// Latest is unknown at once when the server leaves Running, even if it is
@@ -139,10 +225,11 @@ type Poller struct {
 	Interval time.Duration // default 7s
 	Timeout  time.Duration // default 3s
 
-	mu     sync.Mutex
-	latest Count
-	known  bool
-	began  time.Time // the run latest was read from
+	mu      sync.Mutex
+	latest  Count
+	known   bool
+	entries []Entry   // nil while unknown
+	began   time.Time // the run latest and entries were read from
 }
 
 // Latest returns the last count, and false when it is unknown.
@@ -160,10 +247,26 @@ func (p *Poller) Latest() (Count, bool) {
 	return p.latest, true
 }
 
-func (p *Poller) set(c Count, known bool, began time.Time) {
+// Entries returns the connected drivers from the last poll, and false when
+// they are unknown. Like Latest, they belong to the run they were read from.
+func (p *Poller) Entries() ([]Entry, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.latest, p.known, p.began = c, known, began
+	if p.entries == nil {
+		return nil, false
+	}
+	if p.Session != nil {
+		if began, running := p.Session(); !running || !began.Equal(p.began) {
+			return nil, false
+		}
+	}
+	return slices.Clone(p.entries), true
+}
+
+func (p *Poller) set(c Count, known bool, entries []Entry, began time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latest, p.known, p.entries, p.began = c, known, entries, began
 }
 
 // Run polls until ctx ends.
@@ -196,17 +299,36 @@ func (p *Poller) poll(ctx context.Context, hc *http.Client, timeout time.Duratio
 	if p.Session != nil {
 		var running bool
 		if began, running = p.Session(); !running {
-			p.set(Count{}, false, began)
+			p.set(Count{}, false, nil, began)
 			return
 		}
 	}
 	url, ok := p.URL()
 	if !ok {
-		p.set(Count{}, false, began)
+		p.set(Count{}, false, nil, began)
 		return
+	}
+	countCtx, cancel := context.WithTimeout(ctx, timeout)
+	c, err := Fetch(countCtx, hc, url)
+	cancel()
+	p.set(c, err == nil, p.fetchEntries(ctx, hc, timeout), began)
+}
+
+// fetchEntries reads the driver list, nil when there is no ListURL or the
+// read fails.
+func (p *Poller) fetchEntries(ctx context.Context, hc *http.Client, timeout time.Duration) []Entry {
+	if p.ListURL == nil {
+		return nil
+	}
+	url, ok := p.ListURL()
+	if !ok {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c, err := Fetch(ctx, hc, url)
-	p.set(c, err == nil, began)
+	entries, err := FetchEntryList(ctx, hc, url)
+	if err != nil {
+		return nil
+	}
+	return entries
 }

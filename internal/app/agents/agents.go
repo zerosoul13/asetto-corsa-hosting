@@ -58,6 +58,10 @@ var (
 	// ErrLiveOff means the VM's hostd does not offer live controls, or not
 	// the command asked for: it reported none, or said why they are off.
 	ErrLiveOff = errors.New("agents: live controls are not offered")
+	// ErrPlayerChanged means a kick named a player the server's last
+	// player list does not have in that car slot: they left, or the slot
+	// changed hands since the person confirmed.
+	ErrPlayerChanged = errors.New("agents: the car slot no longer holds that player")
 )
 
 // Store is the credential storage the service needs; *store.Store satisfies it.
@@ -306,10 +310,12 @@ func (s *Service) ApplyIfVersion(ctx context.Context, id string, match servercfg
 }
 
 // LiveCommand runs one live admin command on the VM's running game server:
-// settime, setweather or say, with typed arguments. It is checked here, before
-// it is sent, and again by hostd. It is sent only when the config hostd last
-// reported offers live controls with that command; a setweather id must be one
-// of the weathers it listed. The result's Reply is the server's answer.
+// settime, setweather, say or kick, with typed arguments. It is checked
+// here, before it is sent, and again by hostd. It is sent only when the config
+// hostd last reported offers live controls with that command; a setweather id
+// must be one of the weathers it listed, and a kick must name the
+// player the last player list has in that slot. The result's Reply is the
+// server's answer.
 func (s *Service) LiveCommand(ctx context.Context, id string, c agent.LiveCommand) (Result, error) {
 	if _, err := c.RCON(); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrBadAction, err)
@@ -324,6 +330,12 @@ func (s *Service) LiveCommand(ctx context.Context, id string, c agent.LiveComman
 	if c.Command == agent.LiveSetWeather {
 		if _, ok := live.Weather(*c.Weather); !ok {
 			return Result{}, fmt.Errorf("%w: weather %d is not configured on the server", ErrBadAction, *c.Weather)
+		}
+	}
+	if c.Command == agent.LiveKick {
+		roster, ok := s.Roster(id)
+		if p, found := roster.Player(*c.Slot); !ok || !found || p.Name != c.Name {
+			return Result{}, ErrPlayerChanged
 		}
 	}
 	return s.command(ctx, id, agent.Frame{Action: agent.ActionLive, Live: &c})

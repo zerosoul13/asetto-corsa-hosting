@@ -87,6 +87,10 @@ type ServerChannel interface {
 	// Players returns the player count the server reported while it is
 	// Running, and false when it is unknown.
 	Players(id string) (agents.Players, bool)
+	// Roster returns the players the server listed while it is Running, names
+	// cleaned and cut, and false when the list is unknown or its hostd
+	// predates it. Names are untrusted: templates escape them.
+	Roster(id string) (agent.Roster, bool)
 	// CurrentSession returns the session the server reported it runs while
 	// Running (agent.SessionPractice, SessionQualify or SessionRace), and
 	// false when it is unknown.
@@ -112,9 +116,11 @@ type ServerChannel interface {
 	// the race (agent.ActionRaceNow) or back to practice (agent.ActionPractice).
 	// It restarts the server: ask RestartCheck first.
 	RaceControl(ctx context.Context, id, action string) (agents.Result, error)
-	// LiveCommand runs a live admin command (time, weather or broadcast) on
-	// the server's running game server; the result carries the server's reply.
-	// It refuses with agents.ErrLiveOff when hostd does not offer it.
+	// LiveCommand runs a live admin command (time, weather, broadcast or
+	// kick) on the server's running game server; the result carries the
+	// server's reply. It refuses with agents.ErrLiveOff when hostd does not
+	// offer it, and a kick with agents.ErrPlayerChanged when the last
+	// player list does not have that player in that slot.
 	LiveCommand(ctx context.Context, id string, cmd agent.LiveCommand) (agents.Result, error)
 }
 

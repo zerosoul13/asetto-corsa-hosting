@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Highlights
+
+- **See who is on the server, and kick a player from the portal (issue #173).** The server card lists each connected driver by name and car, and follows them within one status poll. Owners and admins get Kick next to each name, which asks first, naming the player. Members see the list with no controls, and nobody sees Steam IDs. Every confirmed kick goes into the live-changes audit. Ban is left out: AssettoServer 0.0.54's ban is permanent and has no unban, so it waits for an unban path.
+
+### Upgrade notes
+
+1. **Database migration 0012** rebuilds `live_actions` so it also accepts `kick`. Existing rows, the index and the append-only trigger are kept.
+2. Upgrade appd and hostd together. The controls appear only when hostd is this version and runs with `-live-controls` (see issue #171). An older hostd shows no controls, and the card says why. A hostd from before issue #173 sends no player list: the card shows the count alone, with no kick.
+
+### Added
+
+- **Player list on the status frame.** hostd reads AssettoServer's loopback `/JSON|` entry list next to `/INFO`, with the same rules: loopback only, no proxy, 512 KiB cap. The car slot of each driver is its index in that list, which is the session id kick takes. Names and cars are cleaned of control and bidi characters and cut to 32 and 48 characters on both hostd and appd, and the page escapes them. A status frame carries at most 64 players.
+- **Kick live command.** It takes the car slot and the name the person confirmed, never a name alone: AssettoServer would match a name loosely against every player. appd refuses unless its last player list has that name in that slot. hostd then reads `/JSON|` again right before sending and refuses if the slot changed hands. AssettoServer 0.0.54's `whois` reply has no name, so the list is the check. The server's success reply names the player's Steam profile. hostd replaces it with its own "Player kicked.", so the Steam ID never leaves the host. hostd refuses a `ban` live command as unsupported and does not list it in its capability.
+
 ## v0.5.9 (2026-12-16)
 
 ### Highlights

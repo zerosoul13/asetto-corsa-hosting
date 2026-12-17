@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"slices"
 	"time"
 
 	"github.com/zerosoul13/asetto-corsa-hosting/internal/agent"
@@ -42,7 +43,11 @@ func (p Players) plausible() bool {
 func (s *session) acceptPlayers(f agent.Frame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.players = nil
+	s.players, s.roster = nil, nil
+	if s.state == "Running" && f.Roster != nil {
+		cleaned := f.Roster.Cleaned() // hostd cleaned it; appd does not rely on that
+		s.roster = &cleaned
+	}
 	if s.state != "Running" || f.Players == nil || f.MaxPlayers == nil {
 		return
 	}
@@ -73,6 +78,23 @@ func (s *Service) Players(id string) (Players, bool) {
 		return Players{}, false
 	}
 	return *sess.players, true
+}
+
+// Roster returns the players the VM last listed while its server is Running,
+// names cleaned and bounded, and false when it never has, the server is in
+// any other state, the VM is not connected, its heartbeats stopped, or its
+// hostd predates the list. Like the count, an absent list is unknown.
+func (s *Service) Roster(id string) (agent.Roster, bool) {
+	sess := s.session(id)
+	if sess == nil {
+		return agent.Roster{}, false
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.roster == nil || !s.live(sess) {
+		return agent.Roster{}, false
+	}
+	return agent.Roster{Players: slices.Clone(sess.roster.Players)}, true
 }
 
 func (s *Service) session(id string) *session {

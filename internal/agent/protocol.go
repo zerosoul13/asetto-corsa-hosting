@@ -106,6 +106,10 @@ type Frame struct {
 	// current session is known: SessionPractice, SessionQualify or
 	// SessionRace. Absent otherwise, and from a hostd that does not read it.
 	Session string `json:"session,omitempty"`
+	// Roster rides on a status frame while the server is Running and its
+	// connected players are known, even when nobody is. Absent otherwise, and
+	// from a hostd that does not read them.
+	Roster *Roster `json:"roster,omitempty"`
 
 	Config      *Config `json:"config,omitempty"`       // config: the server's current match config
 	BaseVersion string  `json:"base_version,omitempty"` // command apply: the config version the sender read
@@ -158,9 +162,10 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 
 		Join json.RawMessage `json:"join"`
 
-		Players    *int   `json:"players"`
-		MaxPlayers *int   `json:"max_players"`
-		Session    string `json:"session"`
+		Players    *int            `json:"players"`
+		MaxPlayers *int            `json:"max_players"`
+		Session    string          `json:"session"`
+		Roster     json.RawMessage `json:"roster"`
 
 		Config       json.RawMessage `json:"config"`
 		BaseVersion  string          `json:"base_version"`
@@ -189,6 +194,16 @@ func (f *Frame) UnmarshalJSON(data []byte) error {
 	}
 	if err := decodeStrict(wire.Live, "live command", &f.Live); err != nil {
 		return err
+	}
+	// Like a config frame, a status frame is a report: a newer hostd may add
+	// fields to a player, while types and bounds are still enforced.
+	if err := decodeNested(wire.Roster, "player list", &f.Roster, false); err != nil {
+		return err
+	}
+	if f.Roster != nil {
+		if err := f.Roster.Validate(); err != nil {
+			return err
+		}
 	}
 
 	if len(f.BaseVersion) > MaxVersionBytes {
